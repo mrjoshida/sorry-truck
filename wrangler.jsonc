@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "im-sorry-truck-game",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-27",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "im-sorry-truck-lb",
+      "database_id": "9815b6be-67a4-4ce3-8090-5510d0aa668a"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.25,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  }
+}

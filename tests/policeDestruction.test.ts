@@ -1,0 +1,274 @@
+import { describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import { PoliceDirector } from '../src/entities/PoliceDirector';
+import type { ParticleSystem } from '../src/render/ParticleSystem';
+import type { BuildingCollider } from '../src/world/BuildingArchitect';
+import { PLANET_RADIUS } from '../src/world/PlanetMath';
+
+function makeParticles(): ParticleSystem {
+  return {
+    emitSparks: vi.fn(),
+    emitFlame: vi.fn(),
+    emitExhaustSmoke: vi.fn(),
+    emitExplosion: vi.fn(),
+    emitWaterGeyser: vi.fn(),
+    emitRepairBurst: vi.fn(),
+  } as unknown as ParticleSystem;
+}
+
+function makeDirectorWithUnit(pos: THREE.Vector3, vel: THREE.Vector3, hp = 100) {
+  const scene = new THREE.Scene();
+  const director = new PoliceDirector(scene);
+  const mesh = new THREE.Group();
+  scene.add(mesh);
+
+  // Inject template + one controlled cruiser for deterministic unit testing
+  const internal = director as unknown as {
+    template: THREE.Group;
+    units: Array<Record<string, unknown>>;
+    spikeStrips: Array<{ mesh: THREE.Group; pos: THREE.Vector3; age: number }>;
+  };
+  internal.template = new THREE.Group();
+  internal.units.push({
+    mesh,
+    pos: pos.clone(),
+    forward: new THREE.Vector3(0, 0, -1),
+    vel: vel.clone(),
+    flankSide: 0,
+    stunTimer: 0,
+    ramCooldown: 0,
+    nearMissCooldown: 10,
+    isSwat: false,
+    hp,
+    destroyed: false,
+    wreckTimer: 0,
+    wreckSpinVel: 0,
+    wreckRoll: 0,
+    wreckPitch: 0,
+    wreckSmokeTimer: 0,
+    lastAttackerTimer: 3.5,
+    redMat: null,
+    blueMat: null,
+    clonedMats: [],
+    strobePhase: 0,
+  });
+
+  return { director, scene, internal };
+}
+
+describe('PoliceDirector physical collisions & destruction', () => {
+  it('pushes cruisers out of building OBBs and wrecks them on high-speed wall slams, then cleans up wrecks', () => {
+    const unitPos = new THREE.Vector3(0, PLANET_RADIUS, 4.9).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director, internal } = makeDirectorWithUnit(unitPos, new THREE.Vector3(0, 0, -45), 100);
+    // Keep unit stunned so AI steering doesn't override our test slam velocity
+    internal.units[0].stunTimer = 5;
+
+    const wall: BuildingCollider = {
+      pos: new THREE.Vector3(0, PLANET_RADIUS, 0),
+      right: new THREE.Vector3(1, 0, 0),
+      forward: new THREE.Vector3(0, 0, -1),
+      hx: 4,
+      hz: 4,
+      radius: Math.hypot(4, 4),
+      height: 12,
+    };
+
+    const particles = makeParticles();
+    const truckPos = new THREE.Vector3(0, PLANET_RADIUS, 40).normalize().multiplyScalar(PLANET_RADIUS);
+    const truckFwd = new THREE.Vector3(0, 0, -1);
+
+    const res = director.update(1 / 60, truckPos, truckFwd, new THREE.Vector3(), 0, false, particles, 0, false, [wall]);
+    expect(res.cruisersDestroyed.length).toBe(1);
+    expect(res.cruisersDestroyed[0].cause).toBe('building');
+    expect(particles.emitExplosion).toHaveBeenCalledTimes(1);
+    expect(director.getActiveCount()).toBe(0);
+    // Unit pushed outside the wall front face (z >= 4 + 1.75)
+    expect((internal.units[0].pos as THREE.Vector3).z).toBeGreaterThanOrEqual(5.6);
+
+    // Advance past WRECK_LIFETIME_SEC (4.2s) to ensure wrecked mesh is cleaned up
+    for (let i = 0; i < 60; i++) {
+      director.update(0.1, truckPos, truckFwd, new THREE.Vector3(), 0, false, particles, 0, false, [wall]);
+    }
+    expect(internal.units.length).toBe(0);
+  });
+
+  it('destroys cruisers that run over an armed spike strip', () => {
+    const unitPos = new THREE.Vector3(0, PLANET_RADIUS, 20).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director, scene, internal } = makeDirectorWithUnit(unitPos, new THREE.Vector3(0, 0, -10));
+    const stripMesh = new THREE.Group();
+    scene.add(stripMesh);
+    internal.spikeStrips.push({
+      mesh: stripMesh,
+      pos: unitPos.clone(),
+      age: 1.0, // armed (> 0.65s)
+    });
+
+    const particles = makeParticles();
+    const truckPos = new THREE.Vector3(0, PLANET_RADIUS, 60).normalize().multiplyScalar(PLANET_RADIUS);
+    const res = director.update(1 / 60, truckPos, new THREE.Vector3(0, 0, -1), new THREE.Vector3(), 0, false, particles);
+
+    expect(res.cruisersDestroyed.length).toBe(1);
+    expect(res.cruisersDestroyed[0].cause).toBe('spike');
+    expect(internal.spikeStrips.length).toBe(0);
+    expect(director.getActiveCount()).toBe(0);
+  });
+
+  it('continuously separates cruisers from the semi even while ramCooldown is active', () => {
+    const truckPos = new THREE.Vector3(0, PLANET_RADIUS, 0);
+    const unitPos = new THREE.Vector3(1.2, PLANET_RADIUS, 0).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director, internal } = makeDirectorWithUnit(unitPos, new THREE.Vector3(-10, 0, 0));
+    internal.units[0].ramCooldown = 0.8;
+
+    const particles = makeParticles();
+    const res = director.update(1 / 60, truckPos, new THREE.Vector3(0, 0, -1), new THREE.Vector3(), 0, false, particles);
+
+    // No damage during cooldown, yet positional separation still pushed cruiser out beyond hitRadius (3.85)
+    expect(res.damageToPlayer).toBe(0);
+    expect(res.cruisersSmashed.length).toBe(0);
+    expect((internal.units[0].pos as THREE.Vector3).distanceTo(truckPos)).toBeGreaterThanOrEqual(3.85);
+  });
+
+  it('recycles wrecked cruisers in place when wantedStars keeps the pool active (never exceeds STAR_CAP)', () => {
+    const truckPos = new THREE.Vector3(0, PLANET_RADIUS, 60).normalize().multiplyScalar(PLANET_RADIUS);
+    const unitPos = new THREE.Vector3(0, PLANET_RADIUS, 20).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director, scene, internal } = makeDirectorWithUnit(unitPos, new THREE.Vector3(0, 0, -10));
+    const originalMesh = internal.units[0].mesh;
+    const stripMesh = new THREE.Group();
+    scene.add(stripMesh);
+    internal.spikeStrips.push({ mesh: stripMesh, pos: unitPos.clone(), age: 1.0 });
+
+    const particles = makeParticles();
+    const res = director.update(1 / 60, truckPos, new THREE.Vector3(0, 0, -1), new THREE.Vector3(), 1, false, particles);
+    expect(res.cruisersDestroyed.length).toBe(1);
+    // STAR_CAP[1] === 2, so pool never balloons past 2 total meshes
+    expect(internal.units.length).toBeLessThanOrEqual(2);
+
+    // Advance past WRECK_LIFETIME_SEC (3.4s) so the wreck recycles in place
+    for (let i = 0; i < 40; i++) {
+      director.update(0.1, truckPos, new THREE.Vector3(0, 0, -1), new THREE.Vector3(), 1, false, particles);
+    }
+    expect(internal.units.length).toBe(2);
+    expect(director.getActiveCount()).toBe(2);
+    expect(internal.units[0].mesh).toBe(originalMesh);
+    expect(internal.units[0].destroyed).toBe(false);
+    expect(internal.units[0].hp).toBe(100);
+  });
+
+  it('applyFloodWave wrecks close cruisers with cause=flood, pushes outer units, and disarms spikes', () => {
+    const origin = new THREE.Vector3(0, PLANET_RADIUS, 0);
+    const closePos = new THREE.Vector3(8, PLANET_RADIUS, 0).normalize().multiplyScalar(PLANET_RADIUS);
+    const outerPos = new THREE.Vector3(26, PLANET_RADIUS, 0).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director, scene, internal } = makeDirectorWithUnit(closePos, new THREE.Vector3());
+
+    const outerMesh = new THREE.Group();
+    scene.add(outerMesh);
+    internal.units.push({
+      mesh: outerMesh,
+      pos: outerPos.clone(),
+      forward: new THREE.Vector3(0, 0, -1),
+      vel: new THREE.Vector3(),
+      flankSide: 1,
+      stunTimer: 0,
+      ramCooldown: 0,
+      nearMissCooldown: 10,
+      isSwat: false,
+      hp: 100,
+      destroyed: false,
+      wreckTimer: 0,
+      wreckSpinVel: 0,
+      wreckRoll: 0,
+      wreckPitch: 0,
+      wreckSmokeTimer: 0,
+      lastAttackerTimer: 0,
+      redMat: null,
+      blueMat: null,
+      clonedMats: [],
+      strobePhase: 0,
+    });
+
+    const spikeMesh = new THREE.Group();
+    scene.add(spikeMesh);
+    internal.spikeStrips.push({ mesh: spikeMesh, pos: outerPos.clone(), age: 2 });
+
+    const particles = makeParticles();
+    const res = director.applyFloodWave(origin, 20, 34, particles);
+
+    expect(res.wrecked.length).toBe(1);
+    expect(res.wrecked[0].cause).toBe('flood');
+    expect(res.pushed).toBe(2);
+    expect(res.spikeDisarmed).toBe(1);
+    expect(internal.spikeStrips.length).toBe(0);
+    expect(internal.units[1].destroyed).toBe(false);
+    expect((internal.units[1].vel as THREE.Vector3).length()).toBeGreaterThan(20);
+  });
+
+  it('supports setpiece reactions: applyDropCrush, applyBlindingFlash, applyDustCloud, checkGantryHazard', () => {
+    const origin = new THREE.Vector3(0, PLANET_RADIUS, 0);
+    const closePos = new THREE.Vector3(5, PLANET_RADIUS, 0).normalize().multiplyScalar(PLANET_RADIUS);
+    const midPos = new THREE.Vector3(24, PLANET_RADIUS, 0).normalize().multiplyScalar(PLANET_RADIUS);
+    const particles = makeParticles();
+
+    // 1. applyDropCrush with gantry/billboard/container
+    for (const cause of ['gantry', 'billboard', 'container'] as const) {
+      const { director } = makeDirectorWithUnit(closePos, new THREE.Vector3());
+      const wrecked = director.applyDropCrush(origin, 10, cause, particles);
+      expect(wrecked.length).toBe(1);
+      expect(wrecked[0].cause).toBe(cause);
+    }
+
+    // 2. applyBlindingFlash wrecks inner unit and stuns outer unit
+    const { director: flashDir, scene: flashScene, internal: flashInt } = makeDirectorWithUnit(
+      closePos,
+      new THREE.Vector3(),
+    );
+    const midMesh = new THREE.Group();
+    flashScene.add(midMesh);
+    flashInt.units.push({
+      mesh: midMesh,
+      pos: midPos.clone(),
+      forward: new THREE.Vector3(0, 0, -1),
+      vel: new THREE.Vector3(0, 0, -10),
+      flankSide: 1,
+      stunTimer: 0,
+      ramCooldown: 0,
+      nearMissCooldown: 10,
+      isSwat: false,
+      hp: 100,
+      destroyed: false,
+      wreckTimer: 0,
+      wreckSpinVel: 0,
+      wreckRoll: 0,
+      wreckPitch: 0,
+      wreckSmokeTimer: 0,
+      lastAttackerTimer: 0,
+      redMat: null,
+      blueMat: null,
+      clonedMats: [],
+      strobePhase: 0,
+    });
+    const flashRes = flashDir.applyBlindingFlash(origin, 14, 38, 3.2, particles);
+    expect(flashRes.blinded).toBe(2);
+    expect(flashRes.wrecked.length).toBe(1);
+    expect(flashRes.wrecked[0].cause).toBe('beacon');
+    expect(flashInt.units[1].destroyed).toBe(false);
+    expect(flashInt.units[1].stunTimer).toBeGreaterThanOrEqual(3.2);
+
+    // 3. applyDustCloud stalls and stuns pursuing unit
+    const { director: dustDir, internal: dustInt } = makeDirectorWithUnit(
+      closePos,
+      new THREE.Vector3(0, 0, -20),
+    );
+    const blinded = dustDir.applyDustCloud(origin, 28, 3.0);
+    expect(blinded).toBe(1);
+    expect(dustInt.units[0].stunTimer).toBeGreaterThanOrEqual(3.0);
+    expect((dustInt.units[0].vel as THREE.Vector3).length()).toBeLessThan(10);
+
+    // 4. checkGantryHazard wrecks fast-moving unit and spares slow unit
+    const { director: slowDir } = makeDirectorWithUnit(closePos, new THREE.Vector3(0, 0, -5));
+    expect(slowDir.checkGantryHazard(origin, 8, particles).length).toBe(0);
+    const { director: fastDir } = makeDirectorWithUnit(closePos, new THREE.Vector3(0, 0, -18));
+    const hazardWrecks = fastDir.checkGantryHazard(origin, 8, particles);
+    expect(hazardWrecks.length).toBe(1);
+    expect(hazardWrecks[0].cause).toBe('gantry');
+  });
+});

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>I'm Sorrry!</title>
+    <meta name="description" content="Blast around a miniature spherical Earth as the blue I'm Sorrry! skull semi-truck, dodging a 5-star police convoy and screaming I'm sorry!" />
+    <meta name="theme-color" content="#141c36" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="I'm Sorrry!" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="I'm Sorrry!" />
+    <meta property="og:description" content="Blast around a miniature spherical Earth as the blue I'm Sorrry! skull semi-truck, dodging a 5-star police convoy and screaming I'm sorry!" />
+    <meta property="og:url" content="https://sorry.fwdbias.xyz/" />
+    <meta property="og:image" content="https://sorry.fwdbias.xyz/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="I'm Sorrry!" />
+    <meta name="twitter:description" content="Blast around a miniature spherical Earth as the blue I'm Sorrry! skull semi-truck, dodging a 5-star police convoy and screaming I'm sorry!" />
+    <meta name="twitter:image" content="https://sorry.fwdbias.xyz/og-card.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bungee&family=Permanent+Marker&family=Space+Mono:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="game-root">
+      <canvas id="game-canvas" aria-label="I'm Sorrry! 3D Game Canvas"></canvas>
+      <div id="hud-root"></div>
+      <div id="touch-root"></div>
+    </div>
+
+    <!-- Native accessible modal dialog: Physical Thermal Paper County Citation -->
+    <dialog id="busted-dialog" aria-labelledby="busted-title" closedby="none">
+      <div class="citation-sheet">
+        <div class="citation-tear citation-tear-top" aria-hidden="true"></div>
+        <div class="citation-body">
+          <div class="citation-meta-line">
+            <span>COUNTY SHERIFF</span>
+            <span>NO. 04-SORRY</span>
+          </div>
+          <h1 class="busted-stamp" id="busted-title">BUSTED</h1>
+          <p class="busted-subtitle">"i'm sorry... i'm sorry... i'm sorry..."</p>
+
+          <dl class="receipt-rows">
+            <div><dt>APOLOGIES OWED</dt><dd id="rcpt-score">$0</dd></div>
+            <div><dt>BEST RUN</dt><dd id="rcpt-pb">$0</dd></div>
+            <div><dt>APOLOGIES YELLED</dt><dd id="rcpt-apologies">0</dd></div>
+            <div><dt>COPS WRECKED</dt><dd id="rcpt-cops">0</dd></div>
+            <div><dt>GLOBE LAPS</dt><dd id="rcpt-laps">0.0</dd></div>
+            <div><dt>TIME SURVIVED</dt><dd id="rcpt-time">0:00</dd></div>
+            <div><dt>MISSIONS</dt><dd id="rcpt-missions">0</dd></div>
+            <div><dt>PROPERTY SMASHED</dt><dd id="rcpt-props">0</dd></div>
+          </dl>
+          <div class="new-pb-badge hidden" id="rcpt-new-pb">NEW RECORD!</div>
+          <div id="rcpt-badges" class="rcpt-badges" aria-label="Run endorsement stamps"></div>
+
+          <form id="score-submit-form" class="score-form">
+            <label for="player-name-input">SIGN CITATION</label>
+            <div class="score-form-row">
+              <input
+                id="player-name-input"
+                name="name"
+                type="text"
+                maxlength="12"
+                placeholder="SIGN HERE"
+                autocomplete="nickname"
+                required
+              />
+              <button type="submit" id="score-submit-btn" class="btn-stamp-file">FILE</button>
+            </div>
+            <p id="score-submit-status" class="submit-status" aria-live="polite"></p>
+          </form>
+
+          <div class="leaderboard-mini">
+            <h2>MOST WANTED</h2>
+            <ol id="busted-lb-list" class="lb-list"></ol>
+          </div>
+
+          <div class="dialog-actions">
+            <button type="button" id="btn-save-ticket" class="btn-stamp-save">SAVE TICKET</button>
+            <button type="button" id="btn-play-again" class="btn-drive btn-run-back" autofocus>RUN IT BACK (R)</button>
+          </div>
+        </div>
+        <div class="citation-tear citation-tear-bottom" aria-hidden="true"></div>
+      </div>
+    </dialog>
+
+    <!-- Native accessible modal dialog: County Most Wanted Clipboard -->
+    <dialog id="leaderboard-dialog" aria-labelledby="lb-dialog-title" closedby="any">
+      <div class="clipboard-sheet">
+        <div class="clipboard-clip" aria-hidden="true"></div>
+        <div class="clipboard-body">
+          <div class="dialog-top-row">
+            <h1 id="lb-dialog-title" class="clipboard-stamp">MOST WANTED</h1>
+            <form method="dialog">
+              <button type="submit" value="close" class="btn-close" aria-label="Close leaderboard">&times;</button>
+            </form>
+          </div>
+          <p class="clipboard-sub">COUNTY APOLOGY LEDGER &middot; ALL-TIME</p>
+          <ol id="modal-lb-list" class="lb-list lb-list-tall"></ol>
+          <div class="dialog-actions">
+            <form method="dialog">
+              <button type="submit" value="close" class="btn-drive btn-run-back" autofocus>BACK TO CHASE</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Native accessible modal dialog: Cab Manual (Instructions & Key Commands) -->
+    <dialog id="info-dialog" aria-labelledby="info-dialog-title" closedby="any">
+      <div class="clipboard-sheet">
+        <div class="clipboard-clip" aria-hidden="true"></div>
+        <div class="clipboard-body">
+          <div class="dialog-top-row">
+            <h1 id="info-dialog-title" class="clipboard-stamp">CAB MANUAL</h1>
+            <form method="dialog">
+              <button type="submit" value="close" class="btn-close" aria-label="Close cab manual">&times;</button>
+            </form>
+          </div>
+          <p class="clipboard-sub">SMALL EARTH PURSUIT BRIEFING &middot; CONTROLS</p>
+
+          <h2 class="info-section-title">HOW TO PLAY</h2>
+          <ul class="info-list">
+            <li>Smash town props, buildings, trees, and police cruisers to rack up <strong>Apologies Owed</strong>.</li>
+            <li>Yell <strong>I'M SORRRY!</strong> (<kbd class="info-kbd">Space</kbd>) to blast nearby cops away and disarm spike strips.</li>
+            <li>Drive through glowing <strong>Repair Bays</strong> or green wrenches to patch tires and rig health.</li>
+            <li>Topple world setpieces (Gas Station canopy, Water Tower, Big Ope Bridge, Lighthouse, Grain Silos, Billboards, Harbor Containers) to wreck cops and create directional launch ramps.</li>
+          </ul>
+
+          <h2 class="info-section-title">KEY COMMANDS</h2>
+          <dl class="info-keys-grid">
+            <div class="info-key-row"><dt><kbd class="info-kbd">WASD</kbd> / <kbd class="info-kbd">Arrows</kbd></dt><dd>Drive &amp; steer</dd></div>
+            <div class="info-key-row"><dt><kbd class="info-kbd">Shift</kbd></dt><dd>Handbrake drift (L or R)</dd></div>
+            <div class="info-key-row"><dt><kbd class="info-kbd">Space</kbd></dt><dd>Yell &ldquo;I'M SORRRY!&rdquo; blast</dd></div>
+            <div class="info-key-row"><dt><kbd class="info-kbd">H</kbd></dt><dd>Air horn</dd></div>
+            <div class="info-key-row"><dt><kbd class="info-kbd">C</kbd></dt><dd>Cycle camera (Chase / Hood / Chopper)</dd></div>
+            <div class="info-key-row"><dt><kbd class="info-kbd">P</kbd></dt><dd>Photo Mode (<kbd class="info-kbd">WASD</kbd> / <kbd class="info-kbd">QE</kbd> / <kbd class="info-kbd">ZX</kbd>, <kbd class="info-kbd">1-4</kbd> filters)</dd></div>
+            <div class="info-key-row"><dt><kbd class="info-kbd">M</kbd></dt><dd>Mute / unmute audio</dd></div>
+            <div class="info-key-row"><dt><kbd class="info-kbd">R</kbd></dt><dd>Instant restart run</dd></div>
+            <div class="info-key-row info-key-wide"><dt><kbd class="info-kbd">?</kbd> / <kbd class="info-kbd">I</kbd></dt><dd>Open or close this manual (pauses chase)</dd></div>
+          </dl>
+
+          <p class="info-touch-note"><strong>MOBILE / TOUCH:</strong> Auto full-bore drive. Slide left pad to steer, hold REV to brake/reverse, tap DRIFT, HONK, or SORRRY!</p>
+
+          <div class="dialog-actions">
+            <form method="dialog">
+              <button type="submit" value="close" class="btn-drive btn-run-back" autofocus>BACK TO CHASE</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

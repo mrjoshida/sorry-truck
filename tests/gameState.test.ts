@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest';
+import { GameState } from '../src/core/GameState';
+
+describe('GameState (Scoring, Polite Destruction, Wanted Stars, Vocal Arc, BUSTED)', () => {
+  it('awards cash, builds combo up to x10, and escalates 1 to 5 Wanted Stars', () => {
+    const gs = new GameState();
+    gs.startRun();
+
+    const r1 = gs.registerSmash(1200, 'MAILBOX');
+    expect(r1.awarded).toBe(1200);
+    expect(gs.getWantedStars()).toBe(1);
+
+    // Hit within combo window increments multiplier
+    const r2 = gs.registerSmash(2000, 'HYDRANT');
+    expect(r2.combo).toBe(2);
+    expect(r2.awarded).toBe(4000);
+
+    // Push past 5-star threshold ($250k)
+    for (let i = 0; i < 14; i++) {
+      gs.registerSmash(25000, 'GAS PUMP');
+    }
+    expect(gs.getWantedStars()).toBe(5);
+    expect(gs.getSnapshot().combo).toBeLessThanOrEqual(10);
+  });
+
+  it('grants Polite Destruction +50% bonus when yelling I\'M SORRRY within 2.5s of a smash and enforces 4s shockwave cooldown', () => {
+    const gs = new GameState();
+    gs.startRun();
+    gs.registerSmash(10000, 'CRUISER');
+
+    const ap1 = gs.triggerApology();
+    expect(ap1.politeBonus).toBe(5000);
+    expect(ap1.shockwaveFired).toBe(true);
+    expect(gs.getSnapshot().apologiesOwed).toBe(15000);
+    expect(gs.getSnapshot().apologiesYelled).toBe(1);
+
+    // Immediate second press still yells/animates jaw, but shockwave is on 4s cooldown and cannot double-claim polite bonus
+    const ap2 = gs.triggerApology();
+    expect(ap2.shockwaveFired).toBe(false);
+    expect(ap2.politeBonus).toBe(0);
+
+    // After 4.1s cooldown resets shockwave
+    gs.update(4.1, 20, 0);
+    const ap3 = gs.triggerApology();
+    expect(ap3.shockwaveFired).toBe(true);
+  });
+
+  it('maps Wanted Stars and low health to the 4-stage emotional vocal breakdown arc', () => {
+    const gs = new GameState();
+    gs.startRun();
+    expect(gs.getVocalTier()).toBe('t1');
+
+    gs.registerSmash(55000, 'BIG HIT'); // 3 stars
+    expect(gs.getWantedStars()).toBe(3);
+    expect(gs.getVocalTier()).toBe('t2');
+
+    gs.registerSmash(80000, 'HUGE HIT'); // 4 stars
+    expect(gs.getWantedStars()).toBe(4);
+    expect(gs.getVocalTier()).toBe('t3');
+
+    gs.applyDamage(75); // health = 25% -> exhausted pleading tier t4!
+    expect(gs.getVocalTier()).toBe('t4');
+  });
+
+  it('triggers BUSTED when health reaches 0 or when boxed in below 3.5 m/s by >=2 cops for 3.0s', () => {
+    const gs1 = new GameState();
+    gs1.startRun();
+    gs1.applyDamage(120);
+    expect(gs1.getSnapshot().phase).toBe('busted');
+    expect(gs1.getVocalTier()).toBe('busted');
+
+    const gs2 = new GameState();
+    gs2.startRun();
+    gs2.update(1.5, 2.0, 2);
+    expect(gs2.getSnapshot().phase).toBe('playing');
+    expect(gs2.getSnapshot().boxedInProgress).toBeCloseTo(0.5, 2);
+    gs2.update(1.6, 1.5, 3);
+    expect(gs2.getSnapshot().phase).toBe('busted');
+  });
+
+  it('supports touch opening callout, tire repair bays, near-miss, big air, and spike disarm bonuses', () => {
+    const gs = new GameState();
+    gs.startRun(true);
+    expect(gs.getSnapshot().lastCallout).toBe("TAP I'M SORRRY!");
+
+    gs.applyDamage(60); // health = 40 (bare rims!)
+    expect(gs.getSnapshot().bareRims).toBe(true);
+    gs.repairRig(35); // health = 75 (fresh rubber!)
+    expect(gs.getSnapshot().health).toBe(75);
+    expect(gs.getSnapshot().bareRims).toBe(false);
+
+    expect(gs.registerNearMiss()).toBe(1500);
+    expect(gs.registerBigAir()).toBe(5000);
+    expect(gs.registerSpikeDisarmed()).toBe(4000);
+    gs.registerTreeFelled();
+    gs.registerTreeFelled();
+    gs.registerBuildingSmashed();
+    gs.registerHorn();
+    gs.registerHorn();
+    gs.registerHorn();
+    expect(gs.registerMissionComplete(25000)).toBe(25000);
+    const snap = gs.getSnapshot();
+    expect(snap.apologiesOwed).toBe(35500);
+    expect(snap.bigAirCount).toBe(1);
+    expect(snap.treesFelled).toBe(2);
+    expect(snap.buildingsSmashed).toBe(1);
+    expect(snap.hornHonks).toBe(3);
+    expect(snap.missionsCompleted).toBe(1);
+    expect(snap.lastCallout).toBe('MISSION COMPLETE!');
+
+    // Routine smashes do NOT overwrite or duplicate the HUD milestone banner
+    gs.registerSmash(1200, 'MAILBOX');
+    gs.registerNearMiss();
+    gs.registerBigAir();
+    expect(gs.getSnapshot().lastCallout).toBe('MISSION COMPLETE!');
+
+    // Milestone helper explicitly updates the banner
+    gs.showBanner('GAS STATION LEVELED!');
+    expect(gs.getSnapshot().lastCallout).toBe('GAS STATION LEVELED!');
+
+    // startRun resets all badge & mission counters cleanly
+    gs.startRun();
+    const resetSnap = gs.getSnapshot();
+    expect(resetSnap.bigAirCount).toBe(0);
+    expect(resetSnap.treesFelled).toBe(0);
+    expect(resetSnap.buildingsSmashed).toBe(0);
+    expect(resetSnap.hornHonks).toBe(0);
+    expect(resetSnap.missionsCompleted).toBe(0);
+    expect(resetSnap.copsWrecked).toBe(0);
+    expect(resetSnap.distanceMeters).toBe(0);
+  });
+
+  it('tracks copsWrecked and distanceMeters during play and resets them on startRun', () => {
+    const gs = new GameState();
+    gs.startRun();
+    gs.registerCopWrecked();
+    gs.registerCopWrecked();
+    gs.update(2.0, 25, 0);
+    gs.update(1.0, -5, 0); // reverse clamps >= 0 for odometer
+
+    const snap = gs.getSnapshot();
+    expect(snap.copsWrecked).toBe(2);
+    expect(snap.distanceMeters).toBeCloseTo(50, 4);
+
+    gs.startRun();
+    expect(gs.getSnapshot().copsWrecked).toBe(0);
+    expect(gs.getSnapshot().distanceMeters).toBe(0);
+  });
+
+  it('applies diminishing returns to repeated repairs and escalates 5-star wear over time', () => {
+    const gs = new GameState();
+    gs.startRun();
+
+    // Repeated 20% repairs drop: 20 (100%) -> 17 (85%) -> 14 (70%) -> 11 (55%) -> 8 (40%) -> 7 (35% floor)
+    gs.applyDamage(80); // 20
+    expect(gs.repairRig(20)).toBe(40);
+    expect(gs.repairRig(20)).toBe(57);
+    expect(gs.repairRig(20)).toBe(71);
+    expect(gs.getSnapshot().lastCallout).toContain('DUCT TAPE PATCH!');
+    expect(gs.repairRig(20)).toBe(82);
+    expect(gs.repairRig(20)).toBe(90);
+    expect(gs.repairRig(20)).toBe(97);
+
+    // startRun resets repair fatigue
+    gs.startRun();
+    gs.applyDamage(60); // 40
+    expect(gs.repairRig(20)).toBe(60);
+
+    // Escalating 5-star attrition: later 5-star second costs more health than first
+    gs.startRun();
+    for (let i = 0; i < 14; i++) gs.registerSmash(25000, 'GAS PUMP');
+    expect(gs.getWantedStars()).toBe(5);
+    const earlyBefore = gs.getSnapshot().health;
+    gs.update(1.0, 20, 0);
+    const earlyDrop = earlyBefore - gs.getSnapshot().health;
+
+    // Advance 30s at low speed so fiveStarSec climbs without draining via early ticks
+    gs.update(30.0, 5, 0);
+    const lateBefore = gs.getSnapshot().health;
+    gs.update(1.0, 20, 0);
+    const lateDrop = lateBefore - gs.getSnapshot().health;
+
+    expect(lateDrop).toBeGreaterThan(earlyDrop + 0.8);
+  });
+});

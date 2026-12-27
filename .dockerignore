@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-server
+.git
+docs
+blender
+scripts
+tests
+.local-leaderboard.json
+*.log

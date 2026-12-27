@@ -1,0 +1,33 @@
+{
+  "tiers": {
+    "t1": [
+      "/assets/audio/v_t1_og.mp3",
+      "/assets/audio/v_t1_a.mp3",
+      "/assets/audio/v_t1_b.mp3"
+    ],
+    "t2": [
+      "/assets/audio/v_t2_a.mp3",
+      "/assets/audio/v_t2_b.mp3"
+    ],
+    "t3": [
+      "/assets/audio/v_t3_a.mp3",
+      "/assets/audio/v_t3_b.mp3"
+    ],
+    "t4": [
+      "/assets/audio/v_t4_a.mp3",
+      "/assets/audio/v_t4_b.mp3"
+    ],
+    "busted": [
+      "/assets/audio/v_busted_mutter.mp3"
+    ]
+  },
+  "sfx": {
+    "whoosh_r2l": "/assets/audio/sfx_whoosh_r2l.mp3",
+    "whoosh_l2r": "/assets/audio/sfx_whoosh_l2r.mp3",
+    "flame_roar": "/assets/audio/sfx_flame_roar.mp3",
+    "sparks_grind": "/assets/audio/sfx_sparks_grind.mp3",
+    "window_rattle": "/assets/audio/sfx_window_rattle.mp3",
+    "record_scratch": "/assets/audio/sfx_record_scratch.mp3",
+    "aftermath_bed": "/assets/audio/sfx_aftermath_bed.mp3"
+  }
+}

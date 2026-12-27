@@ -1,0 +1,319 @@
+import { SMALL_EARTH_CIRCUMFERENCE_M, type GameSnapshot } from '../core/GameState';
+import { evaluateRunBadges } from '../core/Achievements';
+import { fetchLeaderboard, submitScore, type LeaderboardScore } from '../api/leaderboardClient';
+import { canNativeShareTicket, type TicketSaveResult } from './TicketPostcard';
+
+function formatTime(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem.toString().padStart(2, '0')}`;
+}
+
+function renderScores(listEl: HTMLElement, scores: LeaderboardScore[]): void {
+  if (scores.length === 0) {
+    listEl.innerHTML = '<li class="lb-empty">No citations filed yet. Be the first!</li>';
+    return;
+  }
+  listEl.innerHTML = scores
+    .slice(0, 10)
+    .map(
+      (s, idx) => `
+      <li>
+        <span class="lb-rank">${idx + 1}.</span>
+        <span class="lb-name">${escapeHtml(s.name)}</span>
+        <span class="lb-time">${formatTime(s.survivalSec)}</span>
+        <span class="lb-cash">$${s.apologiesOwed.toLocaleString()}</span>
+      </li>`,
+    )
+    .join('');
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => {
+    const map: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    };
+    return map[ch] ?? ch;
+  });
+}
+
+let supportsDisplayTransition: boolean | undefined;
+function canTransitionDisplay(): boolean {
+  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return supportsDisplayTransition;
+}
+
+function supportsTopLayerExit(): boolean {
+  return Boolean(window.CSS?.supports?.('overlay', 'auto')) && canTransitionDisplay();
+}
+
+async function closeTopLayer(dialog: HTMLDialogElement): Promise<void> {
+  if (!dialog.open) return;
+  if (!supportsTopLayerExit()) {
+    dialog.setAttribute('data-closing', '');
+    const animations = dialog.getAnimations({ subtree: true });
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 400)),
+      ]);
+    }
+    if (!dialog.hasAttribute('data-closing')) return;
+    dialog.removeAttribute('data-closing');
+  }
+  dialog.close();
+}
+
+/**
+ * Manages the native <dialog> BUSTED County Citation and standalone Most Wanted clipboard
+ * following Modern Web Guidance (showModal, top-layer entry/exit transitions, returnValue reset,
+ * and Safari closedby="any" light-dismiss fallback).
+ */
+export class LeaderboardModal {
+  private readonly bustedDialog: HTMLDialogElement;
+  private readonly lbDialog: HTMLDialogElement;
+  private readonly infoDialog: HTMLDialogElement;
+  private readonly submitForm: HTMLFormElement;
+  private readonly nameInput: HTMLInputElement;
+  private readonly submitBtn: HTMLButtonElement;
+  private readonly submitStatus: HTMLElement;
+  private readonly bustedList: HTMLElement;
+  private readonly modalList: HTMLElement;
+  private readonly badgesEl: HTMLElement;
+  private readonly saveTicketBtn: HTMLButtonElement;
+  private lastSnapshot: GameSnapshot | null = null;
+  private lastBestScore = 0;
+  private lastIsNewPb = false;
+  private submittedForRun = false;
+
+  constructor(
+    onPlayAgain: () => void,
+    onSaveTicket?: (snap: GameSnapshot, truckerName: string, bestScore: number, isNewPb: boolean) => Promise<TicketSaveResult>,
+  ) {
+    this.bustedDialog = document.getElementById('busted-dialog') as HTMLDialogElement;
+    this.lbDialog = document.getElementById('leaderboard-dialog') as HTMLDialogElement;
+    this.infoDialog = document.getElementById('info-dialog') as HTMLDialogElement;
+    this.submitForm = document.getElementById('score-submit-form') as HTMLFormElement;
+    this.nameInput = document.getElementById('player-name-input') as HTMLInputElement;
+    this.submitBtn = document.getElementById('score-submit-btn') as HTMLButtonElement;
+    this.submitStatus = document.getElementById('score-submit-status')!;
+    this.bustedList = document.getElementById('busted-lb-list')!;
+    this.modalList = document.getElementById('modal-lb-list')!;
+    this.badgesEl = document.getElementById('rcpt-badges')!;
+    this.saveTicketBtn = document.getElementById('btn-save-ticket') as HTMLButtonElement;
+    const defaultSaveLabel = canNativeShareTicket() ? 'SHARE TICKET' : 'SAVE TICKET';
+    this.saveTicketBtn.textContent = defaultSaveLabel;
+
+    // Restore last entered trucker name convenience
+    const savedName = localStorage.getItem('sorry_truck_name');
+    if (savedName) this.nameInput.value = savedName;
+
+    // Reset returnValue on close per Modern Web Guidance
+    for (const dlg of [this.bustedDialog, this.lbDialog, this.infoDialog]) {
+      dlg.addEventListener('close', () => {
+        dlg.returnValue = '';
+        dlg.removeAttribute('data-closing');
+      });
+    }
+
+    // Route close requests through top-layer exit animation helper
+    this.lbDialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      void closeTopLayer(this.lbDialog);
+    });
+    this.infoDialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      void closeTopLayer(this.infoDialog);
+    });
+
+    // Safari fallback for closedby="any" light dismiss (only runs if native closedBy missing)
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e: PointerEvent, dialog: HTMLDialogElement) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      for (const dlg of document.querySelectorAll<HTMLDialogElement>('dialog[closedby="any"]')) {
+        let pressedOutside = false;
+        dlg.addEventListener('pointerdown', (e) => {
+          pressedOutside = outside(e, dlg);
+        });
+        dlg.addEventListener('pointerup', (e) => {
+          if (pressedOutside && outside(e, dlg)) void closeTopLayer(dlg);
+        });
+      }
+    }
+
+    // Prevent accidental Esc dismissal of BUSTED citation without restarting
+    this.bustedDialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+    });
+
+    document.getElementById('btn-play-again')!.addEventListener('click', () => {
+      this.closeAll();
+      onPlayAgain();
+    });
+
+    this.saveTicketBtn.addEventListener('click', async () => {
+      if (!this.lastSnapshot || !onSaveTicket) return;
+      const defaultLabel = canNativeShareTicket() ? 'SHARE TICKET' : 'SAVE TICKET';
+      this.saveTicketBtn.disabled = true;
+      this.saveTicketBtn.textContent = canNativeShareTicket() ? 'SHARING...' : 'SAVING...';
+      const result = await onSaveTicket(
+        this.lastSnapshot,
+        this.nameInput.value.trim(),
+        this.lastBestScore,
+        this.lastIsNewPb,
+      );
+      if (result === 'cancelled') {
+        this.saveTicketBtn.textContent = defaultLabel;
+        this.saveTicketBtn.disabled = false;
+        return;
+      }
+      this.saveTicketBtn.textContent =
+        result === 'shared' ? 'SHARED!' : result === 'saved' ? 'SAVED!' : 'RETRY';
+      window.setTimeout(() => {
+        this.saveTicketBtn.textContent = defaultLabel;
+        this.saveTicketBtn.disabled = false;
+      }, 1400);
+    });
+
+    this.submitForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!this.lastSnapshot || this.submittedForRun) return;
+      const name = this.nameInput.value.trim();
+      if (!name) return;
+
+      this.submitBtn.disabled = true;
+      this.submitStatus.textContent = 'Filing county apology report...';
+      localStorage.setItem('sorry_truck_name', name);
+
+      const res = await submitScore({
+        name,
+        apologiesOwed: this.lastSnapshot.apologiesOwed,
+        apologiesYelled: this.lastSnapshot.apologiesYelled,
+        maxStars: this.lastSnapshot.maxStars,
+        survivalSec: Math.max(1, Math.round(this.lastSnapshot.survivalSec)),
+      });
+
+      if (res.ok) {
+        this.submittedForRun = true;
+        this.submitStatus.textContent = 'Filed on the Global Most Wanted board!';
+        const scores = await fetchLeaderboard();
+        renderScores(this.bustedList, scores);
+      } else {
+        this.submitBtn.disabled = false;
+        this.submitStatus.textContent = `Could not submit: ${res.error}`;
+      }
+    });
+  }
+
+  async openBustedReceipt(snap: GameSnapshot): Promise<void> {
+    this.lastSnapshot = snap;
+    this.submittedForRun = false;
+    this.submitBtn.disabled = false;
+    this.submitStatus.textContent = '';
+
+    const prevPb = Number(localStorage.getItem('sorry_truck_pb') || '0') || 0;
+    const isNewPb = snap.apologiesOwed > prevPb && snap.apologiesOwed > 0;
+    const bestScore = Math.max(prevPb, snap.apologiesOwed);
+    if (isNewPb) localStorage.setItem('sorry_truck_pb', String(bestScore));
+    this.lastBestScore = bestScore;
+    this.lastIsNewPb = isNewPb;
+    this.saveTicketBtn.disabled = false;
+    this.saveTicketBtn.textContent = canNativeShareTicket() ? 'SHARE TICKET' : 'SAVE TICKET';
+
+    document.getElementById('rcpt-score')!.textContent = `$${snap.apologiesOwed.toLocaleString()}`;
+    document.getElementById('rcpt-pb')!.textContent = `$${bestScore.toLocaleString()}`;
+    document.getElementById('rcpt-new-pb')?.classList.toggle('hidden', !isNewPb);
+    document.getElementById('rcpt-apologies')!.textContent = String(snap.apologiesYelled);
+    document.getElementById('rcpt-cops')!.textContent = String(snap.copsWrecked);
+    document.getElementById('rcpt-laps')!.textContent = (
+      snap.distanceMeters / SMALL_EARTH_CIRCUMFERENCE_M
+    ).toFixed(1);
+    document.getElementById('rcpt-time')!.textContent = formatTime(snap.survivalSec);
+    document.getElementById('rcpt-props')!.textContent = String(snap.propsSmashed);
+
+    const badges = evaluateRunBadges({
+      treesFelled: snap.treesFelled,
+      apologiesYelled: snap.apologiesYelled,
+      bigAirCount: snap.bigAirCount,
+      buildingsSmashed: snap.buildingsSmashed,
+      apologiesOwed: snap.apologiesOwed,
+      maxStars: snap.maxStars,
+    });
+    this.badgesEl.innerHTML = badges
+      .map(
+        (b) => `
+        <div class="rcpt-badge${b.earned ? ' earned' : ''}">
+          <span class="rcpt-badge-top">${b.earned ? '✓' : '□'} ${escapeHtml(b.label)}</span>
+          <span class="rcpt-badge-hint">${escapeHtml(b.hint)}</span>
+        </div>`,
+      )
+      .join('');
+
+    if (!this.bustedDialog.open) {
+      this.bustedDialog.showModal();
+    }
+
+    const scores = await fetchLeaderboard();
+    renderScores(this.bustedList, scores);
+  }
+
+  async openLeaderboard(): Promise<void> {
+    if (this.infoDialog.open) void closeTopLayer(this.infoDialog);
+    this.modalList.innerHTML = '<li class="lb-empty">Loading ledger...</li>';
+    if (!this.lbDialog.open) {
+      this.lbDialog.showModal();
+    }
+    const scores = await fetchLeaderboard();
+    renderScores(this.modalList, scores);
+  }
+
+  openInfo(): void {
+    if (this.lbDialog.open) void closeTopLayer(this.lbDialog);
+    if (!this.infoDialog.open) {
+      this.infoDialog.showModal();
+    }
+  }
+
+  toggleInfo(): void {
+    if (this.infoDialog.open) {
+      void closeTopLayer(this.infoDialog);
+    } else {
+      this.openInfo();
+    }
+  }
+
+  isInfoOpen(): boolean {
+    return this.infoDialog.open;
+  }
+
+  closeAll(): void {
+    if (this.bustedDialog.open) void closeTopLayer(this.bustedDialog);
+    if (this.lbDialog.open) void closeTopLayer(this.lbDialog);
+    if (this.infoDialog.open) void closeTopLayer(this.infoDialog);
+  }
+
+  isAnyOpen(): boolean {
+    return this.bustedDialog.open || this.lbDialog.open || this.infoDialog.open;
+  }
+
+  isLeaderboardOpen(): boolean {
+    return this.lbDialog.open;
+  }
+}

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Bold comic gold badge with crisp ink outline -->
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="#facc15" stroke="#111111" stroke-width="3.2"/>
+
+  <!-- Twin chrome exhaust stacks -->
+  <rect x="7.5" y="13" width="5.5" height="23" rx="2" fill="#e2e8f0" stroke="#111111" stroke-width="2.4"/>
+  <rect x="51" y="13" width="5.5" height="23" rx="2" fill="#e2e8f0" stroke="#111111" stroke-width="2.4"/>
+
+  <!-- Blue metallic semi cab shoulders and fenders -->
+  <rect x="10.5" y="25" width="43" height="23" rx="6" fill="#1d4ed8" stroke="#111111" stroke-width="2.6"/>
+  <rect x="12" y="36" width="6" height="5.5" rx="1.4" fill="#fef08a" stroke="#111111" stroke-width="1.8"/>
+  <rect x="46" y="36" width="6" height="5.5" rx="1.4" fill="#fef08a" stroke="#111111" stroke-width="1.8"/>
+
+  <!-- Skull head and jaw silhouette -->
+  <path d="M18 25 C18 14 24 10 32 10 C40 10 46 14 46 25 C46 32 43.5 34.5 41.8 36.2 L41 44.5 C41 47 37.5 48 32 48 C26.5 48 23 47 23 44.5 L22.2 36.2 C20.5 34.5 18 32 18 25 Z" fill="#f8fafc" stroke="#111111" stroke-width="2.5" stroke-linejoin="round"/>
+
+  <!-- Dark slate bandana cap -->
+  <path d="M17.2 22.5 C17.2 12 23.5 8.5 32 8.5 C40.5 8.5 46.8 12 46.8 22.5 Q32 18.8 17.2 22.5 Z" fill="#1e293b" stroke="#111111" stroke-width="2.4" stroke-linejoin="round"/>
+  <!-- Amber cab marker lights -->
+  <circle cx="24.5" cy="12.2" r="2" fill="#fb923c" stroke="#111111" stroke-width="1.2"/>
+  <circle cx="32" cy="10.8" r="2" fill="#fb923c" stroke="#111111" stroke-width="1.2"/>
+  <circle cx="39.5" cy="12.2" r="2" fill="#fb923c" stroke="#111111" stroke-width="1.2"/>
+
+  <!-- Oversized neon-green Wayfarer sunglasses -->
+  <path d="M12.5 21.5 L51.5 21.5 L49.5 29.8 C48.7 32.6 46 33.6 41.2 33.6 L36.6 33.6 C34 33.6 33 30.8 32 29.2 C31 30.8 30 33.6 27.4 33.6 L22.8 33.6 C18 33.6 15.3 32.6 14.5 29.8 Z" fill="#39ff14" stroke="#111111" stroke-width="2.4" stroke-linejoin="round"/>
+  <rect x="16.8" y="24.2" width="12" height="6.8" rx="2.2" fill="#06240c"/>
+  <rect x="35.2" y="24.2" width="12" height="6.8" rx="2.2" fill="#06240c"/>
+  <circle cx="22.8" cy="27.6" r="2.1" fill="#a3ff6b"/>
+  <circle cx="41.2" cy="27.6" r="2.1" fill="#a3ff6b"/>
+
+  <!-- Nose cavity -->
+  <polygon points="32,33.2 29.6,37.2 34.4,37.2" fill="#111111"/>
+
+  <!-- Toothy grin -->
+  <rect x="23" y="39.2" width="18" height="6.4" rx="2" fill="#111111"/>
+  <rect x="24.4" y="40.0" width="3.3" height="2.8" rx="0.4" fill="#f8fafc"/>
+  <rect x="28.3" y="40.0" width="3.3" height="2.8" rx="0.4" fill="#f8fafc"/>
+  <rect x="32.2" y="40.0" width="3.3" height="2.8" rx="0.4" fill="#f8fafc"/>
+  <rect x="36.1" y="40.0" width="3.3" height="2.8" rx="0.4" fill="#f8fafc"/>
+  <ellipse cx="32" cy="44.3" rx="4.4" ry="1.4" fill="#fb7185"/>
+
+  <!-- Brushed steel front bumper with subtle red SORRRY! accent -->
+  <rect x="6.5" y="47.2" width="51" height="11.2" rx="2.8" fill="#cbd5e1" stroke="#111111" stroke-width="2.6"/>
+  <rect x="9.5" y="49.4" width="45" height="6.8" rx="1.5" fill="#dc2626"/>
+  <text x="32" y="54.9" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="6.8" letter-spacing="0.3" text-anchor="middle" fill="#fef2f2">SORRRY!</text>
+</svg>

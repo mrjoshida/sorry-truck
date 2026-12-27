@@ -1,0 +1,22 @@
+{
+  "name": "I'm Sorrry!",
+  "short_name": "I'm Sorrry!",
+  "description": "Blast around a miniature spherical Earth as the blue I'm Sorrry! skull semi-truck.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#0e1318",
+  "theme_color": "#141c36",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    }
+  ]
+}

@@ -1,0 +1,645 @@
+import * as THREE from 'three';
+import type { GameSnapshot } from '../core/GameState';
+import type { MissionState } from '../core/MissionDirector';
+import type { ActivePowerupEntry } from '../core/PowerupManager';
+import { localRadarCoords } from '../world/PlanetMath';
+
+export interface HudCallbacks {
+  onStart: () => void;
+  onOpenLeaderboard: () => void;
+  onApologizeClick: () => void;
+  onCycleCamera: () => void;
+  onToggleMute: () => void;
+  onTogglePhotoMode?: () => void;
+  onOpenInfo?: () => void;
+}
+
+const SPEAKER_ON_SVG =
+  '<svg class="mute-svg" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">' +
+  '<path d="M4 9.5h4.2L13 5.5v13l-4.8-4H4z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
+  '<path d="M16.2 8.7a4.6 4.6 0 0 1 0 6.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>' +
+  '<path d="M19.1 5.9a8.6 8.6 0 0 1 0 12.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>' +
+  '</svg>';
+
+const SPEAKER_OFF_SVG =
+  '<svg class="mute-svg" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">' +
+  '<path d="M4 9.5h4.2L13 5.5v13l-4.8-4H4z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
+  '<path d="M16.5 9.2l5 5.6M21.5 9.2l-5 5.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' +
+  '</svg>';
+
+export class HudOverlay {
+  private readonly root: HTMLElement;
+  private cinemaTop!: HTMLElement;
+  private cinemaBottom!: HTMLElement;
+  private titleOverlay!: HTMLElement;
+  private titleClockEl!: HTMLElement;
+  private activeHud!: HTMLElement;
+  private scoreEl!: HTMLElement;
+  private comboEl!: HTMLElement;
+  private starsEl!: HTMLElement;
+  private starEls: HTMLSpanElement[] = [];
+  private healthFill!: HTMLElement;
+  private rimTagEl!: HTMLElement;
+  private calloutEl!: HTMLElement;
+  private boxedBox!: HTMLElement;
+  private boxedFill!: HTMLElement;
+  private apologyBtn!: HTMLButtonElement;
+  private apologySubEl!: HTMLElement;
+  private muteBtn!: HTMLButtonElement;
+  private muteBtnIcon!: HTMLElement;
+  private muteBtnLabel!: HTMLElement;
+  private titleMuteBtn!: HTMLButtonElement;
+  private titleMuteBtnIcon!: HTMLElement;
+  private titleMuteBtnLabel!: HTMLElement;
+  private muteHandler: () => void = () => {};
+  private camLabelEl!: HTMLElement;
+  private speedEl!: HTMLElement;
+  private radarCanvas!: HTMLCanvasElement;
+  private radarCtx!: CanvasRenderingContext2D;
+  private facecamFrame!: HTMLElement;
+  private facecamViewport!: HTMLElement;
+  private facecamStatusEl!: HTMLElement;
+  private facecamBars!: NodeListOf<HTMLElement>;
+  private powerupTrayEl!: HTMLElement;
+  private missionCardEl!: HTMLElement;
+  private missionTitleEl!: HTMLElement;
+  private missionProgressEl!: HTMLElement;
+  private missionRewardEl!: HTMLElement;
+  private missionFillEl!: HTMLElement;
+  private prevMissionKey = '';
+  private prevMissionFlash = false;
+  private prevPowerupKey = '';
+  private powerupPillEls = new Map<string, { el: HTMLElement; fill: HTMLElement; sec: HTMLElement }>();
+
+  // Dirty-diff state to prevent redundant DOM mutations & layout thrashing every frame
+  private prevPhase = '';
+  private prevClock = '';
+  private prevScore = -1;
+  private prevSpeed = -1;
+  private prevStars = -1;
+  private prevFlash = false;
+  private prevCombo = -1;
+  private prevHealthPct = -1;
+  private prevBareRims = false;
+  private prevCallout = '';
+  private prevCalloutVis = false;
+  private prevBoxedPct = -1;
+  private prevCooldownText = '';
+  private prevFacecamStatus = '';
+  private prevWincing = false;
+  private prevCritical = false;
+  private prevBustedCam = false;
+  private frameCounter = 0;
+
+  constructor(root: HTMLElement, callbacks: HudCallbacks) {
+    this.root = root;
+    this.mount(callbacks);
+  }
+
+  private mount(cb: HudCallbacks): void {
+    this.root.innerHTML = `
+      <div class="cinema-bar cinema-top" id="cinema-top" aria-hidden="true"></div>
+      <div class="cinema-bar cinema-bottom" id="cinema-bottom" aria-hidden="true"></div>
+
+      <section class="title-overlay" id="title-overlay">
+        <div class="title-top-bar">
+          <button
+            type="button"
+            class="title-mute-btn"
+            id="title-mute-btn"
+            aria-pressed="false"
+            title="Mute / Unmute All Audio (M)"
+          >
+            <span class="mute-icon" aria-hidden="true">${SPEAKER_ON_SVG}</span>
+            <span class="mute-label">AUDIO: ON</span>
+          </button>
+          <div class="broadcast-bug" aria-hidden="true">
+            <span class="live-dot"></span>
+            <span>CH.04 LIVE &middot; <span id="title-clock">02:14 AM</span></span>
+          </div>
+        </div>
+
+        <div class="title-stage">
+          <h1 class="title-sticker">I'm Sorrry!</h1>
+          <div class="title-actions">
+            <button type="button" id="btn-start-game" class="btn-drive">DRIVE</button>
+            <button type="button" id="btn-open-lb" class="btn-tag">MOST WANTED</button>
+            <button type="button" id="btn-open-info" class="btn-tag">HOW TO PLAY</button>
+          </div>
+        </div>
+
+        <div class="controls-whisper">WASD &middot; SHIFT &middot; SPACE &middot; H &middot; C &middot; P &middot; M &middot; ?</div>
+      </section>
+
+      <div class="active-hud hidden" id="active-hud">
+        <div class="hud-top-left top-utility-bar">
+          <button type="button" class="hud-pill-btn" id="btn-hud-lb">WANTED</button>
+          <button type="button" class="hud-pill-btn" id="btn-hud-cam">CAM: <strong id="hud-cam-label">CHASE</strong></button>
+          <button type="button" class="hud-pill-btn hud-pill-photo" id="btn-hud-photo" aria-label="Toggle photo mode">PHOTO</button>
+          <button
+            type="button"
+            class="hud-pill-btn hud-pill-mute"
+            id="btn-mute"
+            aria-pressed="false"
+            title="Mute / Unmute All Audio (M)"
+          >
+            <span class="mute-icon" aria-hidden="true">${SPEAKER_ON_SVG}</span>
+            <span class="mute-label">AUDIO</span>
+          </button>
+          <button
+            type="button"
+            class="hud-pill-btn hud-pill-info"
+            id="btn-hud-info"
+            aria-label="Cab Manual and Controls"
+            title="Cab Manual & Controls (?)"
+          >?</button>
+        </div>
+
+        <aside class="mission-card" id="mission-card" aria-live="polite">
+          <div class="mission-card-top">
+            <span class="mission-tag">DISPATCH</span>
+            <span class="mission-reward" id="mission-reward">$20K</span>
+          </div>
+          <div class="mission-title" id="mission-title">LOADING...</div>
+          <div class="mission-bar-row">
+            <div class="mission-bar"><div class="mission-fill" id="mission-fill"></div></div>
+            <span class="mission-progress" id="mission-progress">0/1</span>
+          </div>
+        </aside>
+
+        <div class="hud-top-center">
+          <div class="callout-banner" id="hud-callout"></div>
+          <div class="boxed-warning hidden" id="hud-boxed-box">
+            <span>BOXED IN! YELL SORRY!</span>
+            <div class="boxed-bar"><div class="boxed-fill" id="hud-boxed-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="wanted-stars" id="hud-stars" aria-label="Wanted level"></div>
+          <div class="cash-block">
+            <span class="cash-label">OWED</span>
+            <span class="cash-value" id="hud-score">$0</span>
+          </div>
+          <div class="combo-badge hidden" id="hud-combo">x1</div>
+          <div class="health-wrap">
+            <div class="health-meta">
+              <span id="hud-rim-tag">TIRES OK</span>
+              <span id="hud-speed">0 MPH</span>
+            </div>
+            <div class="health-bar"><div class="health-fill" id="hud-health-fill"></div></div>
+          </div>
+          <div class="powerup-tray hidden" id="powerup-tray" aria-live="polite"></div>
+        </div>
+
+        <div class="hud-bottom-left">
+          <div class="facecam-frame" id="facecam-frame">
+            <div class="facecam-header">
+              <span class="facecam-dot"></span>
+              <span>CAB CAM</span>
+            </div>
+            <div class="facecam-viewport" id="facecam-viewport">
+              <div class="facecam-scanlines"></div>
+              <div class="facecam-wave" id="facecam-wave">
+                <span></span><span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+            <div class="facecam-status" id="facecam-status">POLITE</div>
+          </div>
+          <div class="radar-frame">
+            <canvas id="globe-radar" width="144" height="144"></canvas>
+            <div class="radar-label">GLOBE</div>
+          </div>
+        </div>
+
+        <div class="hud-bottom-right desktop-only">
+          <button type="button" class="sorry-cta-btn" id="btn-hud-sorry">
+            <span class="sorry-cta-main">I'M SORRRY!</span>
+            <span class="sorry-cta-sub">SPACE</span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    this.cinemaTop = this.root.querySelector('#cinema-top')!;
+    this.cinemaBottom = this.root.querySelector('#cinema-bottom')!;
+    this.titleOverlay = this.root.querySelector('#title-overlay')!;
+    this.titleClockEl = this.root.querySelector('#title-clock')!;
+    this.activeHud = this.root.querySelector('#active-hud')!;
+    this.scoreEl = this.root.querySelector('#hud-score')!;
+    this.comboEl = this.root.querySelector('#hud-combo')!;
+    this.starsEl = this.root.querySelector('#hud-stars')!;
+    this.healthFill = this.root.querySelector('#hud-health-fill')!;
+    this.rimTagEl = this.root.querySelector('#hud-rim-tag')!;
+    this.calloutEl = this.root.querySelector('#hud-callout')!;
+    this.boxedBox = this.root.querySelector('#hud-boxed-box')!;
+    this.boxedFill = this.root.querySelector('#hud-boxed-fill')!;
+    this.apologyBtn = this.root.querySelector('#btn-hud-sorry')!;
+    this.apologySubEl = this.apologyBtn.querySelector('.sorry-cta-sub')!;
+    this.muteBtn = this.root.querySelector('#btn-mute')!;
+    this.muteBtnIcon = this.muteBtn.querySelector('.mute-icon')!;
+    this.muteBtnLabel = this.muteBtn.querySelector('.mute-label')!;
+    this.titleMuteBtn = this.root.querySelector('#title-mute-btn')!;
+    this.titleMuteBtnIcon = this.titleMuteBtn.querySelector('.mute-icon')!;
+    this.titleMuteBtnLabel = this.titleMuteBtn.querySelector('.mute-label')!;
+    this.muteHandler = cb.onToggleMute;
+    this.camLabelEl = this.root.querySelector('#hud-cam-label')!;
+    this.speedEl = this.root.querySelector('#hud-speed')!;
+    this.radarCanvas = this.root.querySelector('#globe-radar')!;
+    this.radarCtx = this.radarCanvas.getContext('2d')!;
+    this.facecamFrame = this.root.querySelector('#facecam-frame')!;
+    this.facecamViewport = this.root.querySelector('#facecam-viewport')!;
+    this.facecamStatusEl = this.root.querySelector('#facecam-status')!;
+    this.facecamBars = this.root.querySelectorAll('#facecam-wave span');
+    this.powerupTrayEl = this.root.querySelector('#powerup-tray')!;
+    this.missionCardEl = this.root.querySelector('#mission-card')!;
+    this.missionTitleEl = this.root.querySelector('#mission-title')!;
+    this.missionProgressEl = this.root.querySelector('#mission-progress')!;
+    this.missionRewardEl = this.root.querySelector('#mission-reward')!;
+    this.missionFillEl = this.root.querySelector('#mission-fill')!;
+
+    // Pre-create the 5 wanted star elements once (no innerHTML churn every frame!)
+    for (let i = 0; i < 5; i++) {
+      const span = document.createElement('span');
+      span.className = 'star';
+      span.textContent = '★';
+      this.starsEl.appendChild(span);
+      this.starEls.push(span);
+    }
+
+    this.root.querySelector('#btn-start-game')!.addEventListener('click', cb.onStart);
+    this.root.querySelector('#btn-open-lb')!.addEventListener('click', cb.onOpenLeaderboard);
+    this.root.querySelector('#btn-hud-lb')!.addEventListener('click', cb.onOpenLeaderboard);
+    this.root.querySelector('#btn-hud-cam')!.addEventListener('click', cb.onCycleCamera);
+    const handleMuteClick = () => this.muteHandler();
+    this.muteBtn.addEventListener('click', handleMuteClick);
+    this.titleMuteBtn.addEventListener('click', handleMuteClick);
+    this.apologyBtn.addEventListener('click', cb.onApologizeClick);
+    this.root.querySelector('#btn-hud-photo')!.addEventListener('click', () => {
+      cb.onTogglePhotoMode?.();
+    });
+    const handleInfoClick = () => cb.onOpenInfo?.();
+    this.root.querySelector('#btn-open-info')!.addEventListener('click', handleInfoClick);
+    this.root.querySelector('#btn-hud-info')!.addEventListener('click', handleInfoClick);
+  }
+
+  setPhotoHidden(hidden: boolean): void {
+    this.activeHud.classList.toggle('photo-hidden', hidden);
+    this.titleOverlay.classList.toggle('hidden', hidden || this.prevPhase !== 'title');
+  }
+
+  setMissionState(mission: MissionState): void {
+    const key = `${mission.id}:${mission.progress}:${mission.target}:${mission.rewardDollars}:${mission.title}`;
+    if (key !== this.prevMissionKey) {
+      this.prevMissionKey = key;
+      this.missionTitleEl.textContent = mission.title;
+      this.missionProgressEl.textContent = `${mission.progress}/${mission.target}`;
+      this.missionRewardEl.textContent = `$${Math.round(mission.rewardDollars / 1000)}K`;
+      const pct = mission.target > 0 ? Math.min(100, Math.round((mission.progress / mission.target) * 100)) : 0;
+      this.missionFillEl.style.width = `${pct}%`;
+    }
+    const flashing = mission.flashTimer > 0.01;
+    if (flashing !== this.prevMissionFlash) {
+      this.missionCardEl.classList.toggle('is-complete', flashing);
+      this.prevMissionFlash = flashing;
+    }
+  }
+
+  setCameraLabel(mode: string): void {
+    this.camLabelEl.textContent = mode.toUpperCase();
+  }
+
+  bindMuteToggle(handler: () => void): void {
+    this.muteHandler = handler;
+  }
+
+  setMuted(muted: boolean): void {
+    const iconSvg = muted ? SPEAKER_OFF_SVG : SPEAKER_ON_SVG;
+    const pressed = muted ? 'true' : 'false';
+
+    this.muteBtn.classList.toggle('is-muted', muted);
+    this.muteBtn.setAttribute('aria-pressed', pressed);
+    this.muteBtnIcon.innerHTML = iconSvg;
+    this.muteBtnLabel.textContent = muted ? 'MUTED' : 'AUDIO';
+
+    this.titleMuteBtn.classList.toggle('is-muted', muted);
+    this.titleMuteBtn.setAttribute('aria-pressed', pressed);
+    this.titleMuteBtnIcon.innerHTML = iconSvg;
+    this.titleMuteBtnLabel.textContent = muted ? 'MUTED' : 'AUDIO: ON';
+  }
+
+  getFacecamViewportEl(): HTMLElement | null {
+    if (this.prevPhase === 'title' || this.prevPhase === '') return null;
+    return this.facecamViewport;
+  }
+
+  setFacecamState(jawOpen01: number, isWincing: boolean, snap: GameSnapshot, timeSec: number): void {
+    const critical = snap.health < 40 && snap.phase === 'playing';
+    const busted = snap.phase === 'busted';
+    if (isWincing !== this.prevWincing) {
+      this.facecamFrame.classList.toggle('wincing', isWincing);
+      this.prevWincing = isWincing;
+    }
+    if (critical !== this.prevCritical) {
+      this.facecamFrame.classList.toggle('critical', critical);
+      this.prevCritical = critical;
+    }
+    if (busted !== this.prevBustedCam) {
+      this.facecamFrame.classList.toggle('busted', busted);
+      this.prevBustedCam = busted;
+    }
+
+    let statusText = 'POLITE';
+    if (busted) statusText = 'BUSTED...';
+    else if (isWincing) statusText = 'WINCE!!';
+    else if (jawOpen01 > 0.25) statusText = "I'M SORRRY!!";
+    else if (snap.vocalTier === 't4') statusText = 'EXHAUSTED';
+    else if (snap.vocalTier === 't3') statusText = 'SPIRALING';
+    else if (snap.vocalTier === 't2') statusText = 'PANICKING';
+
+    if (statusText !== this.prevFacecamStatus) {
+      this.facecamStatusEl.textContent = statusText;
+      this.prevFacecamStatus = statusText;
+    }
+
+    // Update waveform bars only every 2nd frame (~30Hz)
+    if (this.frameCounter % 2 === 0) {
+      const weights = [0.6, 0.95, 1.0, 0.85, 0.55];
+      for (let i = 0; i < this.facecamBars.length; i++) {
+        const wobble = 0.72 + 0.28 * Math.abs(Math.sin(timeSec * 24 + i * 1.9));
+        const pct = Math.max(14, Math.min(100, Math.round(14 + jawOpen01 * 86 * weights[i] * wobble)));
+        this.facecamBars[i].style.height = `${pct}%`;
+      }
+    }
+  }
+
+  update(
+    snap: GameSnapshot,
+    speedMps: number,
+    playerPos: THREE.Vector3,
+    playerForward: THREE.Vector3,
+    policePositions: THREE.Vector3[],
+    gasPositions: THREE.Vector3[],
+    timeSec: number,
+    repairPositions: THREE.Vector3[] = [],
+    powerupRadarPoints: Array<{ pos: THREE.Vector3; color: string }> = [],
+    activePowerups: ActivePowerupEntry[] = [],
+  ): void {
+    this.frameCounter++;
+
+    if (snap.phase !== this.prevPhase) {
+      const isPlaying = snap.phase === 'playing';
+      this.cinemaTop.classList.toggle('cinema-open', isPlaying);
+      this.cinemaBottom.classList.toggle('cinema-open', isPlaying);
+      this.titleOverlay.classList.toggle('hidden', snap.phase !== 'title');
+      this.activeHud.classList.toggle('hidden', snap.phase === 'title');
+      this.activeHud.classList.toggle('busted-mode', snap.phase === 'busted');
+      this.prevPhase = snap.phase;
+    }
+
+    if (snap.phase === 'title') {
+      const mins = 14 + Math.floor(timeSec / 60);
+      const secs = Math.floor(timeSec) % 60;
+      const clock = `02:${String(mins % 60).padStart(2, '0')}:${String(secs).padStart(2, '0')} AM`;
+      if (clock !== this.prevClock) {
+        this.titleClockEl.textContent = clock;
+        this.prevClock = clock;
+      }
+      return;
+    }
+
+    if (snap.apologiesOwed !== this.prevScore) {
+      this.scoreEl.textContent = `$${snap.apologiesOwed.toLocaleString()}`;
+      this.prevScore = snap.apologiesOwed;
+    }
+
+    const mph = Math.round(speedMps * 2.237);
+    if (mph !== this.prevSpeed) {
+      this.speedEl.textContent = `${mph} MPH`;
+      this.prevSpeed = mph;
+    }
+
+    // Class-toggle cached star elements only when wantedStars or strobe flips
+    const flash = Math.sin(timeSec * 11) > 0;
+    if (snap.wantedStars !== this.prevStars || flash !== this.prevFlash) {
+      for (let i = 0; i < 5; i++) {
+        const el = this.starEls[i];
+        const lit = i < snap.wantedStars;
+        el.classList.toggle('lit-red', lit && flash);
+        el.classList.toggle('lit-blue', lit && !flash);
+      }
+      this.prevStars = snap.wantedStars;
+      this.prevFlash = flash;
+    }
+
+    const activeCombo = snap.combo > 1 && snap.comboTimer > 0 ? snap.combo : 0;
+    if (activeCombo !== this.prevCombo) {
+      this.comboEl.classList.toggle('hidden', activeCombo === 0);
+      if (activeCombo > 0) this.comboEl.textContent = `x${activeCombo}`;
+      this.prevCombo = activeCombo;
+    }
+
+    const healthPct = Math.round(Math.max(0, Math.min(100, snap.health)));
+    if (healthPct !== this.prevHealthPct) {
+      this.healthFill.style.width = `${healthPct}%`;
+      this.healthFill.classList.toggle('danger', healthPct < 35);
+      this.prevHealthPct = healthPct;
+    }
+    if (snap.bareRims !== this.prevBareRims) {
+      this.healthFill.classList.toggle('bare', snap.bareRims);
+      this.rimTagEl.textContent = snap.bareRims ? 'BARE RIMS!' : 'TIRES OK';
+      this.prevBareRims = snap.bareRims;
+    }
+
+    const calloutVis = Boolean(snap.lastCallout && snap.lastCalloutAge < 2.2);
+    if (calloutVis !== this.prevCalloutVis || (calloutVis && snap.lastCallout !== this.prevCallout)) {
+      if (calloutVis) this.calloutEl.textContent = snap.lastCallout;
+      this.calloutEl.classList.toggle('visible', calloutVis);
+      this.prevCalloutVis = calloutVis;
+      this.prevCallout = snap.lastCallout;
+    }
+
+    const boxedPct = snap.boxedInProgress > 0.04 && snap.phase === 'playing'
+      ? Math.round(snap.boxedInProgress * 100)
+      : 0;
+    if (boxedPct !== this.prevBoxedPct) {
+      this.boxedBox.classList.toggle('hidden', boxedPct === 0);
+      if (boxedPct > 0) this.boxedFill.style.width = `${boxedPct}%`;
+      this.prevBoxedPct = boxedPct;
+    }
+
+    const cooldownText = snap.shockwaveCooldown > 0.05 ? `${snap.shockwaveCooldown.toFixed(1)}s` : 'SPACE';
+    if (cooldownText !== this.prevCooldownText) {
+      this.apologyBtn.classList.toggle('cooldown', cooldownText !== 'SPACE');
+      this.apologySubEl.textContent = cooldownText;
+      this.prevCooldownText = cooldownText;
+    }
+
+    // Compact active powerup buff tray (dirty-diff keyed by active types + rounded tenths)
+    const trayVisible = snap.phase === 'playing' && activePowerups.length > 0;
+    const pKey = trayVisible
+      ? activePowerups.map((p) => `${p.type}:${Math.ceil(p.remainingSec * 10)}`).join('|')
+      : '';
+    if (pKey !== this.prevPowerupKey) {
+      this.prevPowerupKey = pKey;
+      this.powerupTrayEl.classList.toggle('hidden', !trayVisible);
+      const alive = new Set<string>();
+      for (const entry of activePowerups) {
+        if (!trayVisible) break;
+        alive.add(entry.type);
+        let pill = this.powerupPillEls.get(entry.type);
+        if (!pill) {
+          const el = document.createElement('div');
+          el.className = 'powerup-pill';
+          el.style.setProperty('--buff-color', entry.color);
+          const row = document.createElement('div');
+          row.className = 'powerup-pill-row';
+          const lbl = document.createElement('span');
+          lbl.className = 'powerup-pill-label';
+          lbl.textContent = `${entry.glyph} ${entry.shortLabel}`;
+          const sec = document.createElement('span');
+          sec.className = 'powerup-pill-sec';
+          row.append(lbl, sec);
+          const bar = document.createElement('div');
+          bar.className = 'powerup-pill-bar';
+          const fill = document.createElement('div');
+          fill.className = 'powerup-pill-fill';
+          fill.style.background = entry.color;
+          bar.append(fill);
+          el.append(row, bar);
+          this.powerupTrayEl.append(el);
+          pill = { el, fill, sec };
+          this.powerupPillEls.set(entry.type, pill);
+        }
+        pill.sec.textContent = `${entry.remainingSec.toFixed(1)}s`;
+        pill.fill.style.width = `${Math.max(0, Math.min(100, entry.progress * 100)).toFixed(1)}%`;
+      }
+      for (const [k, v] of this.powerupPillEls.entries()) {
+        if (!alive.has(k)) {
+          v.el.remove();
+          this.powerupPillEls.delete(k);
+        }
+      }
+    }
+
+    // Throttle 2D canvas radar redraw to 20Hz (every 3rd frame)
+    if (this.frameCounter % 3 === 0) {
+      this.drawGlobeRadar(
+        playerPos,
+        playerForward,
+        policePositions,
+        gasPositions,
+        repairPositions,
+        powerupRadarPoints,
+        timeSec,
+      );
+    }
+  }
+
+  private drawGlobeRadar(
+    playerPos: THREE.Vector3,
+    playerForward: THREE.Vector3,
+    policePositions: THREE.Vector3[],
+    gasPositions: THREE.Vector3[],
+    repairPositions: THREE.Vector3[],
+    powerupRadarPoints: Array<{ pos: THREE.Vector3; color: string }>,
+    timeSec: number,
+  ): void {
+    const ctx = this.radarCtx;
+    const size = this.radarCanvas.width;
+    const cx = size / 2;
+    const cy = size / 2;
+    const r = size / 2 - 6;
+
+    ctx.clearRect(0, 0, size, size);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(10, 14, 18, 0.82)';
+    ctx.fill();
+    ctx.strokeStyle = '#111317';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(57, 255, 20, 0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.clip();
+
+    ctx.strokeStyle = 'rgba(57, 255, 20, 0.2)';
+    ctx.lineWidth = 1;
+    for (const frac of [0.38, 0.72]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.stroke();
+
+    const range = 135;
+    const pulse = 0.7 + 0.3 * Math.sin(timeSec * 6);
+    for (const gp of gasPositions) {
+      const pt = localRadarCoords(playerPos, playerForward, gp, range);
+      if (!pt) continue;
+      const px = cx + pt.x * (r - 6);
+      const py = cy - pt.y * (r - 6);
+      ctx.fillStyle = `rgba(250, 204, 21, ${pulse.toFixed(2)})`;
+      ctx.fillRect(px - 3, py - 3, 6, 6);
+    }
+
+    // Pulsing cyan-green + crosses for ready Tire Swap repair bays
+    ctx.fillStyle = `rgba(45, 212, 191, ${pulse.toFixed(2)})`;
+    for (const rp of repairPositions) {
+      const pt = localRadarCoords(playerPos, playerForward, rp, range);
+      if (!pt) continue;
+      const px = cx + pt.x * (r - 6);
+      const py = cy - pt.y * (r - 6);
+      ctx.fillRect(px - 1.5, py - 5, 3, 10);
+      ctx.fillRect(px - 5, py - 1.5, 10, 3);
+    }
+
+    // Glowing colored diamond markers for active roadside powerups
+    for (const pp of powerupRadarPoints) {
+      const pt = localRadarCoords(playerPos, playerForward, pp.pos, range);
+      if (!pt) continue;
+      const px = cx + pt.x * (r - 6);
+      const py = cy - pt.y * (r - 6);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = pp.color;
+      ctx.strokeStyle = '#111317';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(-3.1, -3.1, 6.2, 6.2);
+      ctx.strokeRect(-3.1, -3.1, 6.2, 6.2);
+      ctx.restore();
+    }
+
+    const strobe = Math.sin(timeSec * 14) > 0;
+    for (let i = 0; i < policePositions.length; i++) {
+      const pt = localRadarCoords(playerPos, playerForward, policePositions[i], range);
+      if (!pt) continue;
+      const px = cx + pt.x * (r - 6);
+      const py = cy - pt.y * (r - 6);
+      ctx.beginPath();
+      ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = (i % 2 === 0 ? strobe : !strobe) ? '#ff2a3c' : '#2d8bff';
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#39ff14';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 7);
+    ctx.lineTo(cx + 5, cy + 5);
+    ctx.lineTo(cx, cy + 2);
+    ctx.lineTo(cx - 5, cy + 5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+}
