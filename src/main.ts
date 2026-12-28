@@ -68,7 +68,7 @@ import {
 import { TouchControls } from './ui/TouchControls';
 import { LeaderboardModal } from './ui/LeaderboardModal';
 import { saveCitationPostcard } from './ui/TicketPostcard';
-import { exportHighlightGif } from './render/HighlightGifExporter';
+import { exportHighlightGifAsync } from './render/HighlightGifExporter';
 import { SetpieceController } from './game/SetpieceController';
 import { registerDebugBridge } from './game/DebugBridge';
 
@@ -193,6 +193,7 @@ async function bootstrap(): Promise<void> {
   let lastJawOpen = 0;
   let lastNearbyPoliceCount = 0;
   let lastReplayGifBytes = 0;
+  let isReplayEncoding = false;
   let activeSlowMoScale = 1.0;
   let lastDriftRoll = 0;
   let gasPumpsExploded = 0;
@@ -240,40 +241,53 @@ async function bootstrap(): Promise<void> {
 
       window.requestAnimationFrame(() => {
         if (runGeneration !== bustedGen) return;
-        try {
-          if (highlightClip.frames.length === 0) {
-            lastReplayGifBytes = 0;
-            modal.setReplayUnavailable();
-            return;
-          }
-          const result = exportHighlightGif({
-            clip: highlightClip,
-            renderer: renderer.renderer,
-            scene: renderer.scene,
-            truck,
-            police,
-            chopper,
-            updateVisibility: (pos) => {
-              worldHandle.updateVisibility(pos);
-              props.updateVisibilityOnly(pos);
-            },
-            focusShadowsOn: (pos, refresh) => renderer.focusShadowsOn(pos, refresh),
-            setReflectorVisible: (vis) => roadReflector.setVisible(vis),
-            getLiveReflectorVisible: () => roadReflector.isVisible(),
-          });
-          if (runGeneration !== bustedGen) return;
-          if (result) {
-            lastReplayGifBytes = result.bytes.byteLength;
-            modal.setReplayGif(result.blob, result.label);
-          } else {
-            lastReplayGifBytes = 0;
-            modal.setReplayUnavailable();
-          }
-        } catch (err) {
-          console.warn('HighlightGifExporter failed:', err);
+        if (highlightClip.frames.length === 0) {
           lastReplayGifBytes = 0;
-          modal.setReplayUnavailable('REPLAY FAILED');
+          modal.setReplayUnavailable();
+          return;
         }
+        isReplayEncoding = true;
+        void exportHighlightGifAsync({
+          clip: highlightClip,
+          renderer: renderer.renderer,
+          scene: renderer.scene,
+          truck,
+          police,
+          chopper,
+          chunkSize: 2,
+          shouldCancel: () => runGeneration !== bustedGen,
+          onProgress: (done, total) => {
+            if (runGeneration === bustedGen) modal.setReplayProgress(done, total);
+          },
+          updateVisibility: (pos) => {
+            worldHandle.updateVisibility(pos);
+            props.updateVisibilityOnly(pos);
+          },
+          focusShadowsOn: (pos, refresh) => renderer.focusShadowsOn(pos, refresh),
+          setReflectorVisible: (vis) => roadReflector.setVisible(vis),
+          getLiveReflectorVisible: () => roadReflector.isVisible(),
+        })
+          .then((result) => {
+            if (runGeneration !== bustedGen) return;
+            if (result) {
+              lastReplayGifBytes = result.bytes.byteLength;
+              modal.setReplayGif(result.blob, result.label);
+            } else {
+              lastReplayGifBytes = 0;
+              modal.setReplayUnavailable();
+            }
+          })
+          .catch((err) => {
+            if (runGeneration !== bustedGen) return;
+            console.warn('HighlightGifExporter failed:', err);
+            lastReplayGifBytes = 0;
+            modal.setReplayUnavailable('REPLAY FAILED');
+          })
+          .finally(() => {
+            if (runGeneration === bustedGen) {
+              isReplayEncoding = false;
+            }
+          });
       });
     }, 2600);
   };
@@ -282,6 +296,9 @@ async function bootstrap(): Promise<void> {
     if (versionWatcher.reloadIfUpdatePending()) {
       return;
     }
+    // Bump generation BEFORE any await so in-flight async GIF encoding cancels immediately
+    runGeneration++;
+    isReplayEncoding = false;
     if (bustedReceiptTimeout !== null) {
       window.clearTimeout(bustedReceiptTimeout);
       bustedReceiptTimeout = null;
@@ -341,7 +358,6 @@ async function bootstrap(): Promise<void> {
     peakAirAlt = 0;
     recentApologyBurstTimer = 0;
     recentShearIds.clear();
-    runGeneration++;
     lastJawOpen = 0;
     lastNearbyPoliceCount = 0;
     lastReplayGifBytes = 0;
@@ -878,6 +894,8 @@ async function bootstrap(): Promise<void> {
     setLastReplayGifBytes: (v) => {
       lastReplayGifBytes = v;
     },
+    getReplayState: () => modal.getReplayState(),
+    isReplayEncoding: () => isReplayEncoding,
     setImpactFlash: (v) => {
       impactFlash = Math.max(impactFlash, v);
     },
@@ -923,6 +941,13 @@ async function bootstrap(): Promise<void> {
   let elapsedSec = 0;
   const fixedDt = 1 / 60;
   const zeroVel = new THREE.Vector3();
+  const tmpUpNow = new THREE.Vector3();
+  const tmpRightNow = new THREE.Vector3();
+  const tmpSkidPos = new THREE.Vector3();
+  const tmpChopperPos = new THREE.Vector3();
+  const tmpWheelPos = new THREE.Vector3();
+  const tmpNegFwd = new THREE.Vector3();
+  const readyRepairPositions: THREE.Vector3[] = [];
   const noopTreeHit = () => {};
 
   const stepFixed = (dt: number) => {
@@ -973,7 +998,8 @@ async function bootstrap(): Promise<void> {
       worldHandle.updateAnimatedProps(elapsedSec);
       powerupSystem.update(dt, titlePos, 0);
       world.step();
-      particles.updateSleet(dt, titlePos, titlePos.clone().normalize(), truck.getForward());
+      tmpUpNow.copy(titlePos).normalize();
+      particles.updateSleet(dt, titlePos, tmpUpNow, truck.getForward());
       particles.update(dt, window.innerHeight * renderer.renderer.getPixelRatio());
       return;
     }
@@ -1239,7 +1265,7 @@ async function bootstrap(): Promise<void> {
     const truckFwd = truck.getForward();
     const truckVel = truck.getVelocity();
     const truckAlt = truck.getAltitude();
-    const upNow = truckPos.clone().normalize();
+    const upNow = tmpUpNow.copy(truckPos).normalize();
 
     if (!isBusted && bareRims && !prevBareRims) {
       audio.playTireBlowout();
@@ -1256,7 +1282,7 @@ async function bootstrap(): Promise<void> {
         const swatRes = evaluateChopperSwat({
           truckPos,
           truckAlt,
-          chopperPos: chopper.getWorldPosition(new THREE.Vector3()),
+          chopperPos: chopper.getWorldPosition(tmpChopperPos),
           chopperActive: chopper.isActive(),
           chopperSwatted: chopper.isSwatted(),
           apologyBurstActive: recentApologyBurstTimer > 0,
@@ -1326,10 +1352,10 @@ async function bootstrap(): Promise<void> {
       );
       if (driftBlown.length > 0) {
         audio.playTireBlowout();
-        const wp = new THREE.Vector3();
+        tmpNegFwd.copy(truckFwd).negate();
         for (const wid of driftBlown) {
-          if (truck.getWheelWorldPosition(wid, wp)) {
-            particles.emitSparks(wp, truckFwd.clone().negate(), upNow, 12);
+          if (truck.getWheelWorldPosition(wid, tmpWheelPos)) {
+            particles.emitSparks(tmpWheelPos, tmpNegFwd, upNow, 12);
           }
         }
         state.showBanner('REAR TIRE SHREDDED!');
@@ -1426,9 +1452,11 @@ async function bootstrap(): Promise<void> {
         skidTimer += dt;
         if (skidTimer >= 0.045) {
           skidTimer = 0;
-          const rightNow = truckFwd.clone().cross(upNow).normalize();
-          skidMarks.stamp(truckPos.clone().addScaledVector(rightNow, -1.05), truckFwd, bareRims);
-          skidMarks.stamp(truckPos.clone().addScaledVector(rightNow, 1.05), truckFwd, bareRims);
+          tmpRightNow.crossVectors(truckFwd, upNow).normalize();
+          tmpSkidPos.copy(truckPos).addScaledVector(tmpRightNow, -1.05);
+          skidMarks.stamp(tmpSkidPos, truckFwd, bareRims);
+          tmpSkidPos.copy(truckPos).addScaledVector(tmpRightNow, 1.05);
+          skidMarks.stamp(tmpSkidPos, truckFwd, bareRims);
         }
       }
 
@@ -1716,7 +1744,7 @@ async function bootstrap(): Promise<void> {
     // Step Rapier3D dynamic flying debris world, breakable chunks & lively crowd
     world.step();
     breakableDebris.update(dt);
-    particles.updateSleet(dt, truckPos, truckPos.clone().normalize(), truckFwd);
+    particles.updateSleet(dt, truckPos, upNow, truckFwd);
     particles.update(dt, window.innerHeight * renderer.renderer.getPixelRatio());
     bystanders.update(dt, truckPos, elapsedSec, truck.getVelocity());
     worldHandle.updateAnimatedProps(elapsedSec);
@@ -1725,16 +1753,18 @@ async function bootstrap(): Promise<void> {
 
     lastNearbyPoliceCount = policeRes.nearbyWithin11m;
     if (!isBusted) {
-      const snapForRec = state.getSnapshot();
-      highlightRecorder.sample(dt, {
-        timeSec: elapsedSec,
-        combo: snapForRec.combo,
-        dollarsOwed: snapForRec.apologiesOwed,
-        nearbyPoliceCount: lastNearbyPoliceCount,
-        impactFlash,
-        truck: truck.captureReplayPose(lastJawOpen, truckDamage.getSnapshot()),
-        police: police.sampleNearestPoses(truckPos, 6),
-        chopper: chopper.captureReplayPose(),
+      highlightRecorder.sampleLazy(dt, impactFlash, () => {
+        const snapForRec = state.getSnapshot();
+        return {
+          timeSec: elapsedSec,
+          combo: snapForRec.combo,
+          dollarsOwed: snapForRec.apologiesOwed,
+          nearbyPoliceCount: lastNearbyPoliceCount,
+          impactFlash,
+          truck: truck.captureReplayPose(lastJawOpen, truckDamage.getSnapshot()),
+          police: police.sampleNearestPoses(truckPos, 6),
+          chopper: chopper.captureReplayPose(),
+        };
       });
     }
 
@@ -1922,9 +1952,11 @@ async function bootstrap(): Promise<void> {
       snap.phase === 'playing' && !isPhoto,
     );
 
-    const readyRepairPositions = worldHandle.repairBays
-      .filter((b) => b.cooldown <= 0)
-      .map((b) => b.pos);
+    readyRepairPositions.length = 0;
+    for (let i = 0; i < worldHandle.repairBays.length; i++) {
+      const b = worldHandle.repairBays[i];
+      if (b.cooldown <= 0) readyRepairPositions.push(b.pos);
+    }
     hud.update(
       snap,
       truck.getSpeed(),

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLANET_RADIUS, surfaceBasis } from '../world/PlanetMath';
+import { PLANET_RADIUS, writeSurfaceQuaternion } from '../world/PlanetMath';
 
 /**
  * Ring buffer of 280 pre-allocated InstancedMesh skid-mark quads stamped tangent
@@ -39,9 +39,8 @@ export class SkidMarkRibbon {
     const idx = this.cursor;
     this.cursor = (this.cursor + 1) % this.maxCount;
     this._pos.copy(worldPos).normalize().multiplyScalar(PLANET_RADIUS + 0.048);
-    const basis = surfaceBasis(this._pos, forward);
     this.dummy.position.copy(this._pos);
-    this.dummy.quaternion.copy(basis.quaternion);
+    writeSurfaceQuaternion(this._pos, forward, this.dummy.quaternion);
     this.dummy.scale.set(1, 1, 1);
     this.dummy.updateMatrix();
     this.mesh.setMatrixAt(idx, this.dummy.matrix);

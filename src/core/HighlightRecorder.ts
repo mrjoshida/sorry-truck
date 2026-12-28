@@ -199,9 +199,30 @@ export class HighlightRecorder {
       chopper: ChopperReplayPose;
     },
   ): boolean {
+    return this.sampleLazy(dt, input.impactFlash, () => input);
+  }
+
+  /**
+   * Zero-allocation sub-interval sampler: tracks peak `impactFlash` every fixed step,
+   * and invokes `capture` ONLY when a 12 Hz sample tick is due (~85% fewer pose allocations).
+   */
+  sampleLazy(
+    dt: number,
+    impactFlash: number | undefined,
+    capture: () => {
+      timeSec: number;
+      combo: number;
+      dollarsOwed: number;
+      nearbyPoliceCount: number;
+      impactFlash?: number;
+      truck: HighlightTruckPose;
+      police: PoliceReplayPose[];
+      chopper: ChopperReplayPose;
+    },
+  ): boolean {
     const clampedFlash =
-      typeof input.impactFlash === 'number' && Number.isFinite(input.impactFlash)
-        ? Math.max(0, Math.min(1, input.impactFlash))
+      typeof impactFlash === 'number' && Number.isFinite(impactFlash)
+        ? Math.max(0, Math.min(1, impactFlash))
         : 0;
     if (clampedFlash > this.pendingImpactFlash) {
       this.pendingImpactFlash = clampedFlash;
@@ -214,6 +235,14 @@ export class HighlightRecorder {
     this.sampleAccum -= HIGHLIGHT_SAMPLE_INTERVAL_SEC;
     if (this.sampleAccum > HIGHLIGHT_SAMPLE_INTERVAL_SEC) {
       this.sampleAccum = 0;
+    }
+
+    const input = capture();
+    if (typeof input.impactFlash === 'number' && Number.isFinite(input.impactFlash)) {
+      const capFlash = Math.max(0, Math.min(1, input.impactFlash));
+      if (capFlash > this.pendingImpactFlash) {
+        this.pendingImpactFlash = capFlash;
+      }
     }
 
     const continuousBonus =
