@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
 import type { GameState } from '../core/GameState';
-import type { JobFormManager, JobFormId } from '../core/JobFormManager';
+import type { JobFormManager, JobFormId, JobFormTier } from '../core/JobFormManager';
 import type { HighlightRecorder } from '../core/HighlightRecorder';
 import type { HeadlightState, TruckDamageModel, WheelId } from '../core/TruckDamageModel';
 import type { MissionDirector } from '../core/MissionDirector';
@@ -28,6 +28,7 @@ import type { SorryTruck } from '../entities/SorryTruck';
 import type { PoliceDirector } from '../entities/PoliceDirector';
 import type { NewsChopper } from '../entities/NewsChopper';
 import type { RollingLogPool } from '../entities/RollingLogPool';
+import type { LoggingTrailer } from '../entities/LoggingTrailer';
 import type { SetpieceController } from './SetpieceController';
 
 export interface DebugBridgeDeps {
@@ -44,6 +45,7 @@ export interface DebugBridgeDeps {
   police: PoliceDirector;
   chopper: NewsChopper;
   rollingLogs: RollingLogPool;
+  loggingTrailer: LoggingTrailer;
   truckDamage: TruckDamageModel;
   jobForms: JobFormManager;
   highlightRecorder: HighlightRecorder;
@@ -76,6 +78,7 @@ export interface DebugBridgeDeps {
   handleToggleMute: () => boolean;
   handleChopperSwat: (label: string, headline: string, dollars: number, scoreMult: number) => void;
   handleBuildingDestruction: (ev: BuildingDestructionEvent, impactSpeed: number, scoreMult: number) => void;
+  handleTrailerDamage: (amount: number) => { shattered: boolean; hp: number; maxHp: number; attached: boolean };
   getPerfSnapshot: () => {
     fps: number;
     frameMsAvg: number;
@@ -134,13 +137,28 @@ export function registerDebugBridge(deps: DebugBridgeDeps): void {
       return deps.truckDamage.getSnapshot();
     },
     getJobFormState: () => deps.jobForms.getState(),
-    setJobForm: (id: JobFormId) => {
-      if (deps.jobForms.setActiveForm(id, true)) {
-        deps.truck.setJobForm(id);
-        deps.hud.setJobForm(deps.jobForms.getState().def);
+    setJobForm: (id: JobFormId, tier?: JobFormTier) => {
+      const targetTier: JobFormTier = tier === 2 ? 2 : 1;
+      if (deps.jobForms.setActiveForm(id, true, targetTier === 2)) {
+        const st = deps.jobForms.getState();
+        deps.truck.setJobForm(st.activeForm, st.activeTier);
+        deps.state.setComboWindowMultiplier(deps.jobForms.getComboWindowMultiplier());
+        deps.loggingTrailer.setAttached(
+          deps.jobForms.hasLoggingTrailer(),
+          deps.truck.getPosition(),
+          deps.truck.getForward(),
+          deps.truck.getAltitude(),
+        );
+        const hintText =
+          deps.jobForms.isTimberBossActive() && deps.loggingTrailer.isAttached()
+            ? `TRAILER ${Math.round(deps.loggingTrailer.getHealth())}% · WHIP`
+            : st.progressHint;
+        deps.hud.setJobForm(st.def, st.activeTier, hintText);
       }
       return deps.jobForms.getState();
     },
+    getTrailerState: () => deps.loggingTrailer.getState(),
+    damageTrailer: (amount: number) => deps.handleTrailerDamage(amount),
     dropTestLog: () => {
       const ok = deps.rollingLogs.dropLog(
         deps.truck.getPosition(),
@@ -208,6 +226,8 @@ export function registerDebugBridge(deps: DebugBridgeDeps): void {
         truck: deps.truck,
         police: deps.police,
         chopper: deps.chopper,
+        trailer: deps.loggingTrailer,
+        rollingLogs: deps.rollingLogs,
         updateVisibility: (pos) => {
           deps.worldHandle.updateVisibility(pos);
           deps.props.updateVisibilityOnly(pos);

@@ -37,6 +37,7 @@ function makeDirectorWithUnit(pos: THREE.Vector3, vel: THREE.Vector3, hp = 100) 
     flankSide: 0,
     stunTimer: 0,
     ramCooldown: 0,
+    trailerHitCooldown: 0,
     nearMissCooldown: 10,
     isSwat: false,
     hp,
@@ -170,6 +171,7 @@ describe('PoliceDirector physical collisions & destruction', () => {
       flankSide: 1,
       stunTimer: 0,
       ramCooldown: 0,
+      trailerHitCooldown: 0,
       nearMissCooldown: 10,
       isSwat: false,
       hp: 100,
@@ -231,6 +233,7 @@ describe('PoliceDirector physical collisions & destruction', () => {
       flankSide: 1,
       stunTimer: 0,
       ramCooldown: 0,
+      trailerHitCooldown: 0,
       nearMissCooldown: 10,
       isSwat: false,
       hp: 100,
@@ -270,5 +273,35 @@ describe('PoliceDirector physical collisions & destruction', () => {
     const hazardWrecks = fastDir.checkGantryHazard(origin, 8, particles);
     expect(hazardWrecks.length).toBe(1);
     expect(hazardWrecks[0].cause).toBe('gantry');
+  });
+
+  it('resolves solid cop-vs-trailer contact: drift whip wrecks with zero damage, straight hits bounce & respect cooldown', () => {
+    const centerPos = new THREE.Vector3(0, PLANET_RADIUS, 0);
+    const tailPos = new THREE.Vector3(0, PLANET_RADIUS, 3.2).normalize().multiplyScalar(PLANET_RADIUS);
+    const particles = makeParticles();
+
+    // 1. Active drift whip wrecks cruiser with zero trailer damage
+    const whipHitPos = new THREE.Vector3(0, PLANET_RADIUS, 5.5).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: whipDir } = makeDirectorWithUnit(whipHitPos, new THREE.Vector3(0, 0, -25));
+    const whipRes = whipDir.resolveTrailerContact(centerPos, tailPos, 0.6, false, particles);
+    expect(whipRes.wrecked.length).toBe(1);
+    expect(whipRes.wrecked[0].cause).toBe('trailer');
+    expect(whipRes.trailerDamage).toBe(0);
+
+    // 2. Straight driving bounces cruiser, deals 16 damage, separates position, and honors cooldown
+    const bumpPos = new THREE.Vector3(0, PLANET_RADIUS, 5.2).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: bumpDir, internal: bumpInt } = makeDirectorWithUnit(bumpPos, new THREE.Vector3(0, 0, -25));
+    const first = bumpDir.resolveTrailerContact(centerPos, tailPos, 0.0, false, particles);
+    expect(first.wrecked.length).toBe(0);
+    expect(first.trailerDamage).toBe(16);
+    expect(first.copsBounced).toBe(1);
+    expect((bumpInt.units[0].vel as THREE.Vector3).z).toBeGreaterThan(10);
+    expect((bumpInt.units[0].pos as THREE.Vector3).distanceTo(tailPos)).toBeGreaterThan(4.2);
+
+    // Move cruiser back into contact immediately: cooldown prevents double-damage spam
+    (bumpInt.units[0].pos as THREE.Vector3).copy(bumpPos);
+    const second = bumpDir.resolveTrailerContact(centerPos, tailPos, 0.0, false, particles);
+    expect(second.trailerDamage).toBe(0);
+    expect(second.copsBounced).toBe(0);
   });
 });

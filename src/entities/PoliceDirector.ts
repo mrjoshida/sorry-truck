@@ -23,6 +23,7 @@ interface PoliceUnit {
   flankSide: number; // -1 left, 0 chase, +1 right
   stunTimer: number;
   ramCooldown: number;
+  trailerHitCooldown: number;
   nearMissCooldown: number;
   isSwat: boolean;
   hp: number;
@@ -55,6 +56,7 @@ export type CruiserWreckCause =
   | 'beacon'
   | 'container'
   | 'log'
+  | 'trailer'
   | 'airslam';
 
 export interface PoliceReplayPose {
@@ -300,6 +302,84 @@ export class PoliceDirector {
       this.destroyUnit(u, 'log', up, particles, tmpRes);
     }
     return tmpRes.cruisersDestroyed;
+  }
+
+  /** Solid cop-vs-trailer collision: drift whip or chrome wrecks cruisers with zero damage; straight hits bounce cops & chip trailer HP. */
+  resolveTrailerContact(
+    centerPos: THREE.Vector3,
+    tailPos: THREE.Vector3,
+    whipIntensity01: number,
+    chromeInvincible: boolean,
+    particles: ParticleSystem,
+  ): { wrecked: CruiserWreckEvent[]; trailerDamage: number; copsBounced: number } {
+    const tmpRes = this.makeEmptyResult();
+    let trailerDamage = 0;
+    let copsBounced = 0;
+    const centerR = 3.8;
+    const tailR = 4.3;
+    const centerRSq = centerR * centerR;
+    const tailRSq = tailR * tailR;
+    const whipKills = whipIntensity01 >= 0.25 || chromeInvincible;
+
+    for (const u of this.units) {
+      if (u.destroyed) continue;
+      const dCenterSq = u.pos.distanceToSquared(centerPos);
+      const dTailSq = u.pos.distanceToSquared(tailPos);
+      const hitCenter = dCenterSq <= centerRSq;
+      const hitTail = dTailSq <= tailRSq;
+      if (!hitCenter && !hitTail) continue;
+
+      const useTail = hitTail && (!hitCenter || dTailSq <= dCenterSq);
+      const refOrigin = useTail ? tailPos : centerPos;
+      const refRadius = useTail ? tailR : centerR;
+      this._up.copy(u.pos).normalize();
+      this._away.copy(u.pos).sub(refOrigin);
+      this._away.addScaledVector(this._up, -this._away.dot(this._up));
+      if (this._away.lengthSq() < 1e-4) this._away.copy(u.forward).negate();
+      else this._away.normalize();
+
+      if (whipKills) {
+        u.lastAttackerTimer = 3.5;
+        u.vel.addScaledVector(this._away, 26.0 + whipIntensity01 * 14.0);
+        u.vel.addScaledVector(this._up, 6.0);
+        this.destroyUnit(u, 'trailer', this._up, particles, tmpRes);
+        continue;
+      }
+
+      // Straight driving: keep cruisers solidly outside the trailer body (no clipping into cab).
+      const dNow = Math.sqrt(Math.max(0.0001, useTail ? dTailSq : dCenterSq));
+      const sepNeeded = refRadius + 0.12 - dNow;
+      if (sepNeeded > 0) {
+        u.pos.addScaledVector(this._away, sepNeeded).normalize().multiplyScalar(PLANET_RADIUS);
+        u.mesh.position.copy(u.pos);
+      }
+      const inward = u.vel.dot(this._away);
+      if (inward < 0) {
+        u.vel.addScaledVector(this._away, -inward);
+      }
+
+      if (u.trailerHitCooldown <= 0) {
+        u.trailerHitCooldown = 0.95;
+        u.vel.addScaledVector(this._away, 18.0);
+        u.stunTimer = Math.max(u.stunTimer, 0.55);
+        particles.emitSparks(u.pos.clone().addScaledVector(this._up, 0.9), this._away, this._up, 10);
+        trailerDamage += u.isSwat ? 24 : 16;
+        copsBounced++;
+      }
+    }
+
+    return { wrecked: tmpRes.cruisersDestroyed, trailerDamage, copsBounced };
+  }
+
+  /** Swinging articulated logging trailer whip: wrecks cruisers caught across center or tail sweep. */
+  applyTrailerWhip(
+    centerPos: THREE.Vector3,
+    tailPos: THREE.Vector3,
+    whipIntensity01: number,
+    particles: ParticleSystem,
+  ): CruiserWreckEvent[] {
+    if (whipIntensity01 < 0.25) return [];
+    return this.resolveTrailerContact(centerPos, tailPos, whipIntensity01, false, particles).wrecked;
   }
 
   /** Big Air touchdown shockwave: wrecks inner cruisers, shoves outer units & clears spikes. */
@@ -785,6 +865,7 @@ export class PoliceDirector {
             u.wreckSmokeTimer = 0;
             u.stunTimer = 0;
             u.ramCooldown = 0;
+            u.trailerHitCooldown = 0;
             u.nearMissCooldown = 1.5;
             u.lastAttackerTimer = 0;
             this.repositionNearHorizon(u, truckPos, truckForward, i);
@@ -825,6 +906,7 @@ export class PoliceDirector {
 
       if (u.stunTimer > 0) u.stunTimer = Math.max(0, u.stunTimer - dt);
       if (u.ramCooldown > 0) u.ramCooldown = Math.max(0, u.ramCooldown - dt);
+      if (u.trailerHitCooldown > 0) u.trailerHitCooldown = Math.max(0, u.trailerHitCooldown - dt);
       if (u.nearMissCooldown > 0) u.nearMissCooldown = Math.max(0, u.nearMissCooldown - dt);
       if (u.lastAttackerTimer > 0) u.lastAttackerTimer = Math.max(0, u.lastAttackerTimer - dt);
 
@@ -1042,6 +1124,9 @@ export class PoliceDirector {
     } else if (cause === 'log') {
       label = u.isSwat ? "SWAT VAN LOGGED 'EM!" : "LOGGED 'EM!";
       dollars = u.isSwat ? 24000 : 18000;
+    } else if (cause === 'trailer') {
+      label = u.isSwat ? 'SWAT VAN TRAILER WHIPPED!' : 'TRAILER WHIP!!';
+      dollars = u.isSwat ? 36000 : 28000;
     } else if (cause === 'airslam') {
       label = u.isSwat ? 'SWAT VAN TOP ROPE!' : 'FROM THE TOP ROPE!!';
       dollars = u.isSwat ? 40000 : 32000;
@@ -1107,6 +1192,7 @@ export class PoliceDirector {
       flankSide: idx % 3 === 0 ? 0 : idx % 3 === 1 ? -1 : 1,
       stunTimer: 0,
       ramCooldown: 0,
+      trailerHitCooldown: 0,
       nearMissCooldown: 1.5,
       isSwat,
       hp: isSwat ? 165 : 100,
