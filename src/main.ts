@@ -461,6 +461,9 @@ async function bootstrap(): Promise<void> {
     onSelectGraphics: (quality: GraphicsQuality) => {
       applyGraphicsQuality(quality);
     },
+    onSelectLook: (look) => {
+      applyBroadcastLook(look, false);
+    },
     onCycleLook: () => {
       applyBroadcastLook(nextBroadcastLook(activeBroadcastLook), true);
     },

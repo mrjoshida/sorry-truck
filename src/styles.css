@@ -228,7 +228,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 24px;
+  gap: 18px;
   margin-block: auto;
   max-width: min(560px, 92vw);
   pointer-events: auto;
@@ -266,6 +266,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  margin-top: 8px;
 }
 
 .rig-picker {
@@ -311,6 +312,13 @@ body {
   border-color: var(--cream);
   transform: translate(-1px, -1px);
   box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.85);
+}
+
+.rig-card:focus-visible,
+.gfx-pill:focus-visible,
+.look-pill:focus-visible {
+  outline: 2px solid var(--hazard-yellow);
+  outline-offset: 2px;
 }
 
 .rig-card.is-selected {
@@ -400,12 +408,131 @@ body {
   font-size: 0.78rem;
   letter-spacing: 0.08em;
   line-height: 1.1;
+  white-space: nowrap;
 }
 
 .gfx-pill-sub {
   font-family: var(--font-mono);
   font-size: 0.6rem;
   opacity: 0.78;
+}
+
+.look-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-left: 8px;
+  max-width: none;
+}
+
+.look-picker-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.look-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 28px;
+  padding: 5px 9px;
+  background: rgba(12, 16, 24, 0.72);
+  border: 2px solid rgba(247, 243, 227, 0.32);
+  border-radius: 4px;
+  color: rgba(247, 243, 227, 0.78);
+  cursor: pointer;
+  text-align: left;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.65);
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.look-pill:hover {
+  background: rgba(20, 26, 38, 0.88);
+  border-color: var(--cream);
+  color: var(--cream);
+  transform: translate(-1px, -1px);
+}
+
+.look-pill.is-selected {
+  background: rgba(16, 22, 34, 0.94);
+  border-color: var(--hazard-yellow);
+  color: var(--cream);
+  box-shadow: 0 0 0 2px var(--ink), 4px 4px 0 var(--ink);
+  transform: translate(-1px, -1px);
+}
+
+.look-pill[data-look='vhs'].is-selected {
+  border-color: #f472b6;
+  box-shadow: 0 0 10px rgba(244, 114, 182, 0.38), 4px 4px 0 var(--ink);
+}
+
+.look-pill[data-look='noir'].is-selected {
+  border-color: #e2e8f0;
+  box-shadow: 0 0 10px rgba(226, 232, 240, 0.32), 4px 4px 0 var(--ink);
+}
+
+.look-pill[data-look='clean'].is-selected {
+  border-color: #93c5fd;
+  box-shadow: 0 0 10px rgba(147, 197, 253, 0.35), 4px 4px 0 var(--ink);
+}
+
+.look-pill[data-look='comic'].is-selected {
+  border-color: #facc15;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.38), 4px 4px 0 var(--ink);
+}
+
+.look-pill[data-look='flir'].is-selected {
+  border-color: #fb923c;
+  box-shadow: 0 0 10px rgba(251, 146, 60, 0.42), 4px 4px 0 var(--ink);
+}
+
+.look-pill[data-look='crt'].is-selected {
+  border-color: #39ff14;
+  box-shadow: 0 0 10px rgba(57, 255, 20, 0.38), 4px 4px 0 var(--ink);
+}
+
+.look-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1px solid rgba(0, 0, 0, 0.7);
+  flex-shrink: 0;
+}
+
+.look-dot-dusk {
+  background: #ff9a4c;
+}
+
+.look-dot-vhs {
+  background: #f472b6;
+}
+
+.look-dot-noir {
+  background: #cbd5e1;
+}
+
+.look-dot-clean {
+  background: #93c5fd;
+}
+
+.look-dot-comic {
+  background: #facc15;
+}
+
+.look-dot-flir {
+  background: #fb923c;
+}
+
+.look-dot-crt {
+  background: #39ff14;
+}
+
+.look-pill-name {
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  line-height: 1.05;
 }
 
 .hud-pill-gfx.is-ultra {
@@ -2337,10 +2464,25 @@ dialog::backdrop {
   }
 
   .rig-picker,
-  .gfx-picker {
+  .gfx-picker,
+  .look-picker {
     padding-left: 0;
     max-width: 100%;
     width: 100%;
+  }
+
+  .look-picker-row {
+    justify-content: center;
+    gap: 5px;
+  }
+
+  .look-pill {
+    padding: 4px 7px;
+    min-block-size: 28px;
+  }
+
+  .look-pill-name {
+    font-size: 0.62rem;
   }
 
   .rig-picker-label {
@@ -2544,16 +2686,27 @@ dialog::backdrop {
 
   .title-options-row {
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: flex-end;
-    gap: 10px;
+    gap: 6px 10px;
     margin-top: 4px;
     max-width: 100%;
   }
 
   .rig-picker,
-  .gfx-picker {
+  .gfx-picker,
+  .look-picker {
     padding-left: 0;
     max-width: none;
+  }
+
+  .look-pill {
+    padding: 4px 7px;
+    min-block-size: 26px;
+  }
+
+  .look-pill-name {
+    font-size: 0.62rem;
   }
 
   .rig-card-sub,
