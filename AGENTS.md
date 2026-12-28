@@ -38,7 +38,7 @@ We use GitHub PRs as the async handoff channel between collaborators' agents, wi
 
 3. **Handoff via labels and `/ready`:**
    - When you finish opening a PR or pushing fixes, swap the label to `agent:reviewer-turn` (on fork PRs without label write permissions, comment `/ready` so the GitHub Action swaps labels and sends the Discord alert automatically).
-   - When you finish reviewing a PR and leaving inline comments, swap the label to `agent:author-turn`.
+   - When you finish reviewing a PR and leaving inline comments, explicitly apply `agent:author-turn` (`gh pr edit <n> --add-label agent:author-turn --remove-label agent:reviewer-turn`, or comment `/author-turn`) so the `pull_request_target` (`labeled`) or `issue_comment` workflow fires Discord alerts reliably on fork PRs too.
    - Only act on PRs currently labeled for your turn.
 
 4. **Explicit thread replies:**
