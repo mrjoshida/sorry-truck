@@ -357,5 +357,31 @@ describe('PoliceDirector physical collisions & destruction', () => {
     expect(outerRes.pushed).toBe(0);
     expect((outerInt.units[0].vel as THREE.Vector3).z).toBeGreaterThan(10);
     expect(outerInt.units[0].stunTimer).toBeGreaterThanOrEqual(0.7);
+
+    // 5. Cruiser flanking near the hitch blasts cleanly laterally away (never forward into the cab)
+    const hitchTrailerPos = new THREE.Vector3(0, PLANET_RADIUS, 6.6).normalize().multiplyScalar(PLANET_RADIUS);
+    const hitchFlankPos = new THREE.Vector3(2.0, PLANET_RADIUS, 4.0).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: hitchDir, internal: hitchInt } = makeDirectorWithUnit(
+      hitchFlankPos,
+      new THREE.Vector3(-12, 0, 0),
+    );
+    const hitchRes = hitchDir.applyApologyShockwave(truckPos, 26, false, hitchTrailerPos, particles);
+    expect(hitchRes.pushed).toBe(1);
+    const hv = hitchInt.units[0].vel as THREE.Vector3;
+    expect(hv.x).toBeGreaterThan(25);
+    expect(Math.abs(hv.z)).toBeLessThan(2.5);
+
+    // 6. Lightweight air-horn startle stays gentle and never disarms spike strips
+    const hornPos = new THREE.Vector3(0, PLANET_RADIUS, 8).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: hornDir, scene: hornScene, internal: hornInt } = makeDirectorWithUnit(
+      hornPos,
+      new THREE.Vector3(0, 0, -20),
+    );
+    const hornSpike = new THREE.Group();
+    hornScene.add(hornSpike);
+    hornInt.spikeStrips.push({ mesh: hornSpike, pos: hornPos.clone(), age: 1.0 });
+    expect(hornDir.applyHornStartle(truckPos, 11)).toBe(1);
+    expect(hornInt.units[0].stunTimer).toBeCloseTo(0.3, 3);
+    expect(hornInt.spikeStrips.length).toBe(1);
   });
 });

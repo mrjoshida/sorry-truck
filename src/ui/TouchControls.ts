@@ -93,7 +93,7 @@ export class TouchControls {
     }
   }
 
-  setSorryCooldown(cooldownSec: number, maxCooldownSec = 3.5): void {
+  setSorryCooldown(cooldownSec: number, maxCooldownSec = 2.8): void {
     if (!this.sorryBtnEl || !this.sorrySubEl) return;
     const active = cooldownSec > 0.05;
     const pct = active

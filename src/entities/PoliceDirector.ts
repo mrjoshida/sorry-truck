@@ -251,6 +251,26 @@ export class PoliceDirector {
     return count;
   }
 
+  /** Lightweight air-horn startle (gentle nudge & brief hesitation; no spin-out, pop, or spike disarm). */
+  applyHornStartle(origin: THREE.Vector3, radius = 11): number {
+    if (!Number.isFinite(radius) || radius <= 0) return 0;
+    let nudged = 0;
+    for (const u of this.units) {
+      if (u.destroyed) continue;
+      const dist = u.pos.distanceTo(origin);
+      if (dist >= radius || dist <= 0.05) continue;
+      const up = u.pos.clone().normalize();
+      const away = u.pos.clone().sub(origin);
+      away.addScaledVector(up, -away.dot(up));
+      if (away.lengthSq() < 1e-4) away.copy(u.forward).negate();
+      else away.normalize();
+      u.vel.addScaledVector(away, 12.0);
+      u.stunTimer = Math.max(u.stunTimer, 0.3);
+      nudged++;
+    }
+    return nudged;
+  }
+
   /** Startles & radially blasts nearby police cruisers outward (canceling inward chase velocity) + disarms spike strips. */
   applyApologyShockwave(
     origin: THREE.Vector3,
@@ -259,22 +279,35 @@ export class PoliceDirector {
     secondaryOrigin?: THREE.Vector3,
     particles?: ParticleSystem,
   ): { pushed: number; spikeDisarmed: number } {
+    if (!Number.isFinite(radius) || radius <= 0) {
+      return { pushed: 0, spikeDisarmed: 0 };
+    }
     let pushed = 0;
     const baseOut = fuelScorch ? 44.0 : 34.0;
     const stunSec = fuelScorch ? 1.85 : 1.35;
     const outerRadius = radius * 1.32;
+    const segVec = secondaryOrigin ? secondaryOrigin.clone().sub(origin) : null;
+    const segLenSq = segVec ? segVec.lengthSq() : 0;
+    const bestOrigin = new THREE.Vector3();
+
     for (const u of this.units) {
       if (u.destroyed) continue;
-      let bestOrigin = origin;
-      let dist = u.pos.distanceTo(origin);
-      if (secondaryOrigin) {
-        const dSec = u.pos.distanceTo(secondaryOrigin);
-        if (dSec < dist) {
-          dist = dSec;
-          bestOrigin = secondaryOrigin;
-        }
+      // Project onto closest point along [origin, secondaryOrigin] so cruisers flanking near the hitch blast laterally instead of toward the cab
+      if (secondaryOrigin && segVec && segLenSq > 1e-6) {
+        const t = THREE.MathUtils.clamp(
+          ((u.pos.x - origin.x) * segVec.x +
+            (u.pos.y - origin.y) * segVec.y +
+            (u.pos.z - origin.z) * segVec.z) /
+            segLenSq,
+          0,
+          1,
+        );
+        bestOrigin.copy(origin).addScaledVector(segVec, t);
+      } else {
+        bestOrigin.copy(origin);
       }
-      if (dist <= 0.05 || dist >= outerRadius) continue;
+      const dist = u.pos.distanceTo(bestOrigin);
+      if (dist >= outerRadius) continue;
 
       const up = u.pos.clone().normalize();
       const away = u.pos.clone().sub(bestOrigin);
@@ -322,7 +355,7 @@ export class PoliceDirector {
       }
     }
     let spikeDisarmed = 0;
-    const spikeRadius = fuelScorch ? 26 : 20;
+    const spikeRadius = Math.min(radius, fuelScorch ? 26 : 20);
     for (let i = this.spikeStrips.length - 1; i >= 0; i--) {
       const stripPos = this.spikeStrips[i].pos;
       const hitPrimary = stripPos.distanceTo(origin) < spikeRadius;

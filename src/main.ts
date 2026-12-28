@@ -1152,7 +1152,7 @@ async function bootstrap(): Promise<void> {
       triggerHaptic(22);
       truck.triggerHornBounce();
       bystanders.scatterFrom(hornPos, 38);
-      police.applyApologyShockwave(hornPos, 11);
+      police.applyHornStartle(hornPos, 11);
       newsTicker.pushEvent('horn', state.getSnapshot().hornHonks);
       juice.spawnPopup(hornPos.clone().addScaledVector(hornUp, 4.0), 'HONK!!', '#facc15');
     }

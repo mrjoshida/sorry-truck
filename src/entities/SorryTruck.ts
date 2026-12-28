@@ -217,11 +217,12 @@ export class SorryTruck {
         void main() {
           float r = length(vPos.xz);
           float ang = atan(vPos.z, vPos.x);
-          float leading = smoothstep(0.84, 0.96, r) * smoothstep(1.0, 0.965, r);
+          float leading = smoothstep(0.84, 0.96, r) * (1.0 - smoothstep(0.965, 1.0, r));
           float body = smoothstep(0.32, 0.88, r) * (1.0 - smoothstep(0.95, 1.0, r));
-          float spokes = 0.55 + 0.45 * pow(0.5 + 0.5 * sin(ang * 24.0 + uProgress * 6.0), 3.0);
+          float s = max(0.0, 0.5 + 0.5 * sin(ang * 24.0 + uProgress * 6.0));
+          float spokes = 0.55 + 0.45 * (s * s * s);
           float band = body * spokes * 0.65 + leading * 1.15;
-          float alpha = band * uOpacity;
+          float alpha = clamp(band * uOpacity, 0.0, 1.0);
           if (alpha <= 0.008) discard;
           vec3 col = mix(uColor, vec3(1.0, 1.0, 1.0), clamp(leading * 0.92, 0.0, 1.0));
           gl_FragColor = vec4(col, alpha);
@@ -256,9 +257,9 @@ export class SorryTruck {
         uniform float uOpacity;
         varying vec2 vUv;
         void main() {
-          float rim = pow(1.0 - abs(vUv.y - 0.5) * 2.0, 1.35);
-          float crest = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.65, vUv.y);
-          float alpha = (rim * 0.55 + crest * 0.28) * uOpacity;
+          float rim = pow(max(1e-4, 1.0 - abs(vUv.y - 0.5) * 2.0), 1.35);
+          float crest = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.65, 1.0, vUv.y));
+          float alpha = clamp((rim * 0.55 + crest * 0.28) * uOpacity, 0.0, 1.0);
           if (alpha <= 0.008) discard;
           vec3 col = mix(uColor, vec3(1.0), rim * 0.55);
           gl_FragColor = vec4(col, alpha);
@@ -851,6 +852,7 @@ export class SorryTruck {
     this.shockwaveRingMat.uniforms.uProgress.value = 0;
     this.shockwaveRingMat.uniforms.uOpacity.value = 0.95;
     this.shockwaveEchoMat.uniforms.uOpacity.value = 0;
+    this.shockwaveRing.scale.set(2.2, 1, 2.2);
     this.shockwaveRing.visible = true;
     this.shockwaveEcho.visible = false;
     // Tiny comedic adrenaline burst forward!
