@@ -176,6 +176,7 @@ function makeMockExportDeps(frames: HighlightKeyframe[]) {
     setReflectorVisible: vi.fn((v: boolean) => { reflectorVis = v; }),
     getLiveReflectorVisible: vi.fn(() => reflectorVis),
     getState: () => ({
+      savedTruckPos: savedTruck.pos,
       curRT,
       savedRT,
       curScissor,
@@ -216,6 +217,14 @@ describe('HighlightGifExporter async chunking & share hardening', () => {
       expect(progress).toEqual([[2, 5], [4, 5], [5, 5]]);
       expect(REPLAY_GIF_WIDTH).toBe(384);
       expect(REPLAY_GIF_HEIGHT).toBe(216);
+
+      // Every async chunk's first frame (i=0, 2, 4) must pass refresh=true to avoid stale restored shadows
+      const shadowCalls = (deps.focusShadowsOn as ReturnType<typeof vi.fn>).mock.calls;
+      const savedTruckPos = deps.getState().savedTruckPos;
+      const replayRefreshes = shadowCalls
+        .filter((call) => call[0] !== savedTruckPos)
+        .map((call) => Boolean(call[1]));
+      expect(replayRefreshes).toEqual([true, false, true, false, true]);
 
       const st = deps.getState();
       expect(st.curRT).toBe(st.savedRT);

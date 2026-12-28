@@ -38,7 +38,7 @@ export function surfacePoint(lat: number, lon: number, altitude = 0): THREE.Vect
 
 /**
  * Zero-allocation parallel transport of `prevForward` onto tangent plane orthogonal to `up`, written into `out`.
- * Safe when `out === prevForward`.
+ * Safe when `out === prevForward`, NOT safe when `out === up`.
  */
 export function parallelTransportForwardInto(
   prevForward: THREE.Vector3,

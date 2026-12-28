@@ -163,6 +163,7 @@ export class LeaderboardModal {
       this.saveGifBtn.textContent = getDefaultGifLabel();
       this.saveGifBtn.addEventListener('click', async () => {
         if (!this.replayGifBlob || !this.saveGifBtn) return;
+        const activeBlob = this.replayGifBlob;
         const defaultGifLabel = getDefaultGifLabel();
         if (this.saveGifResetTimer !== null) {
           window.clearTimeout(this.saveGifResetTimer);
@@ -170,8 +171,8 @@ export class LeaderboardModal {
         }
         this.saveGifBtn.disabled = true;
         this.saveGifBtn.textContent = canNativeShareHighlightGif() ? 'SHARING...' : 'SAVING...';
-        const res = await shareOrSaveHighlightGif(this.replayGifBlob, this.replayGifLabel);
-        if (!this.saveGifBtn) return;
+        const res = await shareOrSaveHighlightGif(activeBlob, this.replayGifLabel);
+        if (!this.saveGifBtn || this.replayGifBlob !== activeBlob) return;
         if (res === 'cancelled') {
           this.saveGifBtn.textContent = defaultGifLabel;
           this.saveGifBtn.disabled = !this.replayGifBlob;

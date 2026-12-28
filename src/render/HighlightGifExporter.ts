@@ -464,7 +464,8 @@ function encodeReplayChunk(
       cam.updateMatrixWorld();
 
       params.updateVisibility(_tmpPos);
-      params.focusShadowsOn(_tmpPos, i === 0 || i % 6 === 0);
+      // Always refresh shadows on the first frame of each chunk (previous chunk's finally restored live shadows)
+      params.focusShadowsOn(_tmpPos, i === startIdx || i % 6 === 0);
 
       renderer.clear();
       renderer.render(scene, cam);
