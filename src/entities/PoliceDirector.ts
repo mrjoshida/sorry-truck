@@ -251,32 +251,83 @@ export class PoliceDirector {
     return count;
   }
 
-  /** Startles & radially shoves nearby police cruisers + disarms nearby spike strips when player slams SPACE! */
+  /** Startles & radially blasts nearby police cruisers outward (canceling inward chase velocity) + disarms spike strips. */
   applyApologyShockwave(
     origin: THREE.Vector3,
-    radius = 20,
+    radius = 26,
     fuelScorch = false,
+    secondaryOrigin?: THREE.Vector3,
+    particles?: ParticleSystem,
   ): { pushed: number; spikeDisarmed: number } {
     let pushed = 0;
-    const shoveSpeed = fuelScorch ? 32.0 : 24.0;
-    const stunSec = fuelScorch ? 1.45 : 0.9;
+    const baseOut = fuelScorch ? 44.0 : 34.0;
+    const stunSec = fuelScorch ? 1.85 : 1.35;
+    const outerRadius = radius * 1.32;
     for (const u of this.units) {
       if (u.destroyed) continue;
-      const dist = u.pos.distanceTo(origin);
-      if (dist < radius && dist > 0.1) {
-        const up = u.pos.clone().normalize();
-        const away = u.pos.clone().sub(origin);
-        away.addScaledVector(up, -away.dot(up)).normalize();
-        u.vel.addScaledVector(away, shoveSpeed);
+      let bestOrigin = origin;
+      let dist = u.pos.distanceTo(origin);
+      if (secondaryOrigin) {
+        const dSec = u.pos.distanceTo(secondaryOrigin);
+        if (dSec < dist) {
+          dist = dSec;
+          bestOrigin = secondaryOrigin;
+        }
+      }
+      if (dist <= 0.05 || dist >= outerRadius) continue;
+
+      const up = u.pos.clone().normalize();
+      const away = u.pos.clone().sub(bestOrigin);
+      away.addScaledVector(up, -away.dot(up));
+      if (away.lengthSq() < 1e-4) away.copy(u.forward).negate();
+      else away.normalize();
+
+      // Cancel inward chase velocity first so charging 5-star units fully reverse outward!
+      const radial = u.vel.dot(away);
+      if (radial < 0) {
+        u.vel.addScaledVector(away, -radial);
+      }
+
+      if (dist < radius) {
+        const falloff = 1.0 - 0.35 * (dist / radius);
+        const targetOut = baseOut * falloff;
+        const outNow = u.vel.dot(away);
+        if (outNow < targetOut) {
+          u.vel.addScaledVector(away, targetOut - outNow);
+        }
+        // Close-range instant pop so boxed-in cruisers jump visibly off the fenders on frame 1
+        if (dist < 10.5) {
+          const bump = Math.min(1.8, (10.5 - dist) * 0.35);
+          u.pos.addScaledVector(away, bump).normalize().multiplyScalar(PLANET_RADIUS);
+          u.mesh.position.copy(u.pos);
+        }
+        // Visible fishtail spin-out away from blast
+        const spinSign = u.flankSide >= 0 ? 1 : -1;
+        u.forward.applyAxisAngle(up, spinSign * (0.85 + 0.35 * falloff));
+        parallelTransportForwardInto(u.forward, up, u.forward);
+
         u.stunTimer = Math.max(u.stunTimer, stunSec);
         u.lastAttackerTimer = 3.5;
+        if (particles) {
+          particles.emitSparks(u.pos.clone().addScaledVector(up, 0.9), away, up, 6);
+        }
         pushed++;
+      } else {
+        // Outer startle ring keeps perimeter 5-star cops from instantly swarming back in
+        const outNow = u.vel.dot(away);
+        if (outNow < 18.0) {
+          u.vel.addScaledVector(away, 18.0 - outNow);
+        }
+        u.stunTimer = Math.max(u.stunTimer, 0.7);
       }
     }
     let spikeDisarmed = 0;
-    const spikeRadius = fuelScorch ? 24 : 18;
+    const spikeRadius = fuelScorch ? 26 : 20;
     for (let i = this.spikeStrips.length - 1; i >= 0; i--) {
-      if (this.spikeStrips[i].pos.distanceTo(origin) < spikeRadius) {
+      const stripPos = this.spikeStrips[i].pos;
+      const hitPrimary = stripPos.distanceTo(origin) < spikeRadius;
+      const hitSecondary = secondaryOrigin ? stripPos.distanceTo(secondaryOrigin) < spikeRadius : false;
+      if (hitPrimary || hitSecondary) {
         this.scene.remove(this.spikeStrips[i].mesh);
         this.spikeStrips.splice(i, 1);
         spikeDisarmed++;
@@ -929,12 +980,18 @@ export class PoliceDirector {
       const maxSpd = u.isSwat ? 30.5 : 33.5 + wantedStars * 0.9;
       const turnRate = u.isSwat ? 2.1 : 2.9;
 
-      u.forward.applyAxisAngle(this._up, -steer * turnRate * dt);
-      parallelTransportForwardInto(u.forward, this._up, u.forward);
-
-      const targetSpd = u.stunTimer > 0 ? 6.0 : gcDist > 38 ? maxSpd * 1.12 : maxSpd;
-      this._desiredVel.copy(u.forward).multiplyScalar(targetSpd);
-      u.vel.lerp(this._desiredVel, 1 - Math.exp(-(u.stunTimer > 0 ? 1.5 : 3.6) * dt));
+      if (u.stunTimer > 0.35) {
+        // Keep knocked-back cruisers sliding & fishtailing away instead of immediately steering back into pursuit
+        u.forward.applyAxisAngle(this._up, Math.sin(this.elapsed * 18 + i) * 2.8 * dt);
+        parallelTransportForwardInto(u.forward, this._up, u.forward);
+        u.vel.multiplyScalar(Math.exp(-1.75 * dt));
+      } else {
+        u.forward.applyAxisAngle(this._up, -steer * turnRate * dt);
+        parallelTransportForwardInto(u.forward, this._up, u.forward);
+        const targetSpd = u.stunTimer > 0 ? 6.0 : gcDist > 38 ? maxSpd * 1.12 : maxSpd;
+        this._desiredVel.copy(u.forward).multiplyScalar(targetSpd);
+        u.vel.lerp(this._desiredVel, 1 - Math.exp(-(u.stunTimer > 0 ? 1.5 : 3.6) * dt));
+      }
 
       // Cop-vs-cop steering separation + hard positional separation so packs never stack
       for (let j = 0; j < this.units.length; j++) {

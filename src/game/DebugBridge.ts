@@ -159,6 +159,22 @@ export function registerDebugBridge(deps: DebugBridgeDeps): void {
       return deps.jobForms.getState();
     },
     getTrailerState: () => deps.loggingTrailer.getState(),
+    getApologyDebugState: () => {
+      const st = deps.state.getSnapshot();
+      const tPos = deps.truck.getPosition();
+      const poses = deps.police.sampleNearestPoses(tPos, 10);
+      let minPoliceDist = Infinity;
+      for (const p of poses) {
+        const d = Math.hypot(p.pos[0] - tPos.x, p.pos[1] - tPos.y, p.pos[2] - tPos.z);
+        if (d < minPoliceDist) minPoliceDist = d;
+      }
+      return {
+        shockwaveActive: deps.truck.isShockwaveActive(),
+        shockwaveCooldown: st.shockwaveCooldown,
+        policeCount: poses.length,
+        minPoliceDist: Number.isFinite(minPoliceDist) ? Number(minPoliceDist.toFixed(2)) : null,
+      };
+    },
     damageTrailer: (amount: number) => deps.handleTrailerDamage(amount),
     dropTestLog: () => {
       const ok = deps.rollingLogs.dropLog(
