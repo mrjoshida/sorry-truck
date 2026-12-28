@@ -476,11 +476,19 @@ export class HudOverlay {
   setBroadcastLook(filter: PhotoFilter): void {
     this.hudLookLabel.textContent = getBroadcastLookShortLabel(filter);
     this.hudLookBtn.classList.toggle('is-alt-look', filter !== 'dusk');
+    const focusedInside =
+      !this.titleOverlay.classList.contains('hidden') &&
+      this.lookChoiceBtns.includes(document.activeElement as HTMLButtonElement);
+    let selectedBtn: HTMLButtonElement | null = null;
     for (const btn of this.lookChoiceBtns) {
       const selected = btn.dataset.look === filter;
       btn.classList.toggle('is-selected', selected);
       btn.setAttribute('aria-checked', selected ? 'true' : 'false');
       btn.tabIndex = selected ? 0 : -1;
+      if (selected) selectedBtn = btn;
+    }
+    if (focusedInside && selectedBtn && selectedBtn !== document.activeElement) {
+      selectedBtn.focus();
     }
   }
 

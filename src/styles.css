@@ -2474,11 +2474,13 @@ dialog::backdrop {
   .look-picker-row {
     justify-content: center;
     gap: 5px;
+    max-width: 288px;
+    margin-inline: auto;
   }
 
   .look-pill {
-    padding: 4px 7px;
-    min-block-size: 28px;
+    padding: 4px 8px;
+    min-block-size: 32px;
   }
 
   .look-pill-name {
@@ -2702,7 +2704,7 @@ dialog::backdrop {
 
   .look-pill {
     padding: 4px 7px;
-    min-block-size: 26px;
+    min-block-size: 30px;
   }
 
   .look-pill-name {
