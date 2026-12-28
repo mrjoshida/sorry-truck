@@ -598,14 +598,24 @@ async function bootstrap(): Promise<void> {
       1.25,
     );
 
+    breakableDebris.burst(shatterCenter.clone().addScaledVector(upVec, 1.1), upVec, 18, {
+      palette: [0x20242c, 0x5c381e, 0xb9884e, 0xcf1e24, 0xfacc15],
+      speedMin: 8,
+      speedMax: 21,
+      scaleMin: 0.25,
+      scaleMax: 0.65,
+      inheritVel: truckVelNow.clone().multiplyScalar(0.5),
+    });
+
     audio.playBuildingCollapse();
     audio.playLogDrop();
-    chaseCam.addShake(0.68);
-    impactFlash = Math.max(impactFlash, 0.65);
+    hitStopTimer = Math.max(hitStopTimer, 0.055);
+    chaseCam.addShake(0.95);
+    impactFlash = Math.max(impactFlash, 0.8);
 
     const treesNow = state.getSnapshot().treesFelled;
     const resetJf = jobForms.onTrailerDestroyed(treesNow);
-    loggingTrailer.setAttached(false);
+    loggingTrailer.triggerDetachWreck(truckVelNow);
     lastTrailerWhip01 = 0;
     truck.setJobForm(resetJf.activeForm, resetJf.activeTier);
     state.setComboWindowMultiplier(jobForms.getComboWindowMultiplier());
@@ -616,8 +626,8 @@ async function bootstrap(): Promise<void> {
       resetJf.unlockedForms.length,
     );
     highlightRecorder.recordEvent('trailer_shatter', 'TRAILER SHATTER!!');
-    state.showBanner('TRAILER WRECKED! 3 TREES: LOGS, 10: TRAILER!');
-    newsTicker.pushEvent('tree', treesNow, 'TIMBER BOSS TRAILER SHATTERED! LOGS BLOCK HIGHWAY!');
+    state.showBanner('HITCH SNAPPED! FELL 10 TREES FOR NEW TRAILER!');
+    newsTicker.pushEvent('tree', treesNow, 'TIMBER BOSS HITCH SNAPPED! TRAILER TUMBLES FREE!');
     priorityHeadlineHoldTimer = 3.2;
   };
 
@@ -1912,6 +1922,8 @@ async function bootstrap(): Promise<void> {
         if (shattered) {
           triggerTrailerShatter(upNow);
         } else {
+          impactFlash = Math.max(impactFlash, 0.28);
+          highlightRecorder.recordEvent('combo', undefined, 18);
           chaseCam.addShake(0.18);
         }
       }
@@ -1944,6 +1956,9 @@ async function bootstrap(): Promise<void> {
       }
     } else {
       lastTrailerWhip01 = 0;
+      if (loggingTrailer.isWreckAnimating()) {
+        loggingTrailer.updateWreck(dt, particles);
+      }
     }
 
     // Step rolling timber logs dropped by TIMBER HAULER / TIMBER BOSS & wreck struck cruisers!
@@ -1999,7 +2014,11 @@ async function bootstrap(): Promise<void> {
           priorityHeadlineHoldTimer = 3.0;
           juice.spawnPopup(
             truckPos.clone().addScaledVector(upNow, 5.2),
-            unlockEv.tier === 2 ? `TIER 2: ${unlockEv.def.name}!` : `MOD SHOP: ${unlockEv.def.name}!`,
+            unlockEv.isTrailerRehitch
+              ? 'TRAILER RE-HITCHED!'
+              : unlockEv.tier === 2
+                ? `TIER 2: ${unlockEv.def.name}!`
+                : `MOD SHOP: ${unlockEv.def.name}!`,
             unlockEv.def.color,
           );
         } else {
@@ -2045,7 +2064,10 @@ async function bootstrap(): Promise<void> {
           truck: truck.captureReplayPose(lastJawOpen, truckDamage.getSnapshot()),
           police: police.sampleNearestPoses(truckPos, 6),
           chopper: chopper.captureReplayPose(),
-          trailer: loggingTrailer.isAttached() ? loggingTrailer.captureReplayPose() : undefined,
+          trailer:
+            loggingTrailer.isAttached() || loggingTrailer.isWreckAnimating()
+              ? loggingTrailer.captureReplayPose()
+              : undefined,
         };
       });
     }

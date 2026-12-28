@@ -27,6 +27,7 @@ export interface JobFormUnlockEvent {
   form: JobFormId;
   tier: JobFormTier;
   isTier2Upgrade: boolean;
+  isTrailerRehitch?: boolean;
   autoEquipped: boolean;
   def: JobFormDef;
 }
@@ -138,6 +139,7 @@ export const JOB_FORM_TIER2_DEFS: Record<Exclude<JobFormId, 'stock'>, JobFormDef
 export const LOGGING_UNLOCK_TREES = 3;
 export const LOGGING_REHITCH_TREES = 10;
 export const LOGGING_TIER2_TREES = 20;
+export const JOB_FORM_REHITCH_BANNER = 'TRAILER RE-HITCHED! BACK IN TIMBER BUSINESS!';
 export const DOZER_UNLOCK_BUILDINGS = 2;
 export const DOZER_TIER2_BUILDINGS = 6;
 export const TANKER_UNLOCK_PUMPS = 4;
@@ -168,35 +170,38 @@ export class JobFormManager {
   private activeForm: JobFormId = 'stock';
   private unlocked = new Set<JobFormId>(['stock']);
   private tier2Unlocked = new Set<JobFormId>();
-  private loggingResetBaseline = 0;
-  private hasLostTrailer = false;
+  private timberBossConverted = false;
+  private trailerLost = false;
+  private trailerRecoveryBaseline = 0;
   private lastStats: JobFormUnlockInput = { ...EMPTY_STATS };
 
   reset(): void {
     this.activeForm = 'stock';
     this.unlocked = new Set<JobFormId>(['stock']);
     this.tier2Unlocked = new Set<JobFormId>();
-    this.loggingResetBaseline = 0;
-    this.hasLostTrailer = false;
+    this.timberBossConverted = false;
+    this.trailerLost = false;
+    this.trailerRecoveryBaseline = 0;
     this.lastStats = { ...EMPTY_STATS };
   }
 
   /**
-   * Fully reset the logging track when its articulated trailer is wrecked.
-   * Requires LOGGING_UNLOCK_TREES (3) fresh trees to bring cab logs back and
-   * LOGGING_REHITCH_TREES (10) fresh trees to re-earn and re-hitch a fresh trailer.
+   * Mark the articulated Timber Boss trailer destroyed while keeping the converted
+   * flannel cab (`logging` Tier 2) intact. Only LOGGING_REHITCH_TREES (10) fresh trees
+   * are required to re-hitch a fresh 100%-HP trailer.
    */
   onTrailerDestroyed(currentTreesFelled: number): JobFormStateSnapshot {
-    this.tier2Unlocked.delete('logging');
-    this.unlocked.delete('logging');
-    this.loggingResetBaseline = Math.max(0, Math.floor(currentTreesFelled));
-    this.hasLostTrailer = true;
-    if (this.activeForm === 'logging') {
-      this.activeForm = 'stock';
-    }
+    const safeTrees = Number.isFinite(currentTreesFelled)
+      ? Math.max(0, Math.floor(currentTreesFelled))
+      : 0;
+    this.timberBossConverted = true;
+    this.trailerLost = true;
+    this.trailerRecoveryBaseline = safeTrees;
+    this.unlocked.add('logging');
+    this.tier2Unlocked.add('logging');
     this.lastStats = {
       ...this.lastStats,
-      treesFelled: Math.max(this.lastStats.treesFelled, this.loggingResetBaseline),
+      treesFelled: Math.max(this.lastStats.treesFelled, this.trailerRecoveryBaseline),
     };
     return this.getState();
   }
@@ -212,14 +217,12 @@ export class JobFormManager {
     this.lastStats = { ...input };
     const canopies = input.canopiesCollapsed ?? (input.canopyCollapsed ? 1 : 0);
     const pumps = input.gasPumpsExploded ?? 0;
-    const loggingTreesDelta = Math.max(0, input.treesFelled - this.loggingResetBaseline);
-    const loggingT2Target = this.hasLostTrailer ? LOGGING_REHITCH_TREES : LOGGING_TIER2_TREES;
 
     const candidates: Array<{ id: Exclude<JobFormId, 'stock'>; t1: boolean; t2: boolean }> = [
       {
         id: 'logging',
-        t1: loggingTreesDelta >= LOGGING_UNLOCK_TREES,
-        t2: loggingTreesDelta >= loggingT2Target,
+        t1: input.treesFelled >= LOGGING_UNLOCK_TREES,
+        t2: input.treesFelled >= LOGGING_TIER2_TREES,
       },
       {
         id: 'dozer',
@@ -245,12 +248,22 @@ export class JobFormManager {
       },
     ];
 
-    let newest: { id: Exclude<JobFormId, 'stock'>; tier: JobFormTier; isTier2Upgrade: boolean } | null = null;
+    let newest: {
+      id: Exclude<JobFormId, 'stock'>;
+      tier: JobFormTier;
+      isTier2Upgrade: boolean;
+      isTrailerRehitch?: boolean;
+    } | null = null;
+
     for (const c of candidates) {
       if (c.t2 && !this.tier2Unlocked.has(c.id)) {
         const hadT1 = this.unlocked.has(c.id);
         this.unlocked.add(c.id);
         this.tier2Unlocked.add(c.id);
+        if (c.id === 'logging') {
+          this.timberBossConverted = true;
+          this.trailerLost = false;
+        }
         if (!newest || 2 >= newest.tier) {
           newest = { id: c.id, tier: 2, isTier2Upgrade: hadT1 };
         }
@@ -262,19 +275,41 @@ export class JobFormManager {
       }
     }
 
+    if (
+      this.trailerLost &&
+      input.treesFelled - this.trailerRecoveryBaseline >= LOGGING_REHITCH_TREES
+    ) {
+      this.trailerLost = false;
+      this.unlocked.add('logging');
+      this.tier2Unlocked.add('logging');
+      newest = {
+        id: 'logging',
+        tier: 2,
+        isTier2Upgrade: true,
+        isTrailerRehitch: true,
+      };
+    }
+
     if (newest !== null) {
       const keepCurrentTier2 =
-        this.getActiveTier() === 2 && newest.tier === 1 && newest.id !== this.activeForm;
+        !newest.isTrailerRehitch &&
+        this.getActiveTier() === 2 &&
+        newest.tier === 1 &&
+        newest.id !== this.activeForm;
       const autoEquipped = !keepCurrentTier2;
       if (autoEquipped) {
         this.activeForm = newest.id;
       }
+      const baseDef = this.getDef(newest.id, newest.tier);
       return {
         form: newest.id,
         tier: newest.tier,
         isTier2Upgrade: newest.isTier2Upgrade,
+        isTrailerRehitch: newest.isTrailerRehitch,
         autoEquipped,
-        def: this.getDef(newest.id, newest.tier),
+        def: newest.isTrailerRehitch
+          ? { ...baseDef, banner: JOB_FORM_REHITCH_BANNER }
+          : baseDef,
       };
     }
     return null;
@@ -286,6 +321,10 @@ export class JobFormManager {
       this.unlocked.add(id);
       if (forceTier2 && id !== 'stock') {
         this.tier2Unlocked.add(id);
+        if (id === 'logging') {
+          this.timberBossConverted = true;
+          this.trailerLost = false;
+        }
       }
     } else if (!this.unlocked.has(id)) {
       return false;
@@ -323,7 +362,11 @@ export class JobFormManager {
   }
 
   hasLoggingTrailer(): boolean {
-    return this.isTimberBossActive();
+    return this.isTimberBossActive() && !this.trailerLost;
+  }
+
+  isTrailerLost(): boolean {
+    return this.timberBossConverted && this.trailerLost;
   }
 
   hasBlueAfterburner(): boolean {
@@ -363,7 +406,7 @@ export class JobFormManager {
   }
 
   hasLogDropPerk(): boolean {
-    return this.activeForm === 'logging';
+    return this.activeForm === 'logging' && (!this.timberBossConverted || !this.trailerLost);
   }
 
   hasFuelFlameBoost(): boolean {
@@ -374,27 +417,21 @@ export class JobFormManager {
     const s = stats ?? this.lastStats;
     const tier = this.getActiveTier();
     if (this.activeForm === 'stock') {
-      const delta = Math.max(0, s.treesFelled - this.loggingResetBaseline);
-      if (this.hasLostTrailer) {
-        return delta > 0
-          ? `TIMBER ${Math.min(delta, LOGGING_UNLOCK_TREES)}/${LOGGING_UNLOCK_TREES}: LOGS`
-          : '3 TREES: LOGS BACK';
-      }
-      if (delta > 0) {
-        return `TIMBER ${Math.min(delta, LOGGING_UNLOCK_TREES)}/${LOGGING_UNLOCK_TREES}`;
+      if (s.treesFelled > 0) {
+        return `TIMBER ${Math.min(s.treesFelled, LOGGING_UNLOCK_TREES)}/${LOGGING_UNLOCK_TREES}`;
       }
       return '3 TREES: TIMBER';
+    }
+    if (this.activeForm === 'logging' && this.trailerLost) {
+      const delta = Math.max(0, s.treesFelled - this.trailerRecoveryBaseline);
+      return `TRAILER ${Math.min(delta, LOGGING_REHITCH_TREES)}/${LOGGING_REHITCH_TREES} TREES`;
     }
     if (tier === 2) {
       return this.getDef(this.activeForm, 2).perkSummary;
     }
     switch (this.activeForm) {
-      case 'logging': {
-        const target = this.hasLostTrailer ? LOGGING_REHITCH_TREES : LOGGING_TIER2_TREES;
-        const delta = Math.max(0, s.treesFelled - this.loggingResetBaseline);
-        const label = this.hasLostTrailer ? 'NEW TRAILER' : 'FLANNEL RIG';
-        return `TIMBER ${Math.min(delta, target)}/${target}: ${label}`;
-      }
+      case 'logging':
+        return `TIMBER ${Math.min(s.treesFelled, LOGGING_TIER2_TREES)}/${LOGGING_TIER2_TREES}: FLANNEL RIG`;
       case 'dozer':
         return `DOZER ${Math.min(s.buildingsSmashed, DOZER_TIER2_BUILDINGS)}/${DOZER_TIER2_BUILDINGS}: MEGA PLOW`;
       case 'tanker': {

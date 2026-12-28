@@ -217,60 +217,79 @@ describe('JobFormManager', () => {
     expect(mgr.hasLoggingTrailer()).toBe(true);
     expect(mgr.getState().unlockedForms).toContain('dozer');
 
-    // Wrecking the trailer fully resets Logging so 3 fresh trees restore cab logs
-    // and 10 fresh trees (LOGGING_REHITCH_TREES) re-hitch a fresh Timber Boss trailer.
+    // Wrecking the trailer keeps the converted flannel cab (Tier 2 logging) and requires
+    // only LOGGING_REHITCH_TREES (10) fresh trees to re-hitch a fresh trailer.
     const afterWreck = mgr.onTrailerDestroyed(24);
-    expect(afterWreck.activeForm).toBe('stock');
-    expect(afterWreck.activeTier).toBe(1);
-    expect(afterWreck.unlockedForms).not.toContain('logging');
-    expect(afterWreck.tier2Forms).not.toContain('logging');
+    expect(afterWreck.activeForm).toBe('logging');
+    expect(afterWreck.activeTier).toBe(2);
+    expect(afterWreck.unlockedForms).toContain('logging');
+    expect(afterWreck.tier2Forms).toContain('logging');
+    expect(mgr.hasFlannelWrap()).toBe(true);
     expect(mgr.hasLoggingTrailer()).toBe(false);
-    expect(mgr.hasFlannelWrap()).toBe(false);
-    expect(mgr.getProgressHint()).toBe('3 TREES: LOGS BACK');
+    expect(mgr.isTrailerLost()).toBe(true);
+    expect(mgr.hasLogDropPerk()).toBe(false);
+    expect(mgr.getProgressHint()).toBe('TRAILER 0/10 TREES');
 
-    expect(mgr.evaluateUnlocks({ ...baseStats, treesFelled: 26, buildingsSmashed: 2 })).toBeNull();
-    expect(mgr.getProgressHint()).toBe('TIMBER 2/3: LOGS');
+    // Tier-1 unlock while piloting the flannel cab does not steal the cab
+    const tankerT1 = mgr.evaluateUnlocks({
+      ...baseStats,
+      treesFelled: 24,
+      buildingsSmashed: 2,
+      canopyCollapsed: true,
+    });
+    expect(tankerT1?.form).toBe('tanker');
+    expect(tankerT1?.autoEquipped).toBe(false);
+    expect(mgr.getActiveForm()).toBe('logging');
+    expect(mgr.hasFlannelWrap()).toBe(true);
 
-    // 3 fresh trees immediately re-unlock & auto-equip Timber Hauler (cab logs back!)
-    const reT1 = mgr.evaluateUnlocks({ ...baseStats, treesFelled: 27, buildingsSmashed: 2 });
-    expect(reT1?.form).toBe('logging');
-    expect(reT1?.tier).toBe(1);
-    expect(reT1?.autoEquipped).toBe(true);
-    expect(mgr.hasLogDropPerk()).toBe(true);
+    // 9 fresh trees keeps trailer lost with accurate counter
+    expect(
+      mgr.evaluateUnlocks({
+        ...baseStats,
+        treesFelled: 24 + LOGGING_REHITCH_TREES - 1,
+        buildingsSmashed: 2,
+        canopyCollapsed: true,
+      }),
+    ).toBeNull();
     expect(mgr.hasLoggingTrailer()).toBe(false);
-    expect(mgr.getProgressHint()).toBe(`TIMBER 3/${LOGGING_REHITCH_TREES}: NEW TRAILER`);
+    expect(mgr.getProgressHint()).toBe('TRAILER 9/10 TREES');
 
     // Even if another kit reaches Tier 2 in the meantime, 10 fresh trees always re-hitch Timber Boss
     const dozerT2 = mgr.evaluateUnlocks({
       ...baseStats,
-      treesFelled: 27,
+      treesFelled: 24 + LOGGING_REHITCH_TREES - 1,
       buildingsSmashed: DOZER_TIER2_BUILDINGS,
+      canopyCollapsed: true,
     });
     expect(dozerT2?.form).toBe('dozer');
     expect(dozerT2?.tier).toBe(2);
     expect(mgr.getActiveForm()).toBe('dozer');
 
-    expect(
-      mgr.evaluateUnlocks({
-        ...baseStats,
-        treesFelled: 24 + LOGGING_REHITCH_TREES - 1,
-        buildingsSmashed: DOZER_TIER2_BUILDINGS,
-      }),
-    ).toBeNull();
-    expect(mgr.hasLoggingTrailer()).toBe(false);
-
     const reEarn = mgr.evaluateUnlocks({
       ...baseStats,
       treesFelled: 24 + LOGGING_REHITCH_TREES,
       buildingsSmashed: DOZER_TIER2_BUILDINGS,
+      canopyCollapsed: true,
     });
     expect(reEarn?.form).toBe('logging');
     expect(reEarn?.tier).toBe(2);
+    expect(reEarn?.isTrailerRehitch).toBe(true);
     expect(reEarn?.autoEquipped).toBe(true);
     expect(mgr.hasLoggingTrailer()).toBe(true);
+    expect(mgr.hasFlannelWrap()).toBe(true);
+    expect(mgr.isTrailerLost()).toBe(false);
 
-    // reset() restores tree baseline back to 0 and initial 20-tree threshold
+    // A second trailer wreck in the same run also keeps flannel and requires 10 fresh trees
+    mgr.onTrailerDestroyed(38);
+    expect(mgr.hasFlannelWrap()).toBe(true);
+    expect(mgr.hasLoggingTrailer()).toBe(false);
+    expect(mgr.getProgressHint()).toBe('TRAILER 0/10 TREES');
+    expect(mgr.evaluateUnlocks({ ...baseStats, treesFelled: 47, buildingsSmashed: DOZER_TIER2_BUILDINGS, canopyCollapsed: true })).toBeNull();
+    expect(mgr.evaluateUnlocks({ ...baseStats, treesFelled: 48, buildingsSmashed: DOZER_TIER2_BUILDINGS, canopyCollapsed: true })?.isTrailerRehitch).toBe(true);
+
+    // reset() restores initial 20-tree conversion threshold and clears lost flag
     mgr.reset();
+    expect(mgr.isTrailerLost()).toBe(false);
     expect(mgr.evaluateUnlocks({ ...baseStats, treesFelled: 10 })?.tier).toBe(1);
     const freshT2 = mgr.evaluateUnlocks({ ...baseStats, treesFelled: 20 });
     expect(freshT2?.form).toBe('logging');

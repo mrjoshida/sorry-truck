@@ -426,6 +426,12 @@ function encodeReplayChunk(
     renderer.setRenderTarget(rt);
     renderer.setViewport(0, 0, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT);
 
+    const isTrailerShatterClip = frames.some(
+      (f) => f.trailer?.wreckRoll !== undefined || f.trailer?.wreckProgress01 !== undefined,
+    );
+    const shatterSide =
+      frames.find((f) => f.trailer?.wreckSideSign !== undefined)?.trailer?.wreckSideSign ?? 1;
+
     const rowStride = REPLAY_GIF_WIDTH * 4;
     for (let i = startIdx; i < endIdx; i++) {
       const kf = frames[i];
@@ -440,37 +446,64 @@ function encodeReplayChunk(
       parallelTransportForwardInto(_tmpFwd, _tmpUp, _tmpFwd);
       _tmpRight.crossVectors(_tmpFwd, _tmpUp).normalize();
 
-      // Gentle dynamic Front-3/4 Hero Action Camera with peak-frame dolly-in, slight Dutch tilt,
-      // and wider framing whenever the articulated Timber Boss logging trailer is attached.
       const t = total > 1 ? i / (total - 1) : 0;
       const peakWeight = Math.exp(-Math.pow((i - peakIdx) / 3.6, 2));
       const dollyScale = 1 - peakWeight * 0.13;
       const hasTrailer = Boolean(kf.trailer?.visible);
-      const sideOff =
-        ((hasTrailer ? 7.8 : 5.4) + Math.sin(t * Math.PI * 1.4) * (hasTrailer ? 1.0 : 0.9)) *
-        dollyScale;
-      const fwdOff =
-        ((hasTrailer ? 9.4 : 8.4) - Math.sin(t * Math.PI) * 0.7) * dollyScale;
-      const upOff = (hasTrailer ? 3.25 : 2.55) + Math.min(1.6, kf.truck.altitude * 0.12);
       const dutchRad = peakWeight * 0.075;
 
-      _tmpCamPos
-        .copy(_tmpPos)
-        .addScaledVector(_tmpFwd, fwdOff)
-        .addScaledVector(_tmpRight, sideOff)
-        .addScaledVector(_tmpUp, upOff);
-      if (hasTrailer && kf.trailer) {
-        _tmpTrailerPos.set(kf.trailer.pos[0], kf.trailer.pos[1], kf.trailer.pos[2]);
-        _tmpLook
+      if (isTrailerShatterClip) {
+        // Dedicated side-rear 3/4 shatter hero camera: frames pursuing cops slamming into the
+        // lumber trailer while the flannel Timber Boss cab pulls ahead.
+        const sideOff = (10.6 + Math.sin(t * Math.PI) * 1.4) * dollyScale * shatterSide;
+        const fwdOff = (-2.6 + t * 4.2) * dollyScale;
+        const upOff = 4.3 + Math.min(1.4, kf.truck.altitude * 0.12);
+        _tmpCamPos
           .copy(_tmpPos)
-          .multiplyScalar(0.55)
-          .addScaledVector(_tmpTrailerPos, 0.45)
-          .addScaledVector(_tmpUp, 1.55);
+          .addScaledVector(_tmpFwd, fwdOff)
+          .addScaledVector(_tmpRight, sideOff)
+          .addScaledVector(_tmpUp, upOff);
+        if (hasTrailer && kf.trailer) {
+          _tmpTrailerPos.set(kf.trailer.pos[0], kf.trailer.pos[1], kf.trailer.pos[2]);
+          _tmpLook
+            .copy(_tmpPos)
+            .multiplyScalar(0.34)
+            .addScaledVector(_tmpTrailerPos, 0.66)
+            .addScaledVector(_tmpUp, 1.45);
+        } else {
+          _tmpLook
+            .copy(_tmpPos)
+            .addScaledVector(_tmpFwd, -3.5)
+            .addScaledVector(_tmpUp, 1.45);
+        }
       } else {
-        _tmpLook
+        // Gentle dynamic Front-3/4 Hero Action Camera with peak-frame dolly-in, slight Dutch tilt,
+        // and wider framing whenever the articulated Timber Boss logging trailer is attached.
+        const sideOff =
+          ((hasTrailer ? 7.8 : 5.4) + Math.sin(t * Math.PI * 1.4) * (hasTrailer ? 1.0 : 0.9)) *
+          dollyScale;
+        const fwdOff =
+          ((hasTrailer ? 9.4 : 8.4) - Math.sin(t * Math.PI) * 0.7) * dollyScale;
+        const upOff = (hasTrailer ? 3.25 : 2.55) + Math.min(1.6, kf.truck.altitude * 0.12);
+
+        _tmpCamPos
           .copy(_tmpPos)
-          .addScaledVector(_tmpFwd, -1.35)
-          .addScaledVector(_tmpUp, 1.65);
+          .addScaledVector(_tmpFwd, fwdOff)
+          .addScaledVector(_tmpRight, sideOff)
+          .addScaledVector(_tmpUp, upOff);
+        if (hasTrailer && kf.trailer) {
+          _tmpTrailerPos.set(kf.trailer.pos[0], kf.trailer.pos[1], kf.trailer.pos[2]);
+          _tmpLook
+            .copy(_tmpPos)
+            .multiplyScalar(0.55)
+            .addScaledVector(_tmpTrailerPos, 0.45)
+            .addScaledVector(_tmpUp, 1.55);
+        } else {
+          _tmpLook
+            .copy(_tmpPos)
+            .addScaledVector(_tmpFwd, -1.35)
+            .addScaledVector(_tmpUp, 1.65);
+        }
       }
 
       _tmpCamUp
