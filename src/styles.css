@@ -262,6 +262,12 @@ body {
   padding-left: 8px;
 }
 
+.title-options-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .rig-picker {
   display: flex;
   flex-direction: column;
@@ -2203,11 +2209,65 @@ dialog::backdrop {
 
   .title-stage {
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 10px;
     margin-block: 0;
     flex: 1;
     padding-block: 10px 6px;
     max-width: 100%;
+  }
+
+  .title-options-row {
+    margin-top: auto;
+    width: min(350px, 100%);
+    gap: 6px;
+  }
+
+  .rig-picker,
+  .gfx-picker {
+    padding-left: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .rig-picker-label {
+    text-align: center;
+    font-size: 0.58rem;
+  }
+
+  .rig-card {
+    flex: 1;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+
+  .rig-swatch {
+    width: 20px;
+    height: 20px;
+  }
+
+  .rig-card-name {
+    font-size: 0.78rem;
+  }
+
+  .rig-card-sub {
+    display: none;
+  }
+
+  .gfx-pill {
+    padding: 5px 8px;
+  }
+
+  .gfx-pill-name {
+    font-size: 0.72rem;
+  }
+
+  .gfx-pill-sub {
+    display: none;
+  }
+
+  .hud-pill-gfx {
+    display: none;
   }
 
   .title-sticker {
@@ -2365,7 +2425,52 @@ dialog::backdrop {
   }
 
   .title-stage {
-    gap: 14px;
+    gap: 12px;
+  }
+
+  .title-options-row {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 10px;
+    margin-top: 4px;
+    max-width: 100%;
+  }
+
+  .rig-picker,
+  .gfx-picker {
+    padding-left: 0;
+    max-width: none;
+  }
+
+  .rig-card-sub,
+  .gfx-pill-sub {
+    display: none;
+  }
+
+  .rig-card {
+    padding: 5px 8px;
+    gap: 6px;
+  }
+
+  .rig-swatch {
+    width: 18px;
+    height: 18px;
+  }
+
+  .rig-card-name {
+    font-size: 0.76rem;
+  }
+
+  .gfx-pill {
+    padding: 5px 9px;
+  }
+
+  .gfx-pill-name {
+    font-size: 0.72rem;
+  }
+
+  .hud-pill-gfx {
+    display: none;
   }
 
   .title-sticker {

@@ -406,19 +406,25 @@ async function bootstrap(): Promise<void> {
   hud.setSelectedTruck(truck.getVariant());
 
   let activeGraphicsQuality: GraphicsQuality = loadSavedGraphicsQuality();
+  let appliedGraphicsQuality: GraphicsQuality = 'classic';
   const maxAnisotropy = Math.min(16, renderer.renderer.capabilities.getMaxAnisotropy());
   const applyGraphicsQuality = (quality: GraphicsQuality): void => {
     activeGraphicsQuality = quality;
     saveGraphicsQuality(quality);
+    hud.setGraphicsQuality(quality);
+    if (quality === appliedGraphicsQuality) return;
+    appliedGraphicsQuality = quality;
     renderer.setGraphicsQuality(quality);
     roadReflector.setGraphicsQuality(quality);
     worldHandle.treeForest.setGraphicsQuality(quality);
     worldHandle.buildingArchitect.setGraphicsQuality(quality, maxAnisotropy);
     applyPlanetGraphicsQuality(planetMesh, quality, maxAnisotropy);
     harborWater.setGraphicsQuality(quality);
-    hud.setGraphicsQuality(quality);
   };
-  applyGraphicsQuality(activeGraphicsQuality);
+  hud.setGraphicsQuality(activeGraphicsQuality);
+  if (activeGraphicsQuality !== 'classic') {
+    applyGraphicsQuality(activeGraphicsQuality);
+  }
   const handleToggleMute = (): boolean => {
     const muted = audio.toggleMute();
     hud.setMuted(muted);
@@ -2220,11 +2226,12 @@ async function bootstrap(): Promise<void> {
     }
     const perfTier = renderer.getPerformanceTier();
 
-    // Alternate heavy offscreen passes (20Hz puddle reflection on high tier, skipped on medium/low)
+    // Alternate heavy offscreen passes (30Hz Ultra / 20Hz Classic puddle reflection on high tier, skipped on medium/low)
     const showReflector = (perfTier === 'high' && chaseCam.mode !== 'chopper') || isPhoto;
     roadReflector.setVisible(showReflector);
     if (showReflector) {
-      roadReflector.update(truckPos, truckFwd, isPhoto || frameIndex % 3 === 1);
+      const reflectCadence = activeGraphicsQuality === 'ultra' ? 2 : 3;
+      roadReflector.update(truckPos, truckFwd, isPhoto || frameIndex % reflectCadence === 1);
     }
 
     renderer.setGradingState(

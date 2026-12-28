@@ -207,6 +207,19 @@ export class SorryTruck {
     });
   }
 
+  private ensureVariantModel(variant: TruckVariant): THREE.Object3D | undefined {
+    const existing = this.variantModels.get(variant);
+    if (existing) return existing;
+    if (variant === 'pit-viper') {
+      const pitViperModel = buildPitViperTruckModel();
+      this.prepareModel(pitViperModel);
+      this.variantModels.set('pit-viper', pitViperModel);
+      this.group.add(pitViperModel);
+      return pitViperModel;
+    }
+    return undefined;
+  }
+
   async load(
     world: RAPIER.World,
     rapier: typeof RAPIER,
@@ -218,11 +231,6 @@ export class SorryTruck {
     this.prepareModel(skullModel);
     this.variantModels.set('skull', skullModel);
     this.group.add(skullModel);
-
-    const pitViperModel = buildPitViperTruckModel();
-    this.prepareModel(pitViperModel);
-    this.variantModels.set('pit-viper', pitViperModel);
-    this.group.add(pitViperModel);
 
     this.setVariant(initialVariant);
 
@@ -239,10 +247,10 @@ export class SorryTruck {
 
   setVariant(variant: TruckVariant): void {
     this.activeVariant = variant;
+    const activeModel = this.ensureVariantModel(variant);
     for (const [id, model] of this.variantModels) {
       model.visible = id === variant;
     }
-    const activeModel = this.variantModels.get(variant);
     if (activeModel) {
       this.bindActiveModelNodes(activeModel);
     }

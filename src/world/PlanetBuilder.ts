@@ -91,8 +91,11 @@ function unitFromLatLon(lat: number, lon: number): [number, number, number] {
 
 // 3D coastal harbor bay nestled smoothly south of the suspension bridge & coastal loop
 // (shore radius ~21m stays clear of the meandering Coastal Switchback shoulder!)
-const HARBOR_CENTER = unitFromLatLon(-0.62, -1.04);
-const HARBOR_COS_WATER = Math.cos(0.19);
+export const HARBOR_LAT = -0.62;
+export const HARBOR_LON = -1.04;
+export const HARBOR_WATER_ANGLE = 0.19;
+const HARBOR_CENTER = unitFromLatLon(HARBOR_LAT, HARBOR_LON);
+const HARBOR_COS_WATER = Math.cos(HARBOR_WATER_ANGLE);
 const HARBOR_COS_FOAM_OUTER = Math.cos(0.172);
 const HARBOR_COS_SHORE = Math.cos(0.232);
 

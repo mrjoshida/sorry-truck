@@ -33,7 +33,7 @@ function computeCappedPixelRatio(
 }
 
 /** Build a twilight-matched procedural IBL scene so chrome, glass, and puddles reflect real sunset tones. */
-function createTwilightEnvScene(): THREE.Scene {
+function createTwilightEnvScene(): { scene: THREE.Scene; dispose: () => void } {
   const envScene = new THREE.Scene();
   const domeGeo = new THREE.SphereGeometry(20, 24, 16);
   const domeMat = new THREE.ShaderMaterial({
@@ -68,7 +68,13 @@ function createTwilightEnvScene(): THREE.Scene {
     `,
   });
   envScene.add(new THREE.Mesh(domeGeo, domeMat));
-  return envScene;
+  return {
+    scene: envScene,
+    dispose: () => {
+      domeGeo.dispose();
+      domeMat.dispose();
+    },
+  };
 }
 
 export class SceneRenderer {
@@ -363,6 +369,7 @@ export class SceneRenderer {
   }
 
   setGraphicsQuality(quality: GraphicsQuality): void {
+    if (this.graphicsQuality === quality) return;
     this.graphicsQuality = quality;
     const isUltra = quality === 'ultra';
 
@@ -370,8 +377,10 @@ export class SceneRenderer {
     if (isUltra) {
       if (!this.ultraEnvTex) {
         const pmrem = new THREE.PMREMGenerator(this.renderer);
-        const envRT = pmrem.fromScene(createTwilightEnvScene(), 0.02);
+        const env = createTwilightEnvScene();
+        const envRT = pmrem.fromScene(env.scene, 0.02);
         this.ultraEnvTex = envRT.texture;
+        env.dispose();
         pmrem.dispose();
       }
       this.scene.environment = this.ultraEnvTex;
@@ -446,7 +455,7 @@ export class SceneRenderer {
     this.sunLight.target.updateMatrixWorld();
     this.skyUniforms.uLocalUp.value.copy(this._up);
     this.skyUniforms.uSunDir.value.copy(this._sunDir);
-    if (refreshShadowMap || this.graphicsQuality === 'ultra') {
+    if (refreshShadowMap) {
       this.renderer.shadowMap.needsUpdate = true;
     }
   }

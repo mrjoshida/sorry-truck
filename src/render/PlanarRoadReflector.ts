@@ -150,6 +150,7 @@ export class PlanarRoadReflector {
   }
 
   setGraphicsQuality(quality: GraphicsQuality): void {
+    if (this.quality === quality) return;
     this.quality = quality;
     const isUltra = quality === 'ultra';
     const targetSize = isUltra ? (this.isMobile ? 256 : 512) : (this.isMobile ? 192 : 256);
@@ -165,7 +166,7 @@ export class PlanarRoadReflector {
 
   /** Align reflector plane tangent to the R=110m sphere and toggle whether this frame re-renders the mirror texture. */
   update(truckPos: THREE.Vector3, truckForward: THREE.Vector3, allowReflectRender = true): void {
-    this.shouldRenderThisFrame = this.quality === 'ultra' ? true : allowReflectRender;
+    this.shouldRenderThisFrame = allowReflectRender;
     this._up.copy(truckPos).normalize();
     this._fwd.copy(parallelTransportForward(truckForward, this._up));
     this._right.crossVectors(this._fwd, this._up).normalize();

@@ -1,11 +1,10 @@
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
+import { HARBOR_LAT, HARBOR_LON, HARBOR_WATER_ANGLE as BASE_HARBOR_WATER_ANGLE } from './PlanetBuilder';
 import { PLANET_RADIUS } from './PlanetMath';
 
-// Must match HARBOR_CENTER and HARBOR_COS_WATER in PlanetBuilder.ts
-const HARBOR_LAT = -0.62;
-const HARBOR_LON = -1.04;
-const HARBOR_WATER_ANGLE = 0.192; // radians (~21.1m radius on R=110m sphere)
+// Derived from PlanetBuilder Harbor Bay constants so the water dome stays aligned with the shoreline.
+const HARBOR_WATER_ANGLE = BASE_HARBOR_WATER_ANGLE + 0.002; // slight feather overlap (~21.1m radius on R=110m sphere)
 
 const HARBOR_CENTER = new THREE.Vector3(
   Math.cos(HARBOR_LAT) * Math.cos(HARBOR_LON),

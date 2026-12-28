@@ -130,64 +130,66 @@ export class HudOverlay {
 
         <div class="title-stage">
           <h1 class="title-sticker">I'm Sorrry!</h1>
-          <div class="rig-picker" role="radiogroup" aria-label="Choose your truck">
-            <span class="rig-picker-label">CHOOSE RIG</span>
-            <div class="rig-picker-row">
-              <button
-                type="button"
-                class="rig-card is-selected"
-                id="btn-rig-skull"
-                data-rig="skull"
-                role="radio"
-                aria-checked="true"
-              >
-                <span class="rig-swatch rig-swatch-skull" aria-hidden="true"></span>
-                <span class="rig-card-text">
-                  <span class="rig-card-name">SKULL RIG</span>
-                  <span class="rig-card-sub">Classic Blue &middot; Green Shades</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                class="rig-card"
-                id="btn-rig-pit-viper"
-                data-rig="pit-viper"
-                role="radio"
-                aria-checked="false"
-              >
-                <span class="rig-swatch rig-swatch-pit-viper" aria-hidden="true"></span>
-                <span class="rig-card-text">
-                  <span class="rig-card-name">PIT VIPER</span>
-                  <span class="rig-card-sub">Chrome Aero &middot; Neon Pink</span>
-                </span>
-              </button>
+          <div class="title-options-row">
+            <div class="rig-picker" role="radiogroup" aria-label="Choose your truck">
+              <span class="rig-picker-label">CHOOSE RIG</span>
+              <div class="rig-picker-row">
+                <button
+                  type="button"
+                  class="rig-card is-selected"
+                  id="btn-rig-skull"
+                  data-rig="skull"
+                  role="radio"
+                  aria-checked="true"
+                >
+                  <span class="rig-swatch rig-swatch-skull" aria-hidden="true"></span>
+                  <span class="rig-card-text">
+                    <span class="rig-card-name">SKULL RIG</span>
+                    <span class="rig-card-sub">Classic Blue &middot; Green Shades</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="rig-card"
+                  id="btn-rig-pit-viper"
+                  data-rig="pit-viper"
+                  role="radio"
+                  aria-checked="false"
+                >
+                  <span class="rig-swatch rig-swatch-pit-viper" aria-hidden="true"></span>
+                  <span class="rig-card-text">
+                    <span class="rig-card-name">PIT VIPER</span>
+                    <span class="rig-card-sub">Chrome Aero &middot; Neon Pink</span>
+                  </span>
+                </button>
+              </div>
             </div>
-          </div>
-          <div class="gfx-picker" role="radiogroup" aria-label="Graphics quality">
-            <span class="rig-picker-label">GRAPHICS</span>
-            <div class="gfx-picker-row">
-              <button
-                type="button"
-                class="gfx-pill is-selected"
-                id="btn-gfx-classic"
-                data-gfx="classic"
-                role="radio"
-                aria-checked="true"
-              >
-                <span class="gfx-pill-name">CLASSIC</span>
-                <span class="gfx-pill-sub">Original</span>
-              </button>
-              <button
-                type="button"
-                class="gfx-pill"
-                id="btn-gfx-ultra"
-                data-gfx="ultra"
-                role="radio"
-                aria-checked="false"
-              >
-                <span class="gfx-pill-name">ULTRA</span>
-                <span class="gfx-pill-sub">Hi-Fi PBR + Water</span>
-              </button>
+            <div class="gfx-picker" role="radiogroup" aria-label="Graphics quality">
+              <span class="rig-picker-label">GRAPHICS</span>
+              <div class="gfx-picker-row">
+                <button
+                  type="button"
+                  class="gfx-pill is-selected"
+                  id="btn-gfx-classic"
+                  data-gfx="classic"
+                  role="radio"
+                  aria-checked="true"
+                >
+                  <span class="gfx-pill-name">CLASSIC</span>
+                  <span class="gfx-pill-sub">Original</span>
+                </button>
+                <button
+                  type="button"
+                  class="gfx-pill"
+                  id="btn-gfx-ultra"
+                  data-gfx="ultra"
+                  role="radio"
+                  aria-checked="false"
+                >
+                  <span class="gfx-pill-name">ULTRA</span>
+                  <span class="gfx-pill-sub">Hi-Fi PBR + Water</span>
+                </button>
+              </div>
             </div>
           </div>
           <div class="title-actions">

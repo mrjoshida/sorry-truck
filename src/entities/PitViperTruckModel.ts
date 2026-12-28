@@ -304,6 +304,156 @@ function makeNeonSorryTexture(width = 1024, height = 256, darkBack = false): THR
   });
 }
 
+/** Merge BufferGeometries with matching attributes (position, normal, uv) into one draw call. */
+function mergePartGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const normalized = parts.map((raw) => {
+    const g = raw.index ? raw.toNonIndexed() : raw.clone();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const count = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    return g;
+  });
+
+  let totalVerts = 0;
+  for (const g of normalized) totalVerts += g.getAttribute('position').count;
+
+  const pos = new Float32Array(totalVerts * 3);
+  const norm = new Float32Array(totalVerts * 3);
+  const uv = new Float32Array(totalVerts * 2);
+
+  let offset = 0;
+  for (const g of normalized) {
+    const pAttr = g.getAttribute('position') as THREE.BufferAttribute;
+    const nAttr = g.getAttribute('normal') as THREE.BufferAttribute;
+    const uAttr = g.getAttribute('uv') as THREE.BufferAttribute;
+    const count = pAttr.count;
+
+    for (let i = 0; i < count; i++) {
+      const i3 = (offset + i) * 3;
+      const i2 = (offset + i) * 2;
+      pos[i3] = pAttr.getX(i);
+      pos[i3 + 1] = pAttr.getY(i);
+      pos[i3 + 2] = pAttr.getZ(i);
+      norm[i3] = nAttr.getX(i);
+      norm[i3 + 1] = nAttr.getY(i);
+      norm[i3 + 2] = nAttr.getZ(i);
+      uv[i2] = uAttr.getX(i);
+      uv[i2 + 1] = uAttr.getY(i);
+    }
+    offset += count;
+    g.dispose();
+  }
+
+  for (const raw of parts) raw.dispose();
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return merged;
+}
+
+/** Splits a multi-material BufferGeometry into single-material non-indexed slices. */
+function sliceGeometryByGroups(
+  raw: THREE.BufferGeometry,
+  materials: THREE.Material[],
+): Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> {
+  const g = raw.index ? raw.toNonIndexed() : raw.clone();
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  if (!g.getAttribute('uv')) {
+    const count = g.getAttribute('position').count;
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  }
+  const pAttr = g.getAttribute('position') as THREE.BufferAttribute;
+  const nAttr = g.getAttribute('normal') as THREE.BufferAttribute;
+  const uAttr = g.getAttribute('uv') as THREE.BufferAttribute;
+
+  const slices: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
+  for (const group of g.groups) {
+    const mat = materials[group.materialIndex ?? 0];
+    if (!mat || group.count <= 0) continue;
+    const pos = new Float32Array(group.count * 3);
+    const norm = new Float32Array(group.count * 3);
+    const uv = new Float32Array(group.count * 2);
+    for (let i = 0; i < group.count; i++) {
+      const src = group.start + i;
+      const i3 = i * 3;
+      const i2 = i * 2;
+      pos[i3] = pAttr.getX(src);
+      pos[i3 + 1] = pAttr.getY(src);
+      pos[i3 + 2] = pAttr.getZ(src);
+      norm[i3] = nAttr.getX(src);
+      norm[i3 + 1] = nAttr.getY(src);
+      norm[i3 + 2] = nAttr.getZ(src);
+      uv[i2] = uAttr.getX(src);
+      uv[i2 + 1] = uAttr.getY(src);
+    }
+    const slice = new THREE.BufferGeometry();
+    slice.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    slice.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+    slice.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    slices.push({ geo: slice, mat });
+  }
+  g.dispose();
+  raw.dispose();
+  return slices;
+}
+
+class GeometryBatcher {
+  private readonly buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpEuler = new THREE.Euler();
+  private readonly tmpScale = new THREE.Vector3();
+  private readonly tmpMat = new THREE.Matrix4();
+
+  add(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material | THREE.Material[],
+    pos: [number, number, number] = [0, 0, 0],
+    rot: [number, number, number] = [0, 0, 0],
+    scale: [number, number, number] = [1, 1, 1],
+    parentMatrix?: THREE.Matrix4,
+  ): void {
+    this.tmpPos.set(pos[0], pos[1], pos[2]);
+    this.tmpEuler.set(rot[0], rot[1], rot[2]);
+    this.tmpQuat.setFromEuler(this.tmpEuler);
+    this.tmpScale.set(scale[0], scale[1], scale[2]);
+    this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+    if (parentMatrix) this.tmpMat.premultiply(parentMatrix);
+
+    if (Array.isArray(mat)) {
+      const slices = sliceGeometryByGroups(geo, mat);
+      for (const slice of slices) {
+        slice.geo.applyMatrix4(this.tmpMat);
+        const list = this.buckets.get(slice.mat) ?? [];
+        list.push(slice.geo);
+        this.buckets.set(slice.mat, list);
+      }
+      return;
+    }
+
+    geo.applyMatrix4(this.tmpMat);
+    const list = this.buckets.get(mat) ?? [];
+    list.push(geo);
+    this.buckets.set(mat, list);
+  }
+
+  flush(parent: THREE.Object3D, prefix: string): void {
+    let idx = 0;
+    for (const [mat, parts] of this.buckets) {
+      const merged = mergePartGeometries(parts);
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.name = `${prefix}_${mat.name || idx}`;
+      parent.add(mesh);
+      idx++;
+    }
+    this.buckets.clear();
+  }
+}
+
 function addMesh(
   name: string,
   geo: THREE.BufferGeometry,
@@ -511,11 +661,13 @@ export function buildPitViperTruckModel(): THREE.Group {
   // =========================================================================
   // 1. CHASSIS & SLEEK AERO SLEEPER CAB (Tall brushed-aluminum Colani body)
   // =========================================================================
-  addMesh('ChassisRailL', new THREE.BoxGeometry(0.22, 0.26, 5.55), matDarkSteel, root, [-0.54, 0.56, 0.28]);
-  addMesh('ChassisRailR', new THREE.BoxGeometry(0.22, 0.26, 5.55), matDarkSteel, root, [0.54, 0.56, 0.28]);
-  addMesh('ChassisDeck', new THREE.BoxGeometry(1.75, 0.14, 2.7), matDarkSteel, root, [0, 0.72, 1.55]);
+  const rootBatch = new GeometryBatcher();
 
-  // Tall aero sleeper box & rear fairing with side racing stripes
+  rootBatch.add(new THREE.BoxGeometry(0.22, 0.26, 5.55), matDarkSteel, [-0.54, 0.56, 0.28]);
+  rootBatch.add(new THREE.BoxGeometry(0.22, 0.26, 5.55), matDarkSteel, [0.54, 0.56, 0.28]);
+  rootBatch.add(new THREE.BoxGeometry(1.75, 0.14, 2.7), matDarkSteel, [0, 0.72, 1.55]);
+
+  // Tall aero sleeper box & rear fairing with side racing stripes (split by face material to avoid multi-material draws)
   const cabMaterials = [
     matBrushedSide, // +X right
     matBrushedSide, // -X left
@@ -524,56 +676,50 @@ export function buildPitViperTruckModel(): THREE.Group {
     matBrushedPlain, // +Z back
     matBrushedPlain, // -Z front
   ];
-  addMesh('AeroSleeperCab', new THREE.BoxGeometry(2.26, 2.52, 2.55), cabMaterials, root, [0, 2.02, 0.42]);
+  rootBatch.add(new THREE.BoxGeometry(2.26, 2.52, 2.55), cabMaterials, [0, 2.02, 0.42]);
 
   // Rear aerodynamic tapered tail fairing (sits over rear axles like the reference semi)
-  addMesh('AeroRearFairing', new THREE.BoxGeometry(2.14, 1.78, 1.48), cabMaterials, root, [0, 1.66, 2.22]);
+  rootBatch.add(new THREE.BoxGeometry(2.14, 1.78, 1.48), cabMaterials, [0, 1.66, 2.22]);
 
   // Rear stripe wrap across back face
-  addMesh('RearStripeBlue', new THREE.BoxGeometry(2.16, 0.30, 0.04), matBlueStripe, root, [0, 1.44, 2.97]);
-  addMesh('RearStripeOrange', new THREE.BoxGeometry(2.16, 0.08, 0.04), matOrangeAccent, root, [0, 1.64, 2.97]);
+  rootBatch.add(new THREE.BoxGeometry(2.16, 0.30, 0.04), matBlueStripe, [0, 1.44, 2.97]);
+  rootBatch.add(new THREE.BoxGeometry(2.16, 0.08, 0.04), matOrangeAccent, [0, 1.64, 2.97]);
 
   // Sleek tapered rounded brushed-aluminum aero NOSE (the iconic wedge-cylinder front!)
-  // Cylinder tapered from wider bottom (r=1.12) to narrower top (r=0.76), flattened slightly along Z
-  const noseGeo = new THREE.CylinderGeometry(0.76, 1.12, 1.64, 28, 1, false);
-  const noseMesh = addMesh('AeroFrontNose', noseGeo, matBrushedNose, root, [0, 1.40, -1.48]);
-  noseMesh.scale.set(1.02, 1.0, 0.88);
   // Rotate so the center of the swooping racing stripes faces forward (-Z)
-  noseMesh.rotation.y = Math.PI;
+  rootBatch.add(
+    new THREE.CylinderGeometry(0.76, 1.12, 1.64, 28, 1, false),
+    matBrushedNose,
+    [0, 1.40, -1.48],
+    [0, Math.PI, 0],
+    [1.02, 1.0, 0.88],
+  );
 
   // Sloped upper hood cowl blending nose into cab beneath Pit Vipers
-  const cowlGeo = new THREE.CylinderGeometry(0.86, 0.78, 0.42, 24);
-  const cowlMesh = addMesh('AeroUpperCowl', cowlGeo, matBrushedPlain, root, [0, 2.38, -1.24]);
-  cowlMesh.scale.set(1.16, 1.0, 0.86);
+  rootBatch.add(
+    new THREE.CylinderGeometry(0.86, 0.78, 0.42, 24),
+    matBrushedPlain,
+    [0, 2.38, -1.24],
+    [0, 0, 0],
+    [1.16, 1.0, 0.86],
+  );
 
   // Side aero lower skirts along chassis
   for (const sgn of [-1, 1]) {
-    addMesh(
-      `AeroSkirt_${sgn < 0 ? 'L' : 'R'}`,
-      new THREE.BoxGeometry(0.14, 0.56, 2.85),
-      matBrushedSide,
-      root,
-      [sgn * 1.18, 0.68, 0.65],
-    );
+    rootBatch.add(new THREE.BoxGeometry(0.14, 0.56, 2.85), matBrushedSide, [sgn * 1.18, 0.68, 0.65]);
     // Retro blue trim rail running along side fender/skirt
-    addMesh(
-      `SideStripeTrim_${sgn < 0 ? 'L' : 'R'}`,
-      new THREE.BoxGeometry(0.06, 0.18, 3.6),
-      matBlueStripe,
-      root,
-      [sgn * 1.21, 1.12, 0.15],
-    );
+    rootBatch.add(new THREE.BoxGeometry(0.06, 0.18, 3.6), matBlueStripe, [sgn * 1.21, 1.12, 0.15]);
   }
 
   // =========================================================================
   // 2. AERODYNAMIC ROOF WING / SPOILER (silver top + orange underside!)
   // =========================================================================
-  addMesh('RoofWingTop', new THREE.BoxGeometry(2.38, 0.11, 0.88), matBrushedPlain, root, [0, 3.56, -0.35], [0.16, 0, 0]);
-  addMesh('RoofWingUnder', new THREE.BoxGeometry(2.26, 0.05, 0.80), matOrangeAccent, root, [0, 3.50, -0.35], [0.16, 0, 0]);
-  addMesh('RoofWingScoop', new THREE.CylinderGeometry(0.22, 0.30, 0.72, 16), matChrome, root, [0, 3.66, -0.42], [Math.PI / 2, 0, 0]);
+  rootBatch.add(new THREE.BoxGeometry(2.38, 0.11, 0.88), matBrushedPlain, [0, 3.56, -0.35], [0.16, 0, 0]);
+  rootBatch.add(new THREE.BoxGeometry(2.26, 0.05, 0.80), matOrangeAccent, [0, 3.50, -0.35], [0.16, 0, 0]);
+  rootBatch.add(new THREE.CylinderGeometry(0.22, 0.30, 0.72, 16), matChrome, [0, 3.66, -0.42], [Math.PI / 2, 0, 0]);
   for (const sgn of [-1, 1]) {
-    addMesh(`RoofWingStrut_${sgn < 0 ? 'L' : 'R'}`, new THREE.BoxGeometry(0.10, 0.36, 0.44), matDarkSteel, root, [sgn * 0.86, 3.36, -0.36]);
-    addMesh(`RoofWingTip_${sgn < 0 ? 'L' : 'R'}`, new THREE.BoxGeometry(0.08, 0.24, 0.92), matOrangeAccent, root, [sgn * 1.20, 3.54, -0.35], [0.16, 0, 0]);
+    rootBatch.add(new THREE.BoxGeometry(0.10, 0.36, 0.44), matDarkSteel, [sgn * 0.86, 3.36, -0.36]);
+    rootBatch.add(new THREE.BoxGeometry(0.08, 0.24, 0.92), matOrangeAccent, [sgn * 1.20, 3.54, -0.35], [0.16, 0, 0]);
   }
 
   // =========================================================================
@@ -583,31 +729,32 @@ export function buildPitViperTruckModel(): THREE.Group {
     ['L', -1],
     ['R', 1],
   ] as const) {
-    const turbineGrp = new THREE.Group();
-    turbineGrp.name = `TurbinePod${side}`;
-    turbineGrp.position.set(sgn * 1.06, 2.12, -1.32);
-    turbineGrp.rotation.set(0.18, sgn * -0.22, 0);
-    root.add(turbineGrp);
+    const turbineMat = new THREE.Matrix4().compose(
+      new THREE.Vector3(sgn * 1.06, 2.12, -1.32),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0.18, sgn * -0.22, 0)),
+      new THREE.Vector3(1, 1, 1),
+    );
 
     // Main ribbed chrome turbine barrel
-    addMesh(`TurbineBarrel${side}`, new THREE.CylinderGeometry(0.26, 0.29, 1.05, 18), matChrome, turbineGrp, [0, 0, 0], [Math.PI / 2, 0, 0]);
+    rootBatch.add(new THREE.CylinderGeometry(0.26, 0.29, 1.05, 18), matChrome, [0, 0, 0], [Math.PI / 2, 0, 0], [1, 1, 1], turbineMat);
     // Dark intake throat
-    addMesh(`TurbineThroat${side}`, new THREE.CylinderGeometry(0.21, 0.21, 0.14, 16), matDarkSteel, turbineGrp, [0, 0, -0.50], [Math.PI / 2, 0, 0]);
+    rootBatch.add(new THREE.CylinderGeometry(0.21, 0.21, 0.14, 16), matDarkSteel, [0, 0, -0.50], [Math.PI / 2, 0, 0], [1, 1, 1], turbineMat);
     // 4 chrome cooling ribs around turbine
     for (let r = 0; r < 4; r++) {
-      addMesh(
-        `TurbineRib${side}_${r}`,
+      rootBatch.add(
         new THREE.TorusGeometry(0.285, 0.028, 8, 18),
         matDarkSteel,
-        turbineGrp,
         [0, 0, -0.34 + r * 0.22],
+        [0, 0, 0],
+        [1, 1, 1],
+        turbineMat,
       );
     }
 
     // Rear tall chrome exhaust stacks (StackTipL/R for smoke & backfire flames!)
-    addMesh(`StackPipe${side}`, new THREE.CylinderGeometry(0.11, 0.11, 2.75, 16), matChrome, root, [sgn * 1.24, 2.42, 0.92]);
-    addMesh(`StackShield${side}`, new THREE.CylinderGeometry(0.155, 0.155, 1.28, 16), matDarkSteel, root, [sgn * 1.24, 1.98, 0.92]);
-    addMesh(`StackTipMesh${side}`, new THREE.CylinderGeometry(0.115, 0.115, 0.26, 16), matChrome, root, [sgn * 1.24, 3.84, 0.98], [-0.32, 0, 0]);
+    rootBatch.add(new THREE.CylinderGeometry(0.11, 0.11, 2.75, 16), matChrome, [sgn * 1.24, 2.42, 0.92]);
+    rootBatch.add(new THREE.CylinderGeometry(0.155, 0.155, 1.28, 16), matDarkSteel, [sgn * 1.24, 1.98, 0.92]);
+    rootBatch.add(new THREE.CylinderGeometry(0.115, 0.115, 0.26, 16), matChrome, [sgn * 1.24, 3.84, 0.98], [-0.32, 0, 0]);
     const tip = new THREE.Object3D();
     tip.name = `StackTip${side}`;
     tip.position.set(sgn * 1.24, 3.96, 1.02);
@@ -618,10 +765,10 @@ export function buildPitViperTruckModel(): THREE.Group {
   // 4. ARTICULATED RIBBED CHROME GRILLE / VOCALIZER MOUTH (JawPivot)
   // =========================================================================
   // Static upper chrome grille housing directly under the Pit Viper nose bridge
-  addMesh('UpperGrilleBacking', new THREE.BoxGeometry(1.18, 0.32, 0.22), matDarkSteel, root, [0, 2.18, -2.02]);
+  rootBatch.add(new THREE.BoxGeometry(1.18, 0.32, 0.22), matDarkSteel, [0, 2.18, -2.02]);
   for (let i = 0; i < 9; i++) {
     const gx = -0.48 + i * 0.12;
-    addMesh(`UpperGrilleTooth_${i}`, new THREE.BoxGeometry(0.055, 0.26, 0.08), matChrome, root, [gx, 2.18, -2.14]);
+    rootBatch.add(new THREE.BoxGeometry(0.055, 0.26, 0.08), matChrome, [gx, 2.18, -2.14]);
   }
 
   // Articulated JawPivot: pops open on "I'M SORRRY!" scream revealing glowing neon-pink vocalizer core!
@@ -630,12 +777,14 @@ export function buildPitViperTruckModel(): THREE.Group {
   jawPivot.position.set(0, 2.02, -1.90);
   root.add(jawPivot);
 
-  addMesh('JawChromeLip', new THREE.BoxGeometry(1.24, 0.16, 0.34), matChrome, jawPivot, [0, -0.06, -0.18]);
-  addMesh('JawVocalizerBar', new THREE.BoxGeometry(0.96, 0.10, 0.10), matVocalizerCore, jawPivot, [0, 0.02, -0.24]);
+  const jawBatch = new GeometryBatcher();
+  jawBatch.add(new THREE.BoxGeometry(1.24, 0.16, 0.34), matChrome, [0, -0.06, -0.18]);
+  jawBatch.add(new THREE.BoxGeometry(0.96, 0.10, 0.10), matVocalizerCore, [0, 0.02, -0.24]);
   for (let i = 0; i < 7; i++) {
     const gx = -0.39 + i * 0.13;
-    addMesh(`JawRib_${i}`, new THREE.BoxGeometry(0.05, 0.12, 0.06), matDarkSteel, jawPivot, [gx, -0.06, -0.35]);
+    jawBatch.add(new THREE.BoxGeometry(0.05, 0.12, 0.06), matDarkSteel, [gx, -0.06, -0.35]);
   }
+  jawBatch.flush(jawPivot, 'Jaw');
 
   // =========================================================================
   // 5. GIANT CURVED PIT VIPER SUNGLASSES (SunglassesRoot)
@@ -664,7 +813,8 @@ export function buildPitViperTruckModel(): THREE.Group {
   const lensMesh = addMesh('PitViperShieldLens', lensGeo, lensMatDouble, shadesRoot, [0, 0, shieldRadius - 0.18]);
   lensMesh.rotation.x = -0.06;
 
-  // Hot-pink splatter top brow bar curving above the shield
+  // Hot-pink splatter brow bar, cap, hinges, temple arms, and ear hooks merged into 1 frame mesh
+  const frameBatch = new GeometryBatcher();
   const browGeo = new THREE.CylinderGeometry(
     shieldRadius + 0.04,
     shieldRadius + 0.04,
@@ -675,36 +825,15 @@ export function buildPitViperTruckModel(): THREE.Group {
     Math.PI - (shieldArc + 0.06) / 2,
     shieldArc + 0.06,
   );
-  addMesh('PitViperBrowBar', browGeo, matPitFrame, shadesRoot, [0, 0.45, shieldRadius - 0.18], [-0.06, 0, 0]);
-  // Solid cap behind brow bar so it has chunky 3D thickness from all angles
-  addMesh('PitViperBrowThickness', new THREE.BoxGeometry(2.58, 0.16, 0.16), matPitFrame, shadesRoot, [0, 0.44, 0.08]);
+  frameBatch.add(browGeo, matPitFrame, [0, 0.45, shieldRadius - 0.18], [-0.06, 0, 0]);
+  frameBatch.add(new THREE.BoxGeometry(2.58, 0.16, 0.16), matPitFrame, [0, 0.44, 0.08]);
 
-  // Chunky hot-pink/purple splatter temple arms wrapping back along both sides of the cab
-  for (const [side, sgn] of [
-    ['L', -1],
-    ['R', 1],
-  ] as const) {
-    // Hinge block at outer edge of shield
-    addMesh(`PitViperHinge${side}`, new THREE.BoxGeometry(0.18, 0.30, 0.24), matPitFrame, shadesRoot, [sgn * 1.26, 0.26, 0.14]);
-    // Sweeping thick temple arm running back along the cab side
-    addMesh(
-      `PitViperArm${side}`,
-      new THREE.BoxGeometry(0.12, 0.22, 1.95),
-      matPitFrame,
-      shadesRoot,
-      [sgn * 1.27, 0.16, 1.12],
-      [-0.14, 0, 0],
-    );
-    // Ear hook curving down at back of cab
-    addMesh(
-      `PitViperHook${side}`,
-      new THREE.BoxGeometry(0.11, 0.46, 0.18),
-      matPitFrame,
-      shadesRoot,
-      [sgn * 1.27, -0.14, 2.02],
-      [0.24, 0, 0],
-    );
+  for (const sgn of [-1, 1]) {
+    frameBatch.add(new THREE.BoxGeometry(0.18, 0.30, 0.24), matPitFrame, [sgn * 1.26, 0.26, 0.14]);
+    frameBatch.add(new THREE.BoxGeometry(0.12, 0.22, 1.95), matPitFrame, [sgn * 1.27, 0.16, 1.12], [-0.14, 0, 0]);
+    frameBatch.add(new THREE.BoxGeometry(0.11, 0.46, 0.18), matPitFrame, [sgn * 1.27, -0.14, 2.02], [0.24, 0, 0]);
   }
+  frameBatch.flush(shadesRoot, 'PitViperFrame');
 
   // =========================================================================
   // 6. FRONT AERO FENDERS, HEADLIGHTS & NEON PINK "I'm sorry" BUMPER
@@ -718,38 +847,37 @@ export function buildPitViperTruckModel(): THREE.Group {
   headlightsBroken.visible = false;
   root.add(headlightsBroken);
 
+  const headlightsIntactBatch = new GeometryBatcher();
+  const headlightsBrokenBatch = new GeometryBatcher();
+
   // Sleek horizontal aero fender wings over the front wheels
-  for (const [side, sgn] of [
-    ['L', -1],
-    ['R', 1],
-  ] as const) {
-    addMesh(`AeroFenderWing${side}`, new THREE.BoxGeometry(0.76, 0.22, 1.42), matBrushedPlain, root, [sgn * 1.16, 1.06, -1.48], [0.06, 0, sgn * -0.14]);
-    addMesh(`AeroFenderFlap${side}`, new THREE.BoxGeometry(0.70, 0.08, 0.42), matChrome, root, [sgn * 1.20, 0.94, -2.14], [0.22, 0, sgn * -0.12]);
+  for (const sgn of [-1, 1]) {
+    rootBatch.add(new THREE.BoxGeometry(0.76, 0.22, 1.42), matBrushedPlain, [sgn * 1.16, 1.06, -1.48], [0.06, 0, sgn * -0.14]);
+    rootBatch.add(new THREE.BoxGeometry(0.70, 0.08, 0.42), matChrome, [sgn * 1.20, 0.94, -2.14], [0.22, 0, sgn * -0.12]);
     // Twin amber/orange marker lamps + headlights recessed into bumper ends
-    addMesh(`BumperAmber${side}`, new THREE.BoxGeometry(0.24, 0.14, 0.08), matAmber, root, [sgn * 1.16, 0.50, -2.68]);
-    addMesh(`Headlight${side}`, new THREE.BoxGeometry(0.32, 0.16, 0.08), matHeadlight, headlightsIntact, [sgn * 0.84, 0.52, -2.69]);
-    addMesh(`HeadlightBroken${side}`, new THREE.BoxGeometry(0.32, 0.16, 0.08), matHeadlightBroken, headlightsBroken, [sgn * 0.84, 0.52, -2.69]);
+    rootBatch.add(new THREE.BoxGeometry(0.24, 0.14, 0.08), matAmber, [sgn * 1.16, 0.50, -2.68]);
+    headlightsIntactBatch.add(new THREE.BoxGeometry(0.32, 0.16, 0.08), matHeadlight, [sgn * 0.84, 0.52, -2.69]);
+    headlightsBrokenBatch.add(new THREE.BoxGeometry(0.32, 0.16, 0.08), matHeadlightBroken, [sgn * 0.84, 0.52, -2.69]);
   }
+  headlightsIntactBatch.flush(headlightsIntact, 'HeadlightsIntact');
+  headlightsBrokenBatch.flush(headlightsBroken, 'HeadlightsBroken');
 
   // Wide low chrome front bumper + GLOWING NEON PINK "I'm sorry" SIGN!
-  addMesh('FrontBumperBody', new THREE.BoxGeometry(2.76, 0.46, 0.36), matChrome, root, [0, 0.52, -2.48]);
-  addMesh('FrontBumperTopLip', new THREE.BoxGeometry(2.80, 0.05, 0.40), matBrushedPlain, root, [0, 0.76, -2.48]);
-  addMesh('FrontBumperBotLip', new THREE.BoxGeometry(2.80, 0.05, 0.40), matDarkSteel, root, [0, 0.28, -2.48]);
+  rootBatch.add(new THREE.BoxGeometry(2.76, 0.46, 0.36), matChrome, [0, 0.52, -2.48]);
+  rootBatch.add(new THREE.BoxGeometry(2.80, 0.05, 0.40), matBrushedPlain, [0, 0.76, -2.48]);
+  rootBatch.add(new THREE.BoxGeometry(2.80, 0.05, 0.40), matDarkSteel, [0, 0.28, -2.48]);
 
   // Glowing neon pink cursive "I'm sorry" front plate (facing -Z)
-  const bumperSignGeo = new THREE.PlaneGeometry(1.76, 0.44);
-  addMesh('FrontBumperNeonSign', bumperSignGeo, matNeonBumper, root, [0, 0.52, -2.675], [0, Math.PI, 0]);
+  rootBatch.add(new THREE.PlaneGeometry(1.76, 0.44), matNeonBumper, [0, 0.52, -2.675], [0, Math.PI, 0]);
 
   // Rear chrome bumper, taillights, & neon-pink "I'm sorry" mudflaps
-  addMesh('RearCrossmember', new THREE.BoxGeometry(2.18, 0.28, 0.20), matChrome, root, [0, 0.68, 2.98]);
-  for (const [side, sgn] of [
-    ['L', -1],
-    ['R', 1],
-  ] as const) {
-    addMesh(`Taillight${side}`, new THREE.BoxGeometry(0.42, 0.16, 0.08), matTaillight, root, [sgn * 0.78, 0.96, 3.00]);
-    addMesh(`MudflapBack${side}`, new THREE.BoxGeometry(0.66, 0.64, 0.05), matDarkSteel, root, [sgn * 0.78, 0.48, 3.02]);
-    addMesh(`MudflapSign${side}`, new THREE.PlaneGeometry(0.62, 0.60), matMudflap, root, [sgn * 0.78, 0.48, 3.052]);
+  rootBatch.add(new THREE.BoxGeometry(2.18, 0.28, 0.20), matChrome, [0, 0.68, 2.98]);
+  for (const sgn of [-1, 1]) {
+    rootBatch.add(new THREE.BoxGeometry(0.42, 0.16, 0.08), matTaillight, [sgn * 0.78, 0.96, 3.00]);
+    rootBatch.add(new THREE.BoxGeometry(0.66, 0.64, 0.05), matDarkSteel, [sgn * 0.78, 0.48, 3.02]);
+    rootBatch.add(new THREE.PlaneGeometry(0.62, 0.60), matMudflap, [sgn * 0.78, 0.48, 3.052]);
   }
+  rootBatch.flush(root, 'PitViperBody');
 
   // =========================================================================
   // 7. PROGRESSIVE DAMAGE STAGES (DamageStage1 / DamageStage2)
@@ -758,16 +886,20 @@ export function buildPitViperTruckModel(): THREE.Group {
   dmg1.name = 'DamageStage1';
   dmg1.visible = false;
   root.add(dmg1);
-  addMesh('Dmg1NoseScuffL', new THREE.BoxGeometry(0.42, 0.08, 0.06), matScorch, dmg1, [-0.62, 1.56, -2.26], [0, 0.35, -0.32]);
-  addMesh('Dmg1NoseScuffR', new THREE.BoxGeometry(0.36, 0.07, 0.06), matScorch, dmg1, [0.58, 1.24, -2.38], [0, -0.35, 0.24]);
+  const dmg1Batch = new GeometryBatcher();
+  dmg1Batch.add(new THREE.BoxGeometry(0.42, 0.08, 0.06), matScorch, [-0.62, 1.56, -2.26], [0, 0.35, -0.32]);
+  dmg1Batch.add(new THREE.BoxGeometry(0.36, 0.07, 0.06), matScorch, [0.58, 1.24, -2.38], [0, -0.35, 0.24]);
+  dmg1Batch.flush(dmg1, 'Dmg1');
 
   const dmg2 = new THREE.Group();
   dmg2.name = 'DamageStage2';
   dmg2.visible = false;
   root.add(dmg2);
-  addMesh('Dmg2ScorchNose', new THREE.SphereGeometry(0.26, 12, 8), matScorch, dmg2, [-0.42, 1.48, -2.28]);
-  addMesh('Dmg2LensCrackA', new THREE.BoxGeometry(0.74, 0.035, 0.04), matLensCrack, dmg2, [0.56, 2.66, -2.36], [0, 0.15, 0.52]);
-  addMesh('Dmg2LensCrackB', new THREE.BoxGeometry(0.54, 0.03, 0.04), matLensCrack, dmg2, [0.52, 2.60, -2.36], [0, 0.15, -0.62]);
+  const dmg2Batch = new GeometryBatcher();
+  dmg2Batch.add(new THREE.SphereGeometry(0.26, 12, 8), matScorch, [-0.42, 1.48, -2.28]);
+  dmg2Batch.add(new THREE.BoxGeometry(0.74, 0.035, 0.04), matLensCrack, [0.56, 2.66, -2.36], [0, 0.15, 0.52]);
+  dmg2Batch.add(new THREE.BoxGeometry(0.54, 0.03, 0.04), matLensCrack, [0.52, 2.60, -2.36], [0, 0.15, -0.62]);
+  dmg2Batch.flush(dmg2, 'Dmg2');
 
   // =========================================================================
   // 8. WIDE RACING FRONT WHEELS & TRIPLE REAR AXLES
@@ -792,21 +924,34 @@ export function buildPitViperTruckModel(): THREE.Group {
     addMesh(`Tire${side}`, new THREE.CylinderGeometry(0.56, 0.56, 0.40, 22), matTire, wheelGrp, [0, 0, 0], [0, 0, Math.PI / 2]);
   }
 
-  // Rear triple-axle heavy semi wheels (matching the multi-wheel silhouette in the photo!)
+  // Rear triple-axle heavy semi wheels (shared merged dual-tire geometry per side)
+  const buildRearDualTireGeo = (sgn: -1 | 1): THREE.BufferGeometry => {
+    const outGeo = new THREE.CylinderGeometry(0.54, 0.54, 0.32, 18);
+    outGeo.rotateZ(Math.PI / 2);
+    outGeo.translate(sgn * 0.14, 0, 0);
+    const inGeo = new THREE.CylinderGeometry(0.54, 0.54, 0.32, 18);
+    inGeo.rotateZ(Math.PI / 2);
+    inGeo.translate(-sgn * 0.18, 0, 0);
+    return mergePartGeometries([outGeo, inGeo]);
+  };
+  const rearTireGeoL = buildRearDualTireGeo(-1);
+  const rearTireGeoR = buildRearDualTireGeo(1);
+  const rearRimGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.34, 14);
+  rearRimGeo.rotateZ(Math.PI / 2);
+
   const rearAxleZ = [0.78, 1.66, 2.48];
   rearAxleZ.forEach((rz, idx) => {
-    for (const [side, sx, sgn] of [
-      ['RL', -1.06, -1],
-      ['RR', 1.06, 1],
+    for (const [side, sx, sgn, tireGeo] of [
+      ['RL', -1.06, -1, rearTireGeoL],
+      ['RR', 1.06, 1, rearTireGeoR],
     ] as const) {
       const wheelGrp = new THREE.Group();
       wheelGrp.name = `Wheel${side}${idx + 1}`;
       wheelGrp.position.set(sx, 0.54, rz);
       root.add(wheelGrp);
 
-      addMesh(`RearTireOut_${side}${idx + 1}`, new THREE.CylinderGeometry(0.54, 0.54, 0.32, 18), matTire, wheelGrp, [sgn * 0.14, 0, 0], [0, 0, Math.PI / 2]);
-      addMesh(`RearTireIn_${side}${idx + 1}`, new THREE.CylinderGeometry(0.54, 0.54, 0.32, 18), matTire, wheelGrp, [-sgn * 0.18, 0, 0], [0, 0, Math.PI / 2]);
-      addMesh(`RearRim_${side}${idx + 1}`, new THREE.CylinderGeometry(0.32, 0.32, 0.34, 14), matChrome, wheelGrp, [sgn * 0.16, 0, 0], [0, 0, Math.PI / 2]);
+      addMesh(`RearTires_${side}${idx + 1}`, tireGeo, matTire, wheelGrp);
+      addMesh(`RearRim_${side}${idx + 1}`, rearRimGeo, matChrome, wheelGrp, [sgn * 0.16, 0, 0]);
     }
   });
 
