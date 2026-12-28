@@ -19,6 +19,7 @@
     "@dimforge/rapier3d-compat": "^0.14.0",
     "@google-cloud/firestore": "^7.11.0",
     "@hono/node-server": "^1.13.7",
+    "gifenc": "^1.0.3",
     "hono": "^4.6.14",
     "three": "^0.172.0"
   },

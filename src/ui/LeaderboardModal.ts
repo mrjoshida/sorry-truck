@@ -2,6 +2,7 @@ import { SMALL_EARTH_CIRCUMFERENCE_M, type GameSnapshot } from '../core/GameStat
 import { evaluateRunBadges } from '../core/Achievements';
 import { fetchLeaderboard, submitScore, type LeaderboardScore } from '../api/leaderboardClient';
 import { canNativeShareTicket, type TicketSaveResult } from './TicketPostcard';
+import { shareOrSaveHighlightGif } from '../render/HighlightGifExporter';
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -116,6 +117,13 @@ export class LeaderboardModal {
   private readonly modalList: HTMLElement;
   private readonly badgesEl: HTMLElement;
   private readonly saveTicketBtn: HTMLButtonElement;
+  private readonly replayGifEl: HTMLImageElement | null;
+  private readonly replayLoadingEl: HTMLElement | null;
+  private readonly replayLabelEl: HTMLElement | null;
+  private readonly saveGifBtn: HTMLButtonElement | null;
+  private replayGifUrl: string | null = null;
+  private replayGifBlob: Blob | null = null;
+  private replayGifLabel = 'HIGHWAY MAYHEM';
   private lastSnapshot: GameSnapshot | null = null;
   private lastBestScore = 0;
   private lastIsNewPb = false;
@@ -136,8 +144,35 @@ export class LeaderboardModal {
     this.modalList = document.getElementById('modal-lb-list')!;
     this.badgesEl = document.getElementById('rcpt-badges')!;
     this.saveTicketBtn = document.getElementById('btn-save-ticket') as HTMLButtonElement;
+    this.replayGifEl = document.getElementById('rcpt-replay-gif') as HTMLImageElement | null;
+    this.replayLoadingEl = document.getElementById('rcpt-replay-loading');
+    this.replayLabelEl = document.getElementById('rcpt-replay-label');
+    this.saveGifBtn = document.getElementById('btn-save-gif') as HTMLButtonElement | null;
     const defaultSaveLabel = canNativeShareTicket() ? 'SHARE TICKET' : 'SAVE TICKET';
     this.saveTicketBtn.textContent = defaultSaveLabel;
+    if (this.saveGifBtn) {
+      const defaultGifLabel = canNativeShareTicket() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
+      this.saveGifBtn.textContent = defaultGifLabel;
+      this.saveGifBtn.addEventListener('click', async () => {
+        if (!this.replayGifBlob || !this.saveGifBtn) return;
+        this.saveGifBtn.disabled = true;
+        this.saveGifBtn.textContent = canNativeShareTicket() ? 'SHARING...' : 'SAVING...';
+        const res = await shareOrSaveHighlightGif(this.replayGifBlob, this.replayGifLabel);
+        this.saveGifBtn.textContent =
+          res === 'shared'
+            ? 'SHARED!'
+            : res === 'saved'
+              ? 'SAVED!'
+              : res === 'cancelled'
+                ? defaultGifLabel
+                : 'RETRY';
+        window.setTimeout(() => {
+          if (!this.saveGifBtn) return;
+          this.saveGifBtn.textContent = defaultGifLabel;
+          this.saveGifBtn.disabled = !this.replayGifBlob;
+        }, 1400);
+      });
+    }
 
     // Restore last entered trucker name convenience
     const savedName = localStorage.getItem('sorry_truck_name');
@@ -321,6 +356,83 @@ export class LeaderboardModal {
 
   isInfoOpen(): boolean {
     return this.infoDialog.open;
+  }
+
+  private revokeReplayUrl(): void {
+    if (this.replayGifUrl) {
+      URL.revokeObjectURL(this.replayGifUrl);
+      this.replayGifUrl = null;
+    }
+    this.replayGifBlob = null;
+  }
+
+  setReplayLoading(): void {
+    this.revokeReplayUrl();
+    if (this.replayGifEl) {
+      this.replayGifEl.removeAttribute('src');
+      this.replayGifEl.classList.add('hidden');
+    }
+    if (this.replayLoadingEl) {
+      this.replayLoadingEl.textContent = 'DEVELOPING REPLAY...';
+      this.replayLoadingEl.classList.remove('hidden');
+    }
+    if (this.replayLabelEl) {
+      this.replayLabelEl.textContent = 'PROCESSING TAPE...';
+    }
+    if (this.saveGifBtn) {
+      this.saveGifBtn.disabled = true;
+    }
+  }
+
+  setReplayGif(blob: Blob, label: string): void {
+    this.revokeReplayUrl();
+    this.replayGifBlob = blob;
+    this.replayGifLabel = label || 'HIGHWAY MAYHEM';
+    const url = URL.createObjectURL(blob);
+    this.replayGifUrl = url;
+    if (this.replayGifEl) {
+      this.replayGifEl.src = url;
+      this.replayGifEl.classList.remove('hidden');
+    }
+    if (this.replayLoadingEl) {
+      this.replayLoadingEl.classList.add('hidden');
+    }
+    if (this.replayLabelEl) {
+      this.replayLabelEl.textContent = this.replayGifLabel;
+    }
+    if (this.saveGifBtn) {
+      this.saveGifBtn.disabled = false;
+      this.saveGifBtn.textContent = canNativeShareTicket() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
+    }
+  }
+
+  setReplayUnavailable(message = 'NO TAPE CAPTURED'): void {
+    this.revokeReplayUrl();
+    if (this.replayGifEl) {
+      this.replayGifEl.removeAttribute('src');
+      this.replayGifEl.classList.add('hidden');
+    }
+    if (this.replayLoadingEl) {
+      this.replayLoadingEl.textContent = message;
+      this.replayLoadingEl.classList.remove('hidden');
+    }
+    if (this.replayLabelEl) {
+      this.replayLabelEl.textContent = 'NO SIGNAL';
+    }
+    if (this.saveGifBtn) {
+      this.saveGifBtn.disabled = true;
+    }
+  }
+
+  clearReplay(): void {
+    this.revokeReplayUrl();
+    if (this.replayGifEl) {
+      this.replayGifEl.removeAttribute('src');
+      this.replayGifEl.classList.add('hidden');
+    }
+    if (this.saveGifBtn) {
+      this.saveGifBtn.disabled = true;
+    }
   }
 
   closeAll(): void {

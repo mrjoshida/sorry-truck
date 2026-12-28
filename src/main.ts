@@ -45,6 +45,12 @@ import { surfaceTransformMatrix } from './world/PlanetMath';
 import { evaluateDirectionalRamp, getCanopyRampDirection } from './world/RampPhysics';
 import { PowerupSystem } from './world/PowerupSystem';
 import { HighwayGuardrails } from './world/HighwayGuardrails';
+import { BreakableDebrisPool } from './world/BreakableDebrisPool';
+import {
+  evaluateAirSlam,
+  evaluateChopperSwat,
+  evaluateRooftopShear,
+} from './world/MidairCollisionSystem';
 import type { BuildingDestructionEvent } from './world/BuildingArchitect';
 import { BystanderCrowd } from './entities/BystanderCrowd';
 import {
@@ -64,6 +70,7 @@ import {
 import { NewsChopper } from './entities/NewsChopper';
 import { GameState } from './core/GameState';
 import { JobFormManager, type JobFormId } from './core/JobFormManager';
+import { HighlightRecorder } from './core/HighlightRecorder';
 import { TruckDamageModel, type HeadlightState, type WheelId } from './core/TruckDamageModel';
 import { BUILD_ID, VersionWatcher } from './core/BuildVersion';
 import { InputManager } from './core/InputManager';
@@ -86,6 +93,7 @@ import {
 import { TouchControls } from './ui/TouchControls';
 import { LeaderboardModal } from './ui/LeaderboardModal';
 import { saveCitationPostcard } from './ui/TicketPostcard';
+import { exportHighlightGif } from './render/HighlightGifExporter';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -144,6 +152,8 @@ async function bootstrap(): Promise<void> {
   );
   const facecam = new FacecamRenderer();
   const chopper = new NewsChopper(renderer.scene);
+  const breakableDebris = new BreakableDebrisPool(renderer.scene);
+  const highlightRecorder = new HighlightRecorder();
   const juice = new JuiceOverlay(gameRoot);
   const newsTicker = new NewsTicker(gameRoot);
 
@@ -212,6 +222,13 @@ async function bootstrap(): Promise<void> {
   let newRecordAnnounced = false;
   let hornCooldown = 0;
   let airborneTimer = 0;
+  let peakAirAlt = 0;
+  let recentApologyBurstTimer = 0;
+  const recentShearIds = new Set<number>();
+  let runGeneration = 0;
+  let lastJawOpen = 0;
+  let lastNearbyPoliceCount = 0;
+  let lastReplayGifBytes = 0;
   let activeSlowMoScale = 1.0;
   let lastDriftRoll = 0;
   let gasPumpsExploded = 0;
@@ -234,6 +251,8 @@ async function bootstrap(): Promise<void> {
 
   const triggerBusted = () => {
     lastDriftRoll = 0;
+    const bustedGen = runGeneration;
+    const highlightClip = highlightRecorder.getBestClip();
     photoMode.setActive(false);
     truck.setBustedDitchPose();
     police.arrangeBustedCircle(truck.getPosition(), truck.getForward());
@@ -247,11 +266,51 @@ async function bootstrap(): Promise<void> {
     if (bustedReceiptTimeout !== null) window.clearTimeout(bustedReceiptTimeout);
     // Let the turntable scratch -> bleak cooling engine silence -> defeated muttering play for 2.6s before stamping BUSTED!
     bustedReceiptTimeout = window.setTimeout(() => {
+      if (runGeneration !== bustedGen) return;
       newsTicker.setVisible(false);
       const snap = state.getSnapshot();
       const missionsEl = document.getElementById('rcpt-missions');
       if (missionsEl) missionsEl.textContent = String(snap.missionsCompleted);
+      modal.setReplayLoading();
       modal.openBustedReceipt(snap);
+
+      window.requestAnimationFrame(() => {
+        if (runGeneration !== bustedGen) return;
+        try {
+          if (highlightClip.frames.length === 0) {
+            lastReplayGifBytes = 0;
+            modal.setReplayUnavailable();
+            return;
+          }
+          const result = exportHighlightGif({
+            clip: highlightClip,
+            renderer: renderer.renderer,
+            scene: renderer.scene,
+            truck,
+            police,
+            chopper,
+            updateVisibility: (pos) => {
+              worldHandle.updateVisibility(pos);
+              props.updateVisibilityOnly(pos);
+            },
+            focusShadowsOn: (pos, refresh) => renderer.focusShadowsOn(pos, refresh),
+            setReflectorVisible: (vis) => roadReflector.setVisible(vis),
+            getLiveReflectorVisible: () => roadReflector.isVisible(),
+          });
+          if (runGeneration !== bustedGen) return;
+          if (result) {
+            lastReplayGifBytes = result.bytes.byteLength;
+            modal.setReplayGif(result.blob, result.label);
+          } else {
+            lastReplayGifBytes = 0;
+            modal.setReplayUnavailable();
+          }
+        } catch (err) {
+          console.warn('HighlightGifExporter failed:', err);
+          lastReplayGifBytes = 0;
+          modal.setReplayUnavailable('REPLAY FAILED');
+        }
+      });
     }, 2600);
   };
 
@@ -264,6 +323,7 @@ async function bootstrap(): Promise<void> {
       bustedReceiptTimeout = null;
     }
     photoMode.setActive(false);
+    modal.clearReplay();
     modal.closeAll();
     await audio.unlock();
     props.resetAll();
@@ -349,6 +409,9 @@ async function bootstrap(): Promise<void> {
     }
     skidMarks.clear();
     rollingLogs.reset();
+    breakableDebris.reset();
+    worldHandle.utilityPoles.reset();
+    highlightRecorder.reset();
     truckDamage.reset();
     jobForms.reset();
     truck.reset();
@@ -374,6 +437,13 @@ async function bootstrap(): Promise<void> {
     newRecordAnnounced = false;
     hornCooldown = 0;
     airborneTimer = 0;
+    peakAirAlt = 0;
+    recentApologyBurstTimer = 0;
+    recentShearIds.clear();
+    runGeneration++;
+    lastJawOpen = 0;
+    lastNearbyPoliceCount = 0;
+    lastReplayGifBytes = 0;
     activeSlowMoScale = 1.0;
     lastDriftRoll = 0;
     gasPumpsExploded = 0;
@@ -615,6 +685,7 @@ async function bootstrap(): Promise<void> {
         state.showBanner('DEMOLITION STREAK!');
       }
       recordMissionEvent('demolish_buildings', 1);
+      highlightRecorder.recordEvent('demolition', ev.label);
       chaseCam.addShake(1.75);
       impactFlash = 1.0;
       hitStopTimer = Math.max(hitStopTimer, 0.18);
@@ -655,7 +726,9 @@ async function bootstrap(): Promise<void> {
           ? '#fef08a'
           : wreck.cause === 'gantry' || wreck.cause === 'billboard'
             ? '#4ade80'
-            : '#fb923c';
+            : wreck.cause === 'airslam'
+              ? '#facc15'
+              : '#fb923c';
     juice.spawnPopup(
       wreck.pos.clone().addScaledVector(wreck.up, 3.4),
       `+$${awarded.toLocaleString()} ${wreck.label}`,
@@ -677,9 +750,12 @@ async function bootstrap(): Promise<void> {
                   : wreck.cause === 'container'
                     ? 'WHARF CONTAINER DROPS ON CRUISER!'
                     : wreck.cause === 'log'
-                      ? "TIMBER HAULER LOGS SPIN OUT DEPUTY!"
-                      : 'SHERIFF CRUISER COMPLETELY TOTALED!';
+                      ? 'TIMBER HAULER LOGS SPIN OUT DEPUTY!'
+                      : wreck.cause === 'airslam'
+                        ? 'AIRBORNE SEMI SLAMS PURSUIT SQUAD!'
+                        : 'SHERIFF CRUISER COMPLETELY TOTALED!';
     newsTicker.pushEvent('cruiser', undefined, headline);
+    highlightRecorder.recordEvent('cop_wreck', wreck.label);
     priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 2.6);
     chaseCam.addShake(0.95);
     impactFlash = Math.max(impactFlash, 0.75);
@@ -731,6 +807,7 @@ async function bootstrap(): Promise<void> {
     const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
     audio.playBuildingCollapse();
     audio.notifyMusicCollision('heavy', combo);
+    highlightRecorder.recordEvent('landmark', ev.label);
     juice.spawnPopup(
       wtRig.pos.clone().addScaledVector(wtUp, 5.2),
       `+$${awarded.toLocaleString()} ${ev.label}`,
@@ -782,6 +859,7 @@ async function bootstrap(): Promise<void> {
     const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
     audio.playBuildingCollapse();
     audio.notifyMusicCollision('demolition', combo);
+    highlightRecorder.recordEvent('landmark', ev.label);
     juice.spawnPopup(
       rig.pos.clone().addScaledVector(brUp, 6.2),
       `+$${awarded.toLocaleString()} ${ev.label}`,
@@ -836,6 +914,7 @@ async function bootstrap(): Promise<void> {
     const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
     audio.playBuildingCollapse();
     audio.notifyMusicCollision('demolition', combo);
+    highlightRecorder.recordEvent('landmark', ev.label);
     juice.spawnPopup(
       rig.pos.clone().addScaledVector(lhUp, 6.2),
       `+$${awarded.toLocaleString()} ${ev.label}`,
@@ -993,6 +1072,159 @@ async function bootstrap(): Promise<void> {
     chaseCam.addShake(0.35);
   };
 
+  const handleChopperSwat = (label: string, headline: string, dollars: number, scoreMult: number): void => {
+    const chPos = chopper.getWorldPosition(new THREE.Vector3());
+    const chUp = chPos.clone().normalize();
+    chopper.swat(8.5);
+    const { awarded, combo } = state.registerSmash(dollars, label, scoreMult);
+    audio.playBuildingCollapse();
+    audio.notifyMusicCollision('demolition', combo);
+    particles.emitExplosion(chPos, chUp);
+    particles.emitSparks(chPos, chUp, chUp, 20);
+    breakableDebris.burst(chPos, chUp, 26, {
+      palette: [0xf4f1e8, 0xd91e26, 0x1e2530, 0xfacc15],
+      speedMin: 9,
+      speedMax: 24,
+      scaleMin: 0.35,
+      scaleMax: 0.95,
+    });
+    highlightRecorder.recordEvent('chopper_swat', label);
+    state.showBanner('CHOPPER SWATTED!');
+    newsTicker.pushEvent('powerup', undefined, headline);
+    priorityHeadlineHoldTimer = 3.2;
+    juice.spawnPopup(
+      chPos.clone().addScaledVector(chUp, 3.0),
+      `+$${awarded.toLocaleString()} ${label}`,
+      '#facc15',
+    );
+    chaseCam.addShake(1.65);
+    impactFlash = 1.0;
+    hitStopTimer = Math.max(hitStopTimer, 0.08);
+    truck.triggerWince(1.0);
+    triggerHaptic([85, 35, 110]);
+  };
+
+  const handleUtilityPoleSnap = (ev: { pos: THREE.Vector3; up: THREE.Vector3; dollars: number; label: string }, scoreMult: number): void => {
+    const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
+    audio.playGuardrailSplinter();
+    audio.notifyMusicCollision('medium', combo);
+    particles.emitSparks(ev.pos.clone().addScaledVector(ev.up, 2.2), truck.getForward().negate(), ev.up, 12);
+    breakableDebris.burst(ev.pos.clone().addScaledVector(ev.up, 2.6), ev.up, 12, {
+      palette: [0x5f422b, 0x4f3623, 0x38bdf8, 0xfef08a],
+      inheritVel: truck.getVelocity(),
+    });
+    highlightRecorder.recordEvent('pole_snap', ev.label);
+    juice.spawnPopup(
+      ev.pos.clone().addScaledVector(ev.up, 3.8),
+      `+$${awarded.toLocaleString()} ${ev.label}`,
+      '#38bdf8',
+    );
+    chaseCam.addShake(0.45);
+    impactFlash = Math.max(impactFlash, 0.35);
+    triggerHaptic(28);
+  };
+
+  const handlePropSmashEvent = (
+    ev: import('./world/PropPhysicsPool').PropHitEvent,
+    scoreMult: number,
+  ): void => {
+    const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
+    audio.playSmashSfx(ev.kind);
+    if (ev.dominoChain) {
+      breakableDebris.burst(ev.position, ev.up, 6, {
+        palette: [0xfacc15, 0xfb923c, 0x94a3b8],
+        speedMin: 6,
+        speedMax: 15,
+      });
+      highlightRecorder.recordEvent('domino', 'DOMINO CHAIN!');
+      juice.spawnPopup(
+        ev.position.clone().addScaledVector(ev.up, 3.0),
+        `DOMINO! +$${awarded.toLocaleString()}`,
+        '#facc15',
+      );
+      return;
+    }
+    if (ev.kind === 'sign' || ev.kind === 'bench' || ev.kind === 'stall' || ev.kind === 'mailbox') {
+      breakableDebris.burst(ev.position, ev.up, ev.kind === 'sign' ? 10 : 5, {
+        palette: ev.kind === 'sign' ? [0xfacc15, 0xd91e26, 0x64748b] : [0x7c5332, 0xf1ece1, 0x475569],
+        inheritVel: truck.getVelocity(),
+      });
+    }
+    if (ev.kind === 'gaspump') {
+      gasPumpsExploded += 1;
+      audio.notifyMusicCollision('heavy', combo);
+      particles.emitExplosion(ev.position, ev.up);
+      breakableDebris.burst(ev.position, ev.up, 14, {
+        palette: [0xd92525, 0xfacc15, 0x1e293b],
+      });
+      highlightRecorder.recordEvent('gas_pump', 'GAS STATION BOOM!');
+      juice.spawnPopup(
+        ev.position.clone().addScaledVector(ev.up, 3.8),
+        `BOOM! +$${awarded.toLocaleString()}`,
+        '#ff5a12',
+      );
+      newsTicker.pushEvent('gaspump');
+      chaseCam.addShake(1.25);
+      impactFlash = 1.0;
+      hitStopTimer = Math.max(hitStopTimer, 0.05);
+      truck.triggerWince(1.0);
+      triggerHaptic([70, 30, 70]);
+      bystanders.scatterFrom(ev.position, 34);
+      audio.playApology(state.getVocalTier(), false);
+
+      const canopyRig = worldHandle.getCanopyRig();
+      if (canopyRig) {
+        for (let pi = 0; pi < canopyRig.pumpPositions.length; pi++) {
+          if (ev.position.distanceToSquared(canopyRig.pumpPositions[pi]) < 1.0) {
+            const cEv = canopyCollapse.notifyPumpExploded(pi);
+            if (cEv?.type === 'sag') {
+              newsTicker.pushEvent('canopy', undefined, cEv.headline);
+              triggerHaptic([35, 25, 35]);
+            } else if (cEv?.type === 'collapse') {
+              audio.notifyMusicCollision('demolition', combo);
+              const lvlBonus = state.registerBonus(cEv.dollars * scoreMult, cEv.label);
+              const cPos = canopyRig.root.getWorldPosition(new THREE.Vector3());
+              const cUp = cPos.clone().normalize();
+              highlightRecorder.recordEvent('landmark', cEv.label);
+              juice.spawnPopup(
+                cPos.addScaledVector(cUp, 7.2),
+                `+$${lvlBonus.toLocaleString()} ${cEv.label}`,
+                '#ff5a12',
+              );
+              newsTicker.pushEvent('canopy', undefined, cEv.headline);
+              state.showBanner('GAS STATION LEVELED!');
+              priorityHeadlineHoldTimer = 3.0;
+              chaseCam.addShake(1.6);
+              impactFlash = 1.0;
+              triggerHaptic([90, 40, 120, 40, 90]);
+            }
+            break;
+          }
+        }
+      }
+    } else if (ev.kind === 'hydrant') {
+      audio.notifyMusicCollision('light', combo);
+      particles.emitWaterGeyser(ev.position, ev.up);
+      juice.spawnPopup(
+        ev.position.clone().addScaledVector(ev.up, 2.8),
+        `+$${awarded.toLocaleString()}`,
+        '#38bdf8',
+      );
+      chaseCam.addShake(0.35);
+      truck.triggerWince(0.45);
+    } else {
+      audio.notifyMusicCollision('light', combo);
+      particles.emitSparks(ev.position, truck.getForward().negate(), ev.up, 5);
+      juice.spawnPopup(
+        ev.position.clone().addScaledVector(ev.up, 2.4),
+        `+$${awarded.toLocaleString()}`,
+        '#facc15',
+      );
+      chaseCam.addShake(0.2);
+      impactFlash = Math.max(impactFlash, 0.22);
+    }
+  };
+
   // Expose lightweight debug + telemetry handle on window for automated QA & perf soak checks
   (window as unknown as Record<string, unknown>).__sorryTruck = {
     getState: () => state.getSnapshot(),
@@ -1042,6 +1274,85 @@ async function bootstrap(): Promise<void> {
       const ok = rollingLogs.dropLog(truck.getPosition(), truck.getForward(), truck.getVelocity(), true);
       if (ok) audio.playLogDrop();
       return ok;
+    },
+    triggerTestChopperSwat: () => {
+      for (let i = 0; i < 12; i++) state.registerSmash(25000, 'SOAK');
+      prevWantedStars = Math.max(prevWantedStars, 4);
+      chopper.positionLowAheadForTest(truck.getPosition(), truck.getForward(), 4.2, 1.5);
+      truck.launchJump(14);
+      const res = evaluateChopperSwat({
+        truckPos: truck.getPosition().clone().addScaledVector(truck.getPosition().normalize(), 4.0),
+        truckAlt: 4.0,
+        chopperPos: chopper.getWorldPosition(new THREE.Vector3()),
+        chopperActive: true,
+        chopperSwatted: false,
+        apologyBurstActive: true,
+      });
+      if (res.swatted) {
+        handleChopperSwat(res.label, res.headline, res.dollars, powerupManager.getScoreMultiplier());
+      }
+      return {
+        swatted: chopper.isSwatted(),
+        jobForm: jobForms.getActiveForm(),
+      };
+    },
+    triggerTestAirSlam: () => {
+      truck.launchJump(17.5);
+      peakAirAlt = Math.max(peakAirAlt, 6.2);
+      return { launched: true, peakAirAlt };
+    },
+    getNearestUtilityPole: () => {
+      const p = worldHandle.utilityPoles.getNearestIntactPosition(truck.getPosition());
+      if (!p) return null;
+      const n = p.clone().normalize();
+      return {
+        lat: Math.asin(Math.max(-1, Math.min(1, n.y))),
+        lon: Math.atan2(n.x, n.z),
+        x: p.x,
+        y: p.y,
+        z: p.z,
+      };
+    },
+    getHighlightSummary: () => ({
+      ...highlightRecorder.getSummary(),
+      hasReplayGif: lastReplayGifBytes > 0,
+      replayGifBytes: lastReplayGifBytes,
+    }),
+    exportHighlightGifNow: () => {
+      const clip = highlightRecorder.getBestClip();
+      if (clip.frames.length === 0) {
+        return { ok: false, bytes: 0, frameCount: 0, label: clip.label, base64: '' };
+      }
+      const res = exportHighlightGif({
+        clip,
+        renderer: renderer.renderer,
+        scene: renderer.scene,
+        truck,
+        police,
+        chopper,
+        updateVisibility: (pos) => {
+          worldHandle.updateVisibility(pos);
+          props.updateVisibilityOnly(pos);
+        },
+        focusShadowsOn: (pos, refresh) => renderer.focusShadowsOn(pos, refresh),
+        setReflectorVisible: (vis) => roadReflector.setVisible(vis),
+        getLiveReflectorVisible: () => roadReflector.isVisible(),
+      });
+      if (!res) {
+        return { ok: false, bytes: 0, frameCount: 0, label: clip.label, base64: '' };
+      }
+      lastReplayGifBytes = res.bytes.byteLength;
+      let bin = '';
+      for (let i = 0; i < res.bytes.length; i += 8192) {
+        bin += String.fromCharCode(...res.bytes.subarray(i, i + 8192));
+      }
+      return {
+        ok: true,
+        bytes: res.bytes.byteLength,
+        frameCount: res.frameCount,
+        label: res.label,
+        base64: btoa(bin),
+      };
     },
     teleportTo: (lat: number, lon: number, headingRad = 0) => {
       truck.teleportTo(lat, lon, headingRad);
@@ -1268,7 +1579,9 @@ async function bootstrap(): Promise<void> {
       if (pushed > 0) {
         chaseCam.addShake(0.38);
         recordMissionEvent('apology_blast', pushed);
+        highlightRecorder.recordEvent('apology_blast', 'SORRY BLAST!');
       }
+      recentApologyBurstTimer = 0.45;
       for (let s = 0; s < spikeDisarmed; s++) {
         state.registerSpikeDisarmed(scoreMult);
       }
@@ -1323,6 +1636,7 @@ async function bootstrap(): Promise<void> {
       } else {
         juice.spawnPopup(apPos.clone().addScaledVector(apUp, 4.2), "I'M SORRRY!", '#f7f3e3');
       }
+      recentApologyBurstTimer = 0.45;
       if (res.shockwaveFired) {
         audio.playShockwaveSfx();
         const witnesses = bystanders.reactToApology(apPos, 32 * apologyRadiusScale);
@@ -1352,9 +1666,13 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    if (recentApologyBurstTimer > 0) {
+      recentApologyBurstTimer = Math.max(0, recentApologyBurstTimer - dt);
+    }
     const prevAlt = truck.getAltitude();
     if (prevAlt > 0.25 && !isBusted) {
       airborneTimer += dt;
+      peakAirAlt = Math.max(peakAirAlt, prevAlt);
     } else if (prevAlt <= 0.25) {
       airborneTimer = 0;
     }
@@ -1499,11 +1817,60 @@ async function bootstrap(): Promise<void> {
     if (!isBusted && bareRims && !prevBareRims) {
       audio.playTireBlowout();
       audio.notifyMusicCollision('heavy', state.getSnapshot().combo);
+      highlightRecorder.recordEvent('blowout', 'TIRE BLOWOUT!');
       juice.spawnPopup(truckPos.clone().addScaledVector(upNow, 3.8), 'BLOWOUT!!', '#ef4444');
     }
     prevBareRims = bareRims;
 
     if (!isBusted) {
+      // Pillar 3A: Midair chopper low swoop, direct/shockwave swat, and rooftop shearing!
+      if (truckAlt >= 1.5) {
+        chopper.notifyPlayerAirborne(truckAlt);
+        const swatRes = evaluateChopperSwat({
+          truckPos,
+          truckAlt,
+          chopperPos: chopper.getWorldPosition(new THREE.Vector3()),
+          chopperActive: chopper.isActive(),
+          chopperSwatted: chopper.isSwatted(),
+          apologyBurstActive: recentApologyBurstTimer > 0,
+        });
+        if (swatRes.swatted) {
+          handleChopperSwat(swatRes.label, swatRes.headline, swatRes.dollars, scoreMult);
+        }
+      }
+      if (truckAlt >= 2.2) {
+        const shearHit = evaluateRooftopShear({
+          truckPos,
+          truckForward: truckFwd,
+          truckAlt,
+          buildings,
+          recentShearIds,
+        });
+        if (shearHit) {
+          recentShearIds.add(shearHit.buildingId);
+          const ev = worldHandle.buildingArchitect.registerImpact(
+            shearHit.buildingId,
+            shearHit.hitPos,
+            shearHit.tangentPush,
+            26,
+          );
+          if (ev) {
+            handleBuildingDestruction(ev, 26, scoreMult);
+          }
+          const bonus = state.registerBonus(shearHit.dollars * scoreMult, shearHit.label);
+          breakableDebris.burst(shearHit.hitPos, upNow, 14, {
+            palette: [0x94a3b8, 0xcbd5e1, 0x475569, 0xfacc15],
+            inheritVel: truckVel,
+          });
+          highlightRecorder.recordEvent('rooftop_shear', shearHit.label);
+          juice.spawnPopup(
+            shearHit.hitPos.clone().addScaledVector(upNow, 2.5),
+            `+$${bonus.toLocaleString()} ${shearHit.label}`,
+            '#facc15',
+          );
+          chaseCam.addShake(0.65);
+        }
+      }
       // Drift rear tire wear + TIMBER HAULER rolling log drops!
       const driftBlown = truckDamage.updateDriftWear(
         dt,
@@ -1547,6 +1914,7 @@ async function bootstrap(): Promise<void> {
         const tr = stuntRes.landingTrick;
         const awarded = state.registerBonus(tr.dollars * scoreMult, tr.label);
         audio.notifyMusicCollision('landing', state.getSnapshot().combo);
+        highlightRecorder.recordEvent('stunt', tr.label);
         juice.spawnPopup(
           truckPos.clone().addScaledVector(upNow, 4.5),
           `${tr.label} +$${awarded.toLocaleString()}`,
@@ -1557,11 +1925,49 @@ async function bootstrap(): Promise<void> {
         recordMissionEvent('air_stunt', 1);
         airStuntRecorded = true;
       }
+      if (landedBigAir || (prevAlt > 0.25 && truckAlt <= 0.05 && peakAirAlt >= 2.8)) {
+        const slamRes = evaluateAirSlam({ landedBigAir, peakAirAlt });
+        if (slamRes.triggered) {
+          const slamPolice = police.applyAirSlam(
+            truckPos,
+            slamRes.radiusM * 0.72,
+            slamRes.radiusM,
+            particles,
+          );
+          for (const wreck of slamPolice.wrecked) {
+            handleCruiserWreck(wreck, scoreMult);
+          }
+          for (let s = 0; s < slamPolice.spikeDisarmed; s++) {
+            state.registerSpikeDisarmed(scoreMult);
+          }
+          props.triggerBlast(truckPos, slamRes.radiusM, 24, (ev) =>
+            handlePropSmashEvent(ev, scoreMult),
+          );
+          worldHandle.utilityPoles.triggerBlast(truckPos, slamRes.radiusM, (ev) =>
+            handleUtilityPoleSnap(ev, scoreMult),
+          );
+          breakableDebris.burst(truckPos, upNow, 18, {
+            palette: [0x94a3b8, 0xfacc15, 0xd9d2c5, 0x334155],
+            speedMin: 10,
+            speedMax: 24,
+          });
+          highlightRecorder.recordEvent('air_slam', slamRes.label);
+          juice.spawnPopup(
+            truckPos.clone().addScaledVector(upNow, 5.2),
+            slamRes.label,
+            '#fb923c',
+          );
+          chaseCam.addShake(1.25);
+          impactFlash = Math.max(impactFlash, 0.75);
+        }
+        peakAirAlt = 0;
+      }
       if (landedBigAir) {
         const airBonus = state.registerBigAir(scoreMult);
         chaseCam.addShake(0.5);
         audio.playSmashSfx('traffic');
         if (!airStuntRecorded) audio.notifyMusicCollision('landing', state.getSnapshot().combo);
+        highlightRecorder.recordEvent('big_air', 'BIG AIR!!');
         triggerHaptic(30);
         juice.spawnPopup(truckPos.clone().addScaledVector(upNow, 3.8), `BIG AIR! +$${airBonus.toLocaleString()}`, '#facc15');
         newsTicker.pushEvent('bigair', state.getSnapshot().bigAirCount);
@@ -1864,79 +2270,13 @@ async function bootstrap(): Promise<void> {
         }
       }
 
-      // 1. Destructible props around Small Earth
-      props.update(dt, truckPos, truckVel, 2.75 * powerupManager.getPickupRadiusMultiplier(), (ev) => {
-        const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
-        audio.playSmashSfx(ev.kind);
-        if (ev.kind === 'gaspump') {
-          gasPumpsExploded += 1;
-          audio.notifyMusicCollision('heavy', combo);
-          particles.emitExplosion(ev.position, ev.up);
-          juice.spawnPopup(
-            ev.position.clone().addScaledVector(ev.up, 3.8),
-            `BOOM! +$${awarded.toLocaleString()}`,
-            '#ff5a12',
-          );
-          newsTicker.pushEvent('gaspump');
-          chaseCam.addShake(1.25);
-          impactFlash = 1.0;
-          hitStopTimer = Math.max(hitStopTimer, 0.05);
-          truck.triggerWince(1.0);
-          triggerHaptic([70, 30, 70]);
-          bystanders.scatterFrom(ev.position, 34);
-          audio.playApology(state.getVocalTier(), false);
-
-          const canopyRig = worldHandle.getCanopyRig();
-          if (canopyRig) {
-            for (let pi = 0; pi < canopyRig.pumpPositions.length; pi++) {
-              if (ev.position.distanceToSquared(canopyRig.pumpPositions[pi]) < 1.0) {
-                const cEv = canopyCollapse.notifyPumpExploded(pi);
-                if (cEv?.type === 'sag') {
-                  newsTicker.pushEvent('canopy', undefined, cEv.headline);
-                  triggerHaptic([35, 25, 35]);
-                } else if (cEv?.type === 'collapse') {
-                  audio.notifyMusicCollision('demolition', combo);
-                  const lvlBonus = state.registerBonus(cEv.dollars * scoreMult, cEv.label);
-                  const cPos = canopyRig.root.getWorldPosition(new THREE.Vector3());
-                  const cUp = cPos.clone().normalize();
-                  juice.spawnPopup(
-                    cPos.addScaledVector(cUp, 7.2),
-                    `+$${lvlBonus.toLocaleString()} ${cEv.label}`,
-                    '#ff5a12',
-                  );
-                  newsTicker.pushEvent('canopy', undefined, cEv.headline);
-                  state.showBanner('GAS STATION LEVELED!');
-                  priorityHeadlineHoldTimer = 3.0;
-                  chaseCam.addShake(1.6);
-                  impactFlash = 1.0;
-                  triggerHaptic([90, 40, 120, 40, 90]);
-                }
-                break;
-              }
-            }
-          }
-        } else if (ev.kind === 'hydrant') {
-          audio.notifyMusicCollision('light', combo);
-          particles.emitWaterGeyser(ev.position, ev.up);
-          juice.spawnPopup(
-            ev.position.clone().addScaledVector(ev.up, 2.8),
-            `+$${awarded.toLocaleString()}`,
-            '#38bdf8',
-          );
-          chaseCam.addShake(0.35);
-          truck.triggerWince(0.45);
-        } else {
-          audio.notifyMusicCollision('light', combo);
-          particles.emitSparks(ev.position, truckFwd.clone().negate(), ev.up, 5);
-          juice.spawnPopup(
-            ev.position.clone().addScaledVector(ev.up, 2.4),
-            `+$${awarded.toLocaleString()}`,
-            '#facc15',
-          );
-          chaseCam.addShake(0.2);
-          impactFlash = Math.max(impactFlash, 0.22);
-        }
-      });
+      // 1. Destructible props (with domino chains) + smashable wooden utility poles
+      props.update(dt, truckPos, truckVel, 2.75 * powerupManager.getPickupRadiusMultiplier(), (ev) =>
+        handlePropSmashEvent(ev, scoreMult),
+      );
+      worldHandle.utilityPoles.update(dt, truckPos, truckVel, truckAlt, (ev) =>
+        handleUtilityPoleSnap(ev, scoreMult),
+      );
 
       // 2. Civilian traffic collisions
       const trafficHits = traffic.update(dt, truckPos, truckVel, particles);
@@ -2137,7 +2477,7 @@ async function bootstrap(): Promise<void> {
         buildingsSmashed: snapCheck.buildingsSmashed,
         canopyCollapsed: canopyCollapse.getState().phase === 'collapsed',
         gasPumpsExploded,
-        chopperDazzled: chopper.isDazzled(),
+        chopperDazzled: chopper.isDazzled() || chopper.isSwatted(),
         wantedStars: snapCheck.wantedStars,
         copsWrecked: snapCheck.copsWrecked,
       });
@@ -2147,6 +2487,7 @@ async function bootstrap(): Promise<void> {
         audio.playModShopTransform();
         particles.emitSparks(truckPos.clone().addScaledVector(upNow, 2.0), upNow, upNow, 20);
         particles.emitExhaustSmoke(truckPos.clone().addScaledVector(upNow, 1.5), upNow, false);
+        highlightRecorder.recordEvent('job_form', unlockEv.def.name);
         state.showBanner(unlockEv.def.banner);
         newsTicker.pushEvent('powerup', undefined, unlockEv.def.banner);
         priorityHeadlineHoldTimer = 3.0;
@@ -2158,14 +2499,29 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    // Step Rapier3D dynamic flying debris world & lively crowd
+    // Step Rapier3D dynamic flying debris world, breakable chunks & lively crowd
     world.step();
+    breakableDebris.update(dt);
     particles.updateSleet(dt, truckPos, truckPos.clone().normalize(), truckFwd);
     particles.update(dt, window.innerHeight * renderer.renderer.getPixelRatio());
     bystanders.update(dt, truckPos, elapsedSec, truck.getVelocity());
     worldHandle.updateAnimatedProps(elapsedSec);
     impactFlash = Math.max(0, impactFlash - dt * 2.8);
     bustedBlend += ((isBusted ? 1 : 0) - bustedBlend) * (1 - Math.exp(-3.0 * dt));
+
+    lastNearbyPoliceCount = policeRes.nearbyWithin11m;
+    if (!isBusted) {
+      const snapForRec = state.getSnapshot();
+      highlightRecorder.sample(dt, {
+        timeSec: elapsedSec,
+        combo: snapForRec.combo,
+        dollarsOwed: snapForRec.apologiesOwed,
+        nearbyPoliceCount: lastNearbyPoliceCount,
+        truck: truck.captureReplayPose(lastJawOpen, truckDamage.getSnapshot()),
+        police: police.sampleNearestPoses(truckPos, 6),
+        chopper: chopper.captureReplayPose(),
+      });
+    }
 
     // Update continuous reactive music / engine / rim-scrape / siren audio
     const snapNow = state.getSnapshot();
@@ -2476,6 +2832,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const jawOpen = isPhoto ? 0 : audio.getJawOpen01(dt, isBusted);
+    lastJawOpen = jawOpen;
     if (!isPhoto) truck.setJawOpen(jawOpen);
 
     const truckPos = truck.getPosition();

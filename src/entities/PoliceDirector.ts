@@ -52,7 +52,26 @@ export type CruiserWreckCause =
   | 'billboard'
   | 'beacon'
   | 'container'
-  | 'log';
+  | 'log'
+  | 'airslam';
+
+export interface PoliceReplayPose {
+  pos: [number, number, number];
+  forward: [number, number, number];
+  destroyed: boolean;
+  wreckRoll: number;
+  wreckPitch: number;
+  isSwat: boolean;
+  visible: boolean;
+}
+
+export interface PoliceSavedVisualPose {
+  visible: boolean;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  redEmissive: number;
+  blueEmissive: number;
+}
 
 export interface CruiserWreckEvent {
   pos: THREE.Vector3;
@@ -256,6 +275,127 @@ export class PoliceDirector {
       this.destroyUnit(u, 'log', up, particles, tmpRes);
     }
     return tmpRes.cruisersDestroyed;
+  }
+
+  /** Big Air touchdown shockwave: wrecks inner cruisers, shoves outer units & clears spikes. */
+  applyAirSlam(
+    origin: THREE.Vector3,
+    wreckRadius: number,
+    pushRadius: number,
+    particles: ParticleSystem,
+  ): { wrecked: CruiserWreckEvent[]; pushed: number; spikeDisarmed: number } {
+    const tmpRes = this.makeEmptyResult();
+    const wreckSq = wreckRadius * wreckRadius;
+    const pushSq = pushRadius * pushRadius;
+    let pushed = 0;
+
+    for (const u of this.units) {
+      if (u.destroyed) continue;
+      const dSq = u.pos.distanceToSquared(origin);
+      if (dSq > pushSq || dSq < 0.0001) continue;
+      const up = u.pos.clone().normalize();
+      const away = u.pos.clone().sub(origin);
+      away.addScaledVector(up, -away.dot(up));
+      if (away.lengthSq() < 1e-4) away.copy(u.forward).negate();
+      else away.normalize();
+
+      u.vel.addScaledVector(away, 30.0);
+      u.stunTimer = Math.max(u.stunTimer, 1.45);
+      u.lastAttackerTimer = 3.5;
+      pushed++;
+
+      if (dSq <= wreckSq) {
+        this.destroyUnit(u, 'airslam', up, particles, tmpRes);
+      }
+    }
+
+    let spikeDisarmed = 0;
+    for (let i = this.spikeStrips.length - 1; i >= 0; i--) {
+      if (this.spikeStrips[i].pos.distanceToSquared(origin) <= pushSq) {
+        this.scene.remove(this.spikeStrips[i].mesh);
+        this.spikeStrips.splice(i, 1);
+        spikeDisarmed++;
+      }
+    }
+
+    return { wrecked: tmpRes.cruisersDestroyed, pushed, spikeDisarmed };
+  }
+
+  /** Lightweight sample of nearest police unit transforms for Highlight GIF recording. */
+  sampleNearestPoses(origin: THREE.Vector3, maxCount = 6): PoliceReplayPose[] {
+    if (this.units.length === 0) return [];
+    const ranked = this.units
+      .filter((u) => u.mesh.visible)
+      .map((u) => ({ u, dSq: u.pos.distanceToSquared(origin) }))
+      .sort((a, b) => a.dSq - b.dSq)
+      .slice(0, maxCount);
+
+    return ranked.map(({ u }) => ({
+      pos: [u.pos.x, u.pos.y, u.pos.z],
+      forward: [u.forward.x, u.forward.y, u.forward.z],
+      destroyed: u.destroyed,
+      wreckRoll: u.wreckRoll,
+      wreckPitch: u.wreckPitch,
+      isSwat: u.isSwat,
+      visible: u.mesh.visible,
+    }));
+  }
+
+  saveVisualPoses(): PoliceSavedVisualPose[] {
+    return this.units.map((u) => ({
+      visible: u.mesh.visible,
+      pos: u.mesh.position.clone(),
+      quat: u.mesh.quaternion.clone(),
+      redEmissive: u.redMat?.emissiveIntensity ?? 0,
+      blueEmissive: u.blueMat?.emissiveIntensity ?? 0,
+    }));
+  }
+
+  applyReplayPoses(poses: readonly PoliceReplayPose[], frameIdx = 0): void {
+    const tmpPos = new THREE.Vector3();
+    const tmpFwd = new THREE.Vector3();
+    const tmpUp = new THREE.Vector3();
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      const pose = poses[i];
+      if (!pose || !pose.visible) {
+        u.mesh.visible = false;
+        continue;
+      }
+      u.mesh.visible = true;
+      tmpPos.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+      tmpUp.copy(tmpPos).normalize();
+      tmpFwd.set(pose.forward[0], pose.forward[1], pose.forward[2]);
+      const safeFwd = parallelTransportForward(tmpFwd, tmpUp);
+      const basis = surfaceBasis(tmpPos, safeFwd);
+      u.mesh.position.copy(tmpPos);
+      if (pose.destroyed) {
+        u.mesh.position.addScaledVector(tmpUp, 0.35);
+        this._tiltEuler.set(pose.wreckPitch, 0, pose.wreckRoll);
+        this._tiltQuat.setFromEuler(this._tiltEuler);
+        u.mesh.quaternion.copy(basis.quaternion).multiply(this._tiltQuat);
+        if (u.redMat) u.redMat.emissiveIntensity = 0;
+        if (u.blueMat) u.blueMat.emissiveIntensity = 0;
+      } else {
+        u.mesh.quaternion.copy(basis.quaternion);
+        const flash = (frameIdx + i) % 2 === 0;
+        if (u.redMat) u.redMat.emissiveIntensity = flash ? 9.5 : 0.4;
+        if (u.blueMat) u.blueMat.emissiveIntensity = flash ? 0.4 : 9.5;
+      }
+    }
+  }
+
+  restoreVisualPoses(saved: readonly PoliceSavedVisualPose[]): void {
+    for (let i = 0; i < this.units.length; i++) {
+      const s = saved[i];
+      if (!s) continue;
+      const u = this.units[i];
+      u.mesh.visible = s.visible;
+      u.mesh.position.copy(s.pos);
+      u.mesh.quaternion.copy(s.quat);
+      if (u.redMat) u.redMat.emissiveIntensity = s.redEmissive;
+      if (u.blueMat) u.blueMat.emissiveIntensity = s.blueEmissive;
+    }
   }
 
   /** Flash-flood wave from a toppled water tower: washes away outer units and wrecks close cruisers. */
@@ -880,6 +1020,9 @@ export class PoliceDirector {
     } else if (cause === 'log') {
       label = u.isSwat ? "SWAT VAN LOGGED 'EM!" : "LOGGED 'EM!";
       dollars = u.isSwat ? 24000 : 18000;
+    } else if (cause === 'airslam') {
+      label = u.isSwat ? 'SWAT VAN TOP ROPE!' : 'FROM THE TOP ROPE!!';
+      dollars = u.isSwat ? 40000 : 32000;
     } else {
       label = u.isSwat ? 'SWAT VAN TOTALED!' : 'CRUISER TOTALED!';
       dollars = u.isSwat ? 28000 : 20000;

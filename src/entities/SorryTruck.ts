@@ -8,6 +8,7 @@ import {
   type TruckDamageSnapshot,
   type WheelId,
 } from '../core/TruckDamageModel';
+import type { HighlightTruckPose } from '../core/HighlightRecorder';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
   PLANET_RADIUS,
@@ -58,6 +59,27 @@ export interface TruckPowerupState {
   damageState?: TruckDamageSnapshot;
 }
 
+export interface TruckSavedReplayState {
+  pos: THREE.Vector3;
+  forward: THREE.Vector3;
+  altitude: number;
+  altVel: number;
+  bodyRoll: number;
+  extraSpinYawRad: number;
+  wheelSpin: number;
+  steerVisualAngle: number;
+  winceTimer: number;
+  winceSeverity: number;
+  currentHealth01: number;
+  activeJobForm: JobFormId;
+  bustedPoseActive: boolean;
+  jawRotX: number;
+  rightLensVisible: boolean;
+  bumperRotZ: number;
+  stackRotZ: number;
+  tireVis: Partial<Record<WheelId, boolean>>;
+  rimEmissive: Partial<Record<WheelId, { color: number; intensity: number }>>;
+}
 export interface BuildingBounceInfo {
   collider: StaticBuildingCollider;
   buildingId?: number;
@@ -1157,5 +1179,150 @@ export class SorryTruck {
 
   isHeadlightsIntact(): boolean {
     return this.headlightsIntactState;
+  }
+
+  captureReplayPose(jawOpen: number, damage: TruckDamageSnapshot): HighlightTruckPose {
+    let blownWheelMask = 0;
+    for (let i = 0; i < ALL_WHEEL_IDS.length; i++) {
+      if (!damage.wheels[ALL_WHEEL_IDS[i]]) blownWheelMask |= 1 << i;
+    }
+    return {
+      pos: [this.pos.x, this.pos.y, this.pos.z],
+      forward: [this.forward.x, this.forward.y, this.forward.z],
+      altitude: this.altitude,
+      altVel: this.altVel,
+      bodyRoll: this.bodyRoll,
+      extraSpinYawRad: this.extraSpinYawRad,
+      wheelSpin: this.wheelSpin,
+      steerVisualAngle: this.steerVisualAngle,
+      jawOpen,
+      wince01: this.getWince01(),
+      health01: this.currentHealth01,
+      jobForm: this.activeJobForm,
+      blownWheelMask,
+      rightLensMissing: damage.rightLensMissing,
+      bumperCrooked01: damage.bumperCrooked01,
+      stackRightBent01: damage.stackRightBent01,
+    };
+  }
+
+  saveReplayState(): TruckSavedReplayState {
+    const tireVis: Partial<Record<WheelId, boolean>> = {};
+    const rimEmissive: Partial<Record<WheelId, { color: number; intensity: number }>> = {};
+    for (const wid of ALL_WHEEL_IDS) {
+      const slot = this.wheelSlots[wid];
+      if (!slot) continue;
+      if (slot.tire) tireVis[wid] = slot.tire.visible;
+      if (slot.rimMat) {
+        rimEmissive[wid] = {
+          color: slot.rimMat.emissive.getHex(),
+          intensity: slot.rimMat.emissiveIntensity,
+        };
+      }
+    }
+    return {
+      pos: this.pos.clone(),
+      forward: this.forward.clone(),
+      altitude: this.altitude,
+      altVel: this.altVel,
+      bodyRoll: this.bodyRoll,
+      extraSpinYawRad: this.extraSpinYawRad,
+      wheelSpin: this.wheelSpin,
+      steerVisualAngle: this.steerVisualAngle,
+      winceTimer: this.winceTimer,
+      winceSeverity: this.winceSeverity,
+      currentHealth01: this.currentHealth01,
+      activeJobForm: this.activeJobForm,
+      bustedPoseActive: this.bustedPoseActive,
+      jawRotX: this.jawPivot?.rotation.x ?? 0,
+      rightLensVisible: this.rightLensSocket?.visible ?? true,
+      bumperRotZ: this.frontBumperPivot?.rotation.z ?? 0,
+      stackRotZ: this.stackRightPivot?.rotation.z ?? 0,
+      tireVis,
+      rimEmissive,
+    };
+  }
+
+  applyReplayPose(pose: HighlightTruckPose): void {
+    this.bustedPoseActive = false;
+    this.pos.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    this.forward.set(pose.forward[0], pose.forward[1], pose.forward[2]);
+    const up = this.pos.clone().normalize();
+    this.forward = parallelTransportForward(this.forward, up);
+    this.altitude = pose.altitude;
+    this.altVel = pose.altVel;
+    this.bodyRoll = pose.bodyRoll;
+    this.extraSpinYawRad = pose.extraSpinYawRad;
+    this.wheelSpin = pose.wheelSpin;
+    this.steerVisualAngle = pose.steerVisualAngle;
+    this.winceTimer = pose.wince01 > 0.05 ? 0.35 : 0;
+    this.winceSeverity = pose.wince01;
+    this.currentHealth01 = pose.health01;
+
+    if (this.activeJobForm !== pose.jobForm) {
+      this.setJobForm(pose.jobForm);
+    }
+
+    for (let i = 0; i < ALL_WHEEL_IDS.length; i++) {
+      const wid = ALL_WHEEL_IDS[i];
+      const slot = this.wheelSlots[wid];
+      if (!slot) continue;
+      const intact = (pose.blownWheelMask & (1 << i)) === 0;
+      if (slot.tire) slot.tire.visible = intact;
+      if (slot.rimMat) {
+        slot.rimMat.emissive.setHex(intact ? 0x000000 : 0xff4500);
+        slot.rimMat.emissiveIntensity = intact ? 0 : 2.4;
+      }
+    }
+    if (this.rightLensSocket) this.rightLensSocket.visible = !pose.rightLensMissing;
+    if (this.frontBumperPivot) this.frontBumperPivot.rotation.z = -0.17 * pose.bumperCrooked01;
+    if (this.stackRightPivot) this.stackRightPivot.rotation.z = -0.34 * pose.stackRightBent01;
+
+    if (this.wheelPivotFL) this.wheelPivotFL.rotation.y = this.steerVisualAngle;
+    if (this.wheelPivotFR) this.wheelPivotFR.rotation.y = this.steerVisualAngle;
+    for (const w of this.wheelNodes) w.rotation.x = -this.wheelSpin;
+
+    this.setJawOpen(pose.jawOpen);
+    this.setSunglassesHealth(pose.health01);
+    this.syncTransform(false);
+  }
+
+  restoreReplayState(saved: TruckSavedReplayState): void {
+    this.pos.copy(saved.pos);
+    this.forward.copy(saved.forward);
+    this.altitude = saved.altitude;
+    this.altVel = saved.altVel;
+    this.bodyRoll = saved.bodyRoll;
+    this.extraSpinYawRad = saved.extraSpinYawRad;
+    this.wheelSpin = saved.wheelSpin;
+    this.steerVisualAngle = saved.steerVisualAngle;
+    this.winceTimer = saved.winceTimer;
+    this.winceSeverity = saved.winceSeverity;
+    this.currentHealth01 = saved.currentHealth01;
+    this.bustedPoseActive = saved.bustedPoseActive;
+
+    if (this.activeJobForm !== saved.activeJobForm) {
+      this.setJobForm(saved.activeJobForm);
+    }
+    for (const wid of ALL_WHEEL_IDS) {
+      const slot = this.wheelSlots[wid];
+      if (!slot) continue;
+      if (slot.tire && saved.tireVis[wid] !== undefined) slot.tire.visible = saved.tireVis[wid]!;
+      const re = saved.rimEmissive[wid];
+      if (slot.rimMat && re) {
+        slot.rimMat.emissive.setHex(re.color);
+        slot.rimMat.emissiveIntensity = re.intensity;
+      }
+    }
+    if (this.jawPivot) this.jawPivot.rotation.x = saved.jawRotX;
+    if (this.rightLensSocket) this.rightLensSocket.visible = saved.rightLensVisible;
+    if (this.frontBumperPivot) this.frontBumperPivot.rotation.z = saved.bumperRotZ;
+    if (this.stackRightPivot) this.stackRightPivot.rotation.z = saved.stackRotZ;
+    if (this.wheelPivotFL) this.wheelPivotFL.rotation.y = this.steerVisualAngle;
+    if (this.wheelPivotFR) this.wheelPivotFR.rotation.y = this.steerVisualAngle;
+    for (const w of this.wheelNodes) w.rotation.x = -this.wheelSpin;
+
+    this.setSunglassesHealth(saved.bustedPoseActive ? 0.1 : saved.currentHealth01);
+    this.syncTransform(saved.bustedPoseActive);
   }
 }

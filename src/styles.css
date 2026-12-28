@@ -1702,7 +1702,7 @@ dialog::backdrop {
 .citation-body {
   background: var(--paper);
   color: #18181b;
-  padding: 0.58rem 1.12rem 0.7rem;
+  padding: 0.48rem 1.0rem 0.56rem;
   font-family: var(--font-mono);
   border-inline: 1px solid rgba(24, 24, 27, 0.16);
 }
@@ -1710,58 +1710,63 @@ dialog::backdrop {
 .citation-meta-line {
   display: flex;
   justify-content: space-between;
-  font-size: 0.64rem;
+  font-size: 0.6rem;
   font-weight: 700;
   letter-spacing: 0.12em;
   color: #52525b;
   border-bottom: 2px solid #18181b;
-  padding-bottom: 0.25rem;
-  margin-bottom: 0.4rem;
+  padding-bottom: 0.2rem;
+  margin-bottom: 0.3rem;
 }
 
 .busted-stamp {
-  margin: 0 auto 0.18rem;
-  padding: 0.06em 0.4em;
+  margin: 0 auto 0.12rem;
+  padding: 0.04em 0.38em;
   width: fit-content;
   font-family: var(--font-display);
-  font-size: 2.0rem;
+  font-size: 1.72rem;
   letter-spacing: 0.1em;
   line-height: 1;
   color: #b91c1c;
-  border: 4px solid #b91c1c;
+  border: 3.5px solid #b91c1c;
   border-radius: 3px;
-  transform: rotate(-4deg);
+  transform: rotate(-3.5deg);
 }
 
 .busted-subtitle {
-  margin: 0 0 0.42rem;
+  margin: 0 0 0.32rem;
   text-align: center;
   font-family: var(--font-mono);
   font-style: italic;
-  font-size: 0.74rem;
+  font-size: 0.68rem;
   color: #3f3f46;
 }
 
 .receipt-rows {
-  margin: 0 0 0.45rem;
-  padding: 0.34rem 0;
+  margin: 0 0 0.34rem;
+  padding: 0.28rem 0;
   border-top: 2px dashed #52525b;
   border-bottom: 2px dashed #52525b;
-  display: flex;
-  flex-direction: column;
-  gap: 0.18rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.16rem 0.65rem;
 }
 
 .receipt-rows div {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-size: 0.78rem;
+  gap: 0.25rem;
+  font-size: 0.64rem;
+  min-width: 0;
 }
 
 .receipt-rows dt {
   font-weight: 700;
   color: #3f3f46;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .receipt-rows dd {
@@ -1769,23 +1774,24 @@ dialog::backdrop {
   font-weight: 700;
   color: #18181b;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 #rcpt-score {
   font-family: var(--font-display);
-  font-size: 1.05rem;
+  font-size: 0.88rem;
   color: #14532d;
 }
 
 .new-pb-badge {
   width: fit-content;
-  margin: -0.22rem auto 0.4rem;
-  padding: 0.12rem 0.5rem;
+  margin: -0.18rem auto 0.3rem;
+  padding: 0.08rem 0.44rem;
   background: var(--hazard-yellow);
   color: var(--ink);
   border: 2px solid var(--ink);
   font-family: var(--font-display);
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   letter-spacing: 0.08em;
   transform: rotate(-2.5deg);
   box-shadow: 2px 2px 0 var(--ink);
@@ -1794,8 +1800,110 @@ dialog::backdrop {
 .rcpt-badges {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.3rem;
-  margin: 0 0 0.48rem;
+  gap: 0.24rem;
+  margin: 0 0 0.36rem;
+}
+
+.rcpt-replay-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0 0 0.38rem;
+  padding: 0.3rem;
+  background: #14181f;
+  color: var(--cream);
+  border: 2px solid #18181b;
+  border-radius: 2px;
+  box-shadow: 3px 3px 0 rgba(24, 24, 27, 0.35);
+}
+
+.rcpt-replay-screen {
+  position: relative;
+  flex: 0 0 148px;
+  width: 148px;
+  aspect-ratio: 16 / 9;
+  background: #06090e;
+  border: 1.5px solid #facc15;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rcpt-replay-gif {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rcpt-replay-gif.hidden {
+  display: none;
+}
+
+.rcpt-replay-loading {
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #facc15;
+  text-align: center;
+  padding: 0 0.25rem;
+}
+
+.rcpt-replay-loading.hidden {
+  display: none;
+}
+
+.rcpt-replay-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.22rem;
+}
+
+.rcpt-replay-kicker {
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #f87171;
+}
+
+.rcpt-replay-label {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  line-height: 1.08;
+  color: #facc15;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.btn-stamp-gif {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: #facc15;
+  color: #18181b;
+  border: 2px solid #18181b;
+  border-radius: 2px;
+  padding: 0.22rem 0.5rem;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 #000;
+}
+
+.btn-stamp-gif:hover:not(:disabled) {
+  background: #fef08a;
+}
+
+.btn-stamp-gif:disabled {
+  opacity: 0.52;
+  cursor: default;
 }
 
 .rcpt-badge {
@@ -1936,14 +2044,14 @@ dialog::backdrop {
 }
 
 .leaderboard-mini .lb-list {
-  max-height: 78px;
+  max-height: 62px;
 }
 
 .leaderboard-mini .lb-list li {
-  flex: 0 0 26px;
-  height: 26px;
-  padding: 3px 2px;
-  line-height: 1.2;
+  flex: 0 0 22px;
+  height: 22px;
+  padding: 2px 2px;
+  line-height: 1.15;
 }
 
 .lb-list-tall {
