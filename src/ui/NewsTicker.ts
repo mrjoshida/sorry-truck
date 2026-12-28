@@ -191,12 +191,14 @@ function ensureStylesInjected(): void {
       text-align: center;
     }
 
-    .news-ticker-text.flash {
-      animation: newsHeadlinePop 0.26s ease-out;
+    @media (prefers-reduced-motion: no-preference) {
+      .news-ticker-text.flash {
+        animation: newsHeadlinePop 0.26s ease-out;
+      }
     }
 
     @keyframes newsHeadlinePop {
-      0% { transform: translateY(7px); opacity: 0.2; }
+      0% { transform: translateY(7px); opacity: 0.78; }
       100% { transform: translateY(0); opacity: 1; }
     }
 

@@ -285,6 +285,10 @@ export class SceneRenderer {
           return fract(p.x * p.y);
         }
 
+        float skyIgn(vec2 p) {
+          return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+        }
+
         float skyNoise(vec2 p) {
           vec2 i = floor(p);
           vec2 f = fract(p);
@@ -329,6 +333,8 @@ export class SceneRenderer {
             col = mix(col, nadirColor, tNadir);
           }
 
+          vec3 tangentCoord = viewDir - up * h;
+
           // Stylized glowing solar horizon halo + crisp Firewatch solar disc
           float sunDot = max(1e-4, dot(viewDir, sunD));
           float horizMask = smoothstep(-0.24, 0.06, h) * (1.0 - smoothstep(0.55, 0.95, h));
@@ -337,7 +343,20 @@ export class SceneRenderer {
           float disc = smoothstep(0.9960, 0.9982, sunDot);
           col = mix(col, glowColor * 1.48 + vec3(0.24, 0.16, 0.06), disc);
 
-          vec3 tangentCoord = viewDir - up * h;
+          // Opposite-horizon twilight lavender-rose glow band (Belt of Venus)
+          vec3 sunHoriz = sunD - up * dot(sunD, up);
+          float sunHorizLen = length(sunHoriz);
+          vec3 antiSunDir = sunHorizLen > 1e-4 ? (-sunHoriz / sunHorizLen) : vec3(-1.0, 0.0, 0.0);
+          float viewHorizLen = length(tangentCoord);
+          vec3 viewHorizDir = viewHorizLen > 1e-4 ? (tangentCoord / viewHorizLen) : antiSunDir;
+          float antiAz = max(1e-4, dot(viewHorizDir, antiSunDir) * 0.5 + 0.5);
+          float antiFocus = pow(antiAz, 2.2);
+          float beltElev = smoothstep(-0.02, 0.09, h) * (1.0 - smoothstep(0.14, 0.36, h));
+          vec3 beltColor = mix(vec3(0.66, 0.43, 0.68), vec3(0.84, 0.48, 0.64), smoothstep(0.02, 0.14, h));
+          float beltMix = antiFocus * beltElev * mix(0.28, 0.38, uUltra);
+          col = mix(col, beltColor, beltMix);
+          col += vec3(0.20, 0.10, 0.18) * antiFocus * beltElev * mix(0.32, 0.48, uUltra);
+
           if (uUltra > 0.5) {
             // 35mm Live: subtle golden crepuscular sun-rays fanning upward from the horizon disc
             vec3 refAxis = abs(up.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -386,6 +405,8 @@ export class SceneRenderer {
             col = mix(col, cloudTint, cloudBand * 0.28);
           }
 
+          float skyDither = (skyIgn(gl_FragCoord.xy) - 0.5) * (1.5 / 255.0);
+          col = max(col + skyDither, vec3(0.0));
           gl_FragColor = vec4(col, 1.0);
         }
       `,

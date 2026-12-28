@@ -10,6 +10,65 @@ export const REPLAY_GIF_WIDTH = 384;
 export const REPLAY_GIF_HEIGHT = 216;
 export const REPLAY_GIF_DELAY_MS = 85;
 const REPLAY_MAX_COLORS = 128;
+const REPLAY_BASE_FOV = 48;
+
+export interface DitherSkipRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+// Precomputed 4x4 ordered Bayer threshold matrix normalized to [-0.5, +0.5).
+const BAYER_4X4_NORM = new Float32Array([
+  0, 8, 2, 10,
+  12, 4, 14, 6,
+  3, 11, 1, 9,
+  15, 7, 13, 5,
+].map((v) => (v + 0.5) / 16 - 0.5));
+
+function isInsideSkipRect(
+  x: number,
+  y: number,
+  skipRects?: ReadonlyArray<DitherSkipRect>,
+): boolean {
+  if (!skipRects) return false;
+  for (let i = 0; i < skipRects.length; i++) {
+    const r = skipRects[i];
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Applies 4x4 ordered Bayer dithering directly to RGBA bytes prior to palette quantization
+ * to break up concentric sky bands while keeping protected HUD text boxes razor sharp.
+ */
+export function applyOrderedBayerDither(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  spread = 11,
+  skipRects?: ReadonlyArray<DitherSkipRect>,
+): void {
+  for (let y = 0; y < height; y++) {
+    const bayerRow = (y & 3) * 4;
+    const rowOff = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      if (isInsideSkipRect(x, y, skipRects)) continue;
+      const d = BAYER_4X4_NORM[bayerRow + (x & 3)] * spread;
+      const idx = rowOff + x * 4;
+      const r = rgba[idx] + d;
+      const g = rgba[idx + 1] + d;
+      const b = rgba[idx + 2] + d;
+      rgba[idx] = r < 0 ? 0 : r > 255 ? 255 : Math.round(r);
+      rgba[idx + 1] = g < 0 ? 0 : g > 255 ? 255 : Math.round(g);
+      rgba[idx + 2] = b < 0 ? 0 : b > 255 ? 255 : Math.round(b);
+    }
+  }
+}
 
 // Precomputed sRGB LUT for converting UnsignedByteType linear render-target readback pixels.
 const LINEAR_TO_SRGB_LUT = new Uint8Array(256);
@@ -80,9 +139,31 @@ function stampBroadcastOverlay(
   frameIdx: number,
   label: string,
   dollarsOwed: number,
-): void {
+  impactFlash = 0,
+): DitherSkipRect[] {
   const w = REPLAY_GIF_WIDTH;
   const h = REPLAY_GIF_HEIGHT;
+
+  // Warm radial impact-flash glow underneath crisp HUD chrome so text stays high-contrast
+  const flash = Number.isFinite(impactFlash) ? Math.max(0, Math.min(1, impactFlash)) : 0;
+  if (flash > 0.02) {
+    const prevOp = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = 'screen';
+    const flashGrad = ctx.createRadialGradient(
+      w * 0.5,
+      h * 0.46,
+      h * 0.05,
+      w * 0.5,
+      h * 0.46,
+      w * 0.58,
+    );
+    flashGrad.addColorStop(0, `rgba(255, 224, 150, ${(flash * 0.42).toFixed(3)})`);
+    flashGrad.addColorStop(0.55, `rgba(255, 138, 61, ${(flash * 0.22).toFixed(3)})`);
+    flashGrad.addColorStop(1, 'rgba(255, 96, 36, 0)');
+    ctx.fillStyle = flashGrad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = prevOp;
+  }
 
   // Subtle scanline/vignette edge framing for authentic CH.04 dash/helicam vibe
   const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, h * 0.34, w * 0.5, h * 0.5, w * 0.62);
@@ -142,6 +223,12 @@ function stampBroadcastOverlay(
   ctx.font = 'bold 10px "Space Mono", Menlo, monospace';
   ctx.textAlign = 'right';
   ctx.fillText("I'M SORRRY!", w - 10, h - 13);
+
+  return [
+    { x: 7, y: 7, w: 117, h: 25 },
+    { x: Math.floor(w - cashW - 9), y: 7, w: Math.ceil(cashW + 3), h: 25 },
+    { x: 0, y: h - 28, w, h: 28 },
+  ];
 }
 
 export interface ExportHighlightGifParams {
@@ -196,8 +283,10 @@ export function exportHighlightGif(
   const tmpFwd = new THREE.Vector3();
   const tmpUp = new THREE.Vector3();
   const tmpRight = new THREE.Vector3();
+  const tmpCamUp = new THREE.Vector3();
   const tmpCamPos = new THREE.Vector3();
   const tmpLook = new THREE.Vector3();
+  const peakIdx = Math.max(0, Math.min(total - 1, params.clip.peakIdx ?? 0));
 
   try {
     params.setReflectorVisible(false);
@@ -218,11 +307,14 @@ export function exportHighlightGif(
       const safeFwd = parallelTransportForward(tmpFwd, tmpUp);
       tmpRight.crossVectors(safeFwd, tmpUp).normalize();
 
-      // Gentle dynamic Front-3/4 Hero Action Camera catching skull face + chasing chaos behind
+      // Gentle dynamic Front-3/4 Hero Action Camera with peak-frame dolly-in and slight Dutch tilt
       const t = total > 1 ? i / (total - 1) : 0;
-      const sideOff = 5.4 + Math.sin(t * Math.PI * 1.4) * 0.9;
-      const fwdOff = 8.4 - Math.sin(t * Math.PI) * 0.7;
+      const peakWeight = Math.exp(-Math.pow((i - peakIdx) / 3.6, 2));
+      const dollyScale = 1 - peakWeight * 0.13;
+      const sideOff = (5.4 + Math.sin(t * Math.PI * 1.4) * 0.9) * dollyScale;
+      const fwdOff = (8.4 - Math.sin(t * Math.PI) * 0.7) * dollyScale;
       const upOff = 2.55 + Math.min(1.6, kf.truck.altitude * 0.12);
+      const dutchRad = peakWeight * 0.075;
 
       tmpCamPos
         .copy(tmpPos)
@@ -234,7 +326,15 @@ export function exportHighlightGif(
         .addScaledVector(safeFwd, -1.35)
         .addScaledVector(tmpUp, 1.65);
 
-      cam.up.copy(tmpUp);
+      tmpCamUp
+        .copy(tmpUp)
+        .multiplyScalar(Math.cos(dutchRad))
+        .addScaledVector(tmpRight, Math.sin(dutchRad))
+        .normalize();
+
+      cam.fov = REPLAY_BASE_FOV - peakWeight * 4.5;
+      cam.updateProjectionMatrix();
+      cam.up.copy(tmpCamUp);
       cam.position.copy(tmpCamPos);
       cam.lookAt(tmpLook);
       cam.updateMatrixWorld();
@@ -261,9 +361,16 @@ export function exportHighlightGif(
       }
 
       ctx.putImageData(imageData, 0, 0);
-      stampBroadcastOverlay(ctx, i, params.clip.label, kf.dollarsOwed);
+      const hudRects = stampBroadcastOverlay(
+        ctx,
+        i,
+        params.clip.label,
+        kf.dollarsOwed,
+        kf.impactFlash ?? 0,
+      );
 
       const stamped = ctx.getImageData(0, 0, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT).data;
+      applyOrderedBayerDither(stamped, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT, 11, hudRects);
       const palette = quantize(stamped, REPLAY_MAX_COLORS);
       const indexed = applyPalette(stamped, palette);
 
@@ -286,6 +393,8 @@ export function exportHighlightGif(
       label: params.clip.label,
     };
   } finally {
+    cam.fov = REPLAY_BASE_FOV;
+    cam.updateProjectionMatrix();
     renderer.setRenderTarget(prevTarget);
     renderer.setViewport(prevViewport);
     renderer.setScissorTest(prevScissorTest);

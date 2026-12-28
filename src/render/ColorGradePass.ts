@@ -41,6 +41,10 @@ const ColorGradeShader = {
       return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
     }
 
+    float ign(vec2 p) {
+      return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+    }
+
     void main() {
       vec2 sampleUv = vUv;
       vec2 centered = vUv - 0.5;
@@ -50,6 +54,7 @@ const ColorGradeShader = {
       if (uFilterMode > 2.5 && uFilterMode < 3.5) {
         vec3 raw = safeRgb(texture2D(tDiffuse, sampleUv).rgb);
         raw = mix(raw, raw * raw * (3.0 - 2.0 * raw), 0.14);
+        raw += (ign(gl_FragCoord.xy) - 0.5) * (1.35 / 255.0);
         gl_FragColor = vec4(safeRgb(raw), 1.0);
         return;
       }
@@ -243,6 +248,14 @@ const ColorGradeShader = {
       // Impact punch flash
       col += vec3(0.16, 0.09, 0.03) * uImpact * (0.45 + 0.55 * dist);
 
+      // Smooth twilight highlight roll-off (C1 soft shoulder, Metal-safe without pow)
+      col = max(col, vec3(0.0));
+      vec3 hiOver = max(col - vec3(0.78), vec3(0.0));
+      vec3 rolled = min(col, vec3(0.78)) + (hiOver * 0.24) / (vec3(0.24) + hiOver);
+      float hiLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      float shoulderMix = smoothstep(0.78, 1.28, hiLuma) * 0.18;
+      col = mix(rolled, vec3(dot(rolled, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.03, 1.00, 0.96), shoulderMix);
+
       // BUSTED moody bleak desaturation to ~0.42
       float gray = dot(safeRgb(col), vec3(0.299, 0.587, 0.114));
       col = mix(col, vec3(gray) * vec3(0.92, 0.98, 1.06), uBusted * 0.58);
@@ -256,6 +269,10 @@ const ColorGradeShader = {
       float vigStrength = mix(mix(0.32, 0.24, uUltra), 0.60, uBusted);
       float vig = 1.0 - smoothstep(0.46, 0.96, dist) * vigStrength;
       col *= vig;
+
+      // Interleaved gradient noise anti-banding dither (~1.35/255) for twilight gradients
+      float dither = (ign(gl_FragCoord.xy) - 0.5) * (1.35 / 255.0);
+      col += dither;
 
       gl_FragColor = vec4(safeRgb(col), 1.0);
     }

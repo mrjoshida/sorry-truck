@@ -30,6 +30,8 @@ describe('Broadcast live look shaders', () => {
     expect(frag).toContain('COMIC INK');
     expect(frag).toContain('FLIR CH.04');
     expect(frag).toContain('ARCADE CRT');
+    expect(frag).toContain('ign(');
+    expect(frag).toContain('hiOver');
     // Every pow() call must guard its base with max(1e-4, ...)
     const powMatches = frag.match(/pow\([^)]+\)/g) ?? [];
     expect(powMatches.length).toBeGreaterThan(0);
