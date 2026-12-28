@@ -55,5 +55,7 @@ MIT. See [LICENSE](LICENSE).
 
 ## Documentation
 
+- Roadmap & Backlog: `ROADMAP.md`
+- Blender Asset Pipeline: `blender/README.md`
 - Design Spec: `docs/superpowers/specs/2026-12-26-im-sorry-truck-game-design.md`
 - Implementation Plan: `docs/superpowers/plans/2026-12-26-im-sorry-truck-game-plan.md`

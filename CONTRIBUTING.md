@@ -26,17 +26,20 @@ pnpm dev          # Vite frontend on http://127.0.0.1:5173 (proxies /api to :808
 git checkout -b feat/my-cool-setpiece
 ```
 
+See [ROADMAP.md](ROADMAP.md) for prioritized open features, lookdev upgrades, and code refinement tasks (plus what is already shipped on `main`).
+
 ## Project Map
 
-- `src/main.ts`: main simulation loop, setpiece wiring, input/HUD orchestration, and debug hooks (`window.__sorryTruck`).
-- `src/core/`: game state, mission/stunt/powerup logic, build versioning, and persisted graphics quality settings (`GraphicsQuality.ts`).
-- `src/world/`: Small Earth spherical math (`PlanetMath.ts`), terrain & Harbor Bay constants (`PlanetBuilder.ts`), animated Ultra water dome (`HarborWater.ts`), road network (`RoadNetwork.ts`), districts and landmarks (`DistrictSpawner.ts`), destructible buildings (`BuildingArchitect.ts`), trees (`TreeForest.ts`), directional ramps (`RampPhysics.ts`), and interactive setpiece state machines (`WorldSetpieces.ts`, `WaterTowerCollapse.ts`, `CanopyCollapse.ts`).
-- `src/entities/`: hero truck physics (`SorryTruck.ts`), procedural Pit Viper rig (`PitViperTruckModel.ts`), police chase & wreck pool (`PoliceDirector.ts`), civilian traffic (`CivilianTraffic.ts`), News Chopper (`NewsChopper.ts`), and bystanders (`BystanderCrowd.ts`).
-- `src/render/`: WebGL2 post-processing (`SceneRenderer.ts`, `ColorGradePass.ts`), wet-road planar reflections (`PlanarRoadReflector.ts`), Cab Cam inset (`FacecamRenderer.ts`), particles, and skid marks.
+- `src/main.ts`: main simulation loop, input/HUD orchestration, and run lifecycle.
+- `src/game/`: extracted setpiece orchestration (`SetpieceController.ts`) and QA/test debug bridge (`DebugBridge.ts`, `window.__sorryTruck`).
+- `src/core/`: game state, mission/stunt/powerup logic, Job Forms (`JobFormManager.ts`), granular 6-wheel/cab damage (`TruckDamageModel.ts`), rolling highlight capture (`HighlightRecorder.ts`), build versioning (`BuildVersion.ts`), and graphics quality (`GraphicsQuality.ts`).
+- `src/world/`: Small Earth spherical math (`PlanetMath.ts`), terrain & Harbor Bay constants (`PlanetBuilder.ts`), animated Ultra water dome (`HarborWater.ts`), road network (`RoadNetwork.ts`), districts and landmarks (`DistrictSpawner.ts`), destructible buildings (`BuildingArchitect.ts`), trees (`TreeForest.ts`), directional ramps (`RampPhysics.ts`), midair collisions (`MidairCollisionSystem.ts`), breakable props and debris (`PropPhysicsPool.ts`, `BreakableDebrisPool.ts`), and interactive setpiece state machines (`WorldSetpieces.ts`, `WaterTowerCollapse.ts`, `CanopyCollapse.ts`).
+- `src/entities/`: hero truck physics (`SorryTruck.ts`), procedural Pit Viper rig (`PitViperTruckModel.ts`), rolling timber logs (`RollingLogPool.ts`), police chase & wreck pool (`PoliceDirector.ts`), civilian traffic (`CivilianTraffic.ts`), News Chopper (`NewsChopper.ts`), and instanced bystanders (`BystanderCrowd.ts`).
+- `src/render/`: WebGL2 post-processing (`SceneRenderer.ts`, `ColorGradePass.ts`), wet-road planar reflections (`PlanarRoadReflector.ts`), zero-point-light glow pools (`DuskLightPools.ts`), Cab Cam inset (`FacecamRenderer.ts`), highlight replay GIF encoder (`HighlightGifExporter.ts`), particles, and skid marks.
 - `src/ui/`: HUD (`HudOverlay.ts`), native `<dialog>` modals (`LeaderboardModal.ts`), Photo Mode (`PhotoMode.ts`), touch controls (`TouchControls.ts`), and shareable postcards (`TicketPostcard.ts`).
 - `src/audio/`: Web Audio voice arc, procedural engine/rim-scrape SFX, and reactive chase music (`AudioEngine.ts`, `MusicReactor.ts`).
 - `worker/` & `server/`: Cloudflare Worker (D1 leaderboard) and local Hono dev server. Keep validation rules in `worker/index.ts` and `server/app.ts` in sync.
-- `blender/`: headless Blender Python scripts that generate the `.glb` models in `public/assets/models/`.
+- `blender/`: headless Blender Python scripts that generate the `.glb` models in `public/assets/models/` (see `blender/README.md`).
 - `tests/`: Vitest unit and regression tests.
 
 ## Important Guardrails

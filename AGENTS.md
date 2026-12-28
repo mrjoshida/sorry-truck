@@ -1,6 +1,6 @@
 # Agent Guidelines for I'm Sorrry! (`sorry-truck`)
 
-Read `CONTRIBUTING.md` first for setup, project map, and full PR verification instructions. Follow these hard invariants on every branch and commit:
+Read `CONTRIBUTING.md` first for setup, project map, and full PR verification instructions, and check `ROADMAP.md` for prioritized open work items (`P0` through `P2`), acceptance criteria, and shipped baseline notes. Follow these hard invariants on every branch and commit:
 
 ## Workflow & Repo Hygiene
 - Always create a descriptive feature branch (`feat/<slug>`, `fix/<slug>`, `docs/<slug>`) off `main`. Never commit directly to `main`.
