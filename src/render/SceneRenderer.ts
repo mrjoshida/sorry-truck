@@ -66,7 +66,8 @@ function createTwilightEnvScene(): { scene: THREE.Scene; dispose: () => void } {
           col += vec3(0.44, 0.78, 1.35) * pow(oppDot, 3.0) * 0.92;
           // Warm overhead highway sodium strip reflections for sweeping lacquer/chrome highlights
           float stripMask = smoothstep(0.58, 0.72, h) * (1.0 - smoothstep(0.74, 0.92, h));
-          float stripBand = smoothstep(0.35, 0.88, sin(atan(vDir.z, vDir.x) * 6.0));
+          float stripAz = abs(vDir.x) + abs(vDir.z) > 1e-4 ? atan(vDir.z, vDir.x) : 0.0;
+          float stripBand = smoothstep(0.35, 0.88, sin(stripAz * 6.0));
           col += vec3(2.0, 1.2, 0.66) * stripMask * stripBand * 0.95;
           gl_FragColor = vec4(col, 1.0);
         }
@@ -327,8 +328,8 @@ export class SceneRenderer {
             col = mix(col, midColor, tHoriz);
             col = mix(col, zenithColor, tMid);
           } else {
-            float tGlowDown = smoothstep(0.0, -0.14, h);
-            float tNadir = smoothstep(-0.08, -0.38, h);
+            float tGlowDown = 1.0 - smoothstep(-0.14, 0.0, h);
+            float tNadir = 1.0 - smoothstep(-0.38, -0.08, h);
             col = mix(glowColor, horizonColor * 0.85, tGlowDown);
             col = mix(col, nadirColor, tNadir);
           }

@@ -222,6 +222,20 @@ describe('DuskLightPools', () => {
     lampMesh.getColorAt(0, cClassic);
     expect(cClassic.getHexString()).toBe('ff9d3b');
 
+    // Blacked-out lamp stays arc-blue/dimmed across quality switch, then recovers to new tint
+    const nearPos = surfacePoint(0.05, 0.05, 0);
+    expect(pools.triggerLocalBlackout(nearPos, 20, 2.0)).toBe(1);
+    pools.setGraphicsQuality('ultra');
+    lampMesh.getColorAt(0, cUltra);
+    expect(cUltra.b).toBeGreaterThan(cUltra.r);
+    const truckPos = surfacePoint(0, 0, 0);
+    const truckFwd = new THREE.Vector3(0, 0, -1);
+    for (let step = 0; step < 30; step++) {
+      pools.update(0.08, truckPos, truckFwd, true, null, []);
+    }
+    lampMesh.getColorAt(0, cUltra);
+    expect(cUltra.getHexString()).toBe('ffaa48');
+
     pools.dispose();
   });
 });
