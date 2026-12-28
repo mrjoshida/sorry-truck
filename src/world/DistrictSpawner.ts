@@ -148,6 +148,30 @@ export interface ContainerStackRig {
   rampCooldown: number;
 }
 
+export interface UtilityPoleSnapEvent {
+  pos: THREE.Vector3;
+  up: THREE.Vector3;
+  dollars: number;
+  label: string;
+}
+
+export interface UtilityPoleController {
+  update: (
+    dt: number,
+    truckPos: THREE.Vector3,
+    truckVel: THREE.Vector3,
+    truckAlt: number,
+    onSnap: (ev: UtilityPoleSnapEvent) => void,
+  ) => void;
+  triggerBlast: (
+    origin: THREE.Vector3,
+    radius: number,
+    onSnap: (ev: UtilityPoleSnapEvent) => void,
+  ) => number;
+  reset: () => void;
+  getNearestIntactPosition: (origin: THREE.Vector3) => THREE.Vector3 | null;
+}
+
 export interface WorldUpdateHandle {
   buildings: StaticBuildingCollider[];
   repairBays: RepairBay[];
@@ -155,6 +179,7 @@ export interface WorldUpdateHandle {
   streetlampPositions: THREE.Vector3[];
   buildingArchitect: BuildingArchitect;
   treeForest: TreeForest;
+  utilityPoles: UtilityPoleController;
   loadWorldProps: () => Promise<void>;
   getCanopyRig: () => CanopyRig | null;
   getWaterTowerRig: () => WaterTowerRig | null;
@@ -816,7 +841,8 @@ export function populateSmallEarth(
     const board = new THREE.Mesh(new THREE.BoxGeometry(6.2, 2.8, 0.6), signMat);
     board.position.y = 10.6;
     sign.add(pole, board);
-    placeOnGlobe(sign, 0.11, gasLon - 0.10, 0.25, 0, true);
+    placeOnGlobe(sign, 0.11, gasLon - 0.10, 0.25, 0, false);
+    props.register('sign', 2400, 'GAS SIGN TOPPLED!', 1.5, sign);
 
     const spawnSafeProp = (lat: number, lon: number, margin: number, fn: () => void) => {
       if (isHarborWater(lat, lon) || isNearRoad(lat, lon, margin) || isNearRoundabout(lat, lon, Math.max(0, margin - 1.0))) {
@@ -1729,7 +1755,8 @@ export function populateSmallEarth(
       panel.position.y = 7.4;
       panel.castShadow = false;
       signG.add(pole, panel);
-      placeScenicObj(signG, signU, fwd.clone().negate(), 0, true);
+      placeScenicObj(signG, signU, fwd.clone().negate(), 0, false);
+      props.register('sign', 2200, 'ROADSIDE SIGN!', 1.4, signG);
     }
 
     for (let k = -1; k <= 1; k++) {
@@ -2021,8 +2048,14 @@ export function populateSmallEarth(
   }
 
   // =========================================================================
-  // INSTANCED WOODEN UTILITY / POWER POLES (~42 poles, 1 InstancedMesh draw call!)
+  // INSTANCED WOODEN UTILITY / POWER POLES (~42 smashable poles, 1 InstancedMesh draw call!)
   // =========================================================================
+  let utilityPoles: UtilityPoleController = {
+    update: () => {},
+    triggerBlast: () => 0,
+    reset: () => {},
+    getNearestIntactPosition: () => null,
+  };
   {
     const poleGeo = mergePaintedBoxes([
       { geo: new THREE.CylinderGeometry(0.14, 0.20, 8.6, 6).translate(0, 4.3, 0), color: 0x5f422b },
@@ -2079,6 +2112,93 @@ export function populateSmallEarth(
       poleMesh.instanceMatrix.needsUpdate = true;
       scene.add(poleMesh);
       reflectHiddenMeshes.push(poleMesh);
+
+      const poleStates = polePositions.map((pos, idx) => ({
+        pos,
+        up: pos.clone().normalize(),
+        restMatrix: poleMatrices[idx].clone(),
+        snapped: false,
+        respawnTimer: 0,
+      }));
+      const poleHitSq = (2.6 + 0.95) * (2.6 + 0.95);
+      const poleRespawnDistSq = 75 * 75;
+
+      utilityPoles = {
+        update: (dt, truckPos, truckVel, truckAlt, onSnap) => {
+          const speedSq = truckVel.lengthSq();
+          let dirty = false;
+          for (let i = 0; i < poleStates.length; i++) {
+            const st = poleStates[i];
+            if (!st.snapped) {
+              if (truckAlt < 6.5 && speedSq > 4.5 * 4.5 && st.pos.distanceToSquared(truckPos) < poleHitSq) {
+                st.snapped = true;
+                st.respawnTimer = 0;
+                poleMesh.setMatrixAt(i, zeroScaleMat);
+                dirty = true;
+                onSnap({
+                  pos: st.pos.clone(),
+                  up: st.up.clone(),
+                  dollars: 3600,
+                  label: 'POWER POLE SNAPPED!',
+                });
+              }
+            } else {
+              st.respawnTimer += dt;
+              if (st.respawnTimer > 20.0 && st.pos.distanceToSquared(truckPos) > poleRespawnDistSq) {
+                st.snapped = false;
+                st.respawnTimer = 0;
+                poleMesh.setMatrixAt(i, st.restMatrix);
+                dirty = true;
+              }
+            }
+          }
+          if (dirty) poleMesh.instanceMatrix.needsUpdate = true;
+        },
+        triggerBlast: (origin, radius, onSnap) => {
+          const rSq = radius * radius;
+          let count = 0;
+          let dirty = false;
+          for (let i = 0; i < poleStates.length; i++) {
+            const st = poleStates[i];
+            if (st.snapped) continue;
+            if (st.pos.distanceToSquared(origin) > rSq) continue;
+            st.snapped = true;
+            st.respawnTimer = 0;
+            poleMesh.setMatrixAt(i, zeroScaleMat);
+            dirty = true;
+            count++;
+            onSnap({
+              pos: st.pos.clone(),
+              up: st.up.clone(),
+              dollars: 3600,
+              label: 'POWER POLE SNAPPED!',
+            });
+          }
+          if (dirty) poleMesh.instanceMatrix.needsUpdate = true;
+          return count;
+        },
+        reset: () => {
+          for (let i = 0; i < poleStates.length; i++) {
+            poleStates[i].snapped = false;
+            poleStates[i].respawnTimer = 0;
+            poleMesh.setMatrixAt(i, poleStates[i].restMatrix);
+          }
+          poleMesh.instanceMatrix.needsUpdate = true;
+        },
+        getNearestIntactPosition: (origin) => {
+          let best: THREE.Vector3 | null = null;
+          let bestDSq = Infinity;
+          for (const st of poleStates) {
+            if (st.snapped) continue;
+            const dSq = st.pos.distanceToSquared(origin);
+            if (dSq < bestDSq) {
+              bestDSq = dSq;
+              best = st.pos.clone();
+            }
+          }
+          return best;
+        },
+      };
     }
   }
 
@@ -2467,6 +2587,7 @@ export function populateSmallEarth(
     streetlampPositions,
     buildingArchitect,
     treeForest,
+    utilityPoles,
     loadWorldProps,
     getCanopyRig: () => canopyRig,
     getWaterTowerRig: () => waterTowerRig,

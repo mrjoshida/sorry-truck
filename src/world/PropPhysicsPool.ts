@@ -10,7 +10,8 @@ export type PropKind =
   | 'bench'
   | 'stall'
   | 'gaspump'
-  | 'dumpster';
+  | 'dumpster'
+  | 'sign';
 
 export interface PropHitEvent {
   kind: PropKind;
@@ -18,6 +19,7 @@ export interface PropHitEvent {
   label: string;
   position: THREE.Vector3;
   up: THREE.Vector3;
+  dominoChain?: boolean;
 }
 
 interface PropRecord {
@@ -32,6 +34,7 @@ interface PropRecord {
   state: 'intact' | 'flying' | 'respawning';
   body: RAPIER.RigidBody | null;
   timer: number;
+  dominoChainDepth: number;
 }
 
 export class PropPhysicsPool {
@@ -65,7 +68,39 @@ export class PropPhysicsPool {
       state: 'intact',
       body: null,
       timer: 0,
+      dominoChainDepth: 0,
     });
+  }
+
+  /** Radially blast intact props within radius (used by Air Slam & explosions). */
+  triggerBlast(
+    origin: THREE.Vector3,
+    radius: number,
+    impulseSpeed: number,
+    onHit: (ev: PropHitEvent) => void,
+    labelOverride?: string,
+  ): number {
+    const rSq = radius * radius;
+    let hitCount = 0;
+    for (const p of this.props) {
+      if (p.state !== 'intact') continue;
+      const dSq = p.restPos.distanceToSquared(origin);
+      if (dSq > rSq) continue;
+      const outward = p.restPos.clone().sub(origin);
+      if (outward.lengthSq() < 1e-4) outward.set(1, 0, 0);
+      outward.normalize().multiplyScalar(impulseSpeed);
+      this.launchProp(p, origin, outward, 1);
+      onHit({
+        kind: p.kind,
+        dollars: p.dollars,
+        label: labelOverride ?? (p.kind === 'gaspump' ? 'GAS PUMP CHAIN!' : p.label),
+        position: p.restPos.clone(),
+        up: p.restPos.clone().normalize(),
+        dominoChain: false,
+      });
+      hitCount++;
+    }
+    return hitCount;
   }
 
   getGasPumpPositions(): THREE.Vector3[] {
@@ -101,6 +136,7 @@ export class PropPhysicsPool {
   ): void {
     const speed = truckVel.length();
     const pendingBlasts: THREE.Vector3[] = [];
+    const activeFlyers: Array<{ pos: THREE.Vector3; vel: THREE.Vector3; depth: number }> = [];
 
     for (const p of this.props) {
       if (p.state === 'intact') {
@@ -108,7 +144,7 @@ export class PropPhysicsPool {
         p.mesh.visible = dSq < 78 * 78;
         const hitDist = truckRadius + p.radius;
         if (dSq < hitDist * hitDist && speed > 2.2) {
-          this.launchProp(p, truckPos, truckVel);
+          this.launchProp(p, truckPos, truckVel, 0);
           const up = p.restPos.clone().normalize();
           onHit({
             kind: p.kind,
@@ -141,12 +177,21 @@ export class PropPhysicsPool {
           const r = p.body.rotation();
           p.mesh.position.set(t.x, t.y, t.z);
           p.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+          if (p.timer < 2.2 && p.dominoChainDepth < 3 && activeFlyers.length < 16) {
+            const lv = p.body.linvel();
+            activeFlyers.push({
+              pos,
+              vel: new THREE.Vector3(lv.x, lv.y, lv.z),
+              depth: p.dominoChainDepth,
+            });
+          }
         }
         if (p.timer > 4.5) {
           this.despawnBody(p);
           p.mesh.visible = false;
           p.state = 'respawning';
           p.timer = 0;
+          p.dominoChainDepth = 0;
         }
       } else if (p.state === 'respawning') {
         p.timer += dt;
@@ -157,31 +202,53 @@ export class PropPhysicsPool {
           p.mesh.visible = true;
           p.state = 'intact';
           p.timer = 0;
+          p.dominoChainDepth = 0;
         }
+      }
+    }
+
+    // Domino chain collisions: fast flying props knocking intact neighbors within 2.6m!
+    const dominoRadiusSq = 2.6 * 2.6;
+    const maxDominoPerStep = 6;
+    let dominoHits = 0;
+    for (const flyer of activeFlyers) {
+      if (dominoHits >= maxDominoPerStep) break;
+      if (flyer.vel.lengthSq() < 25) continue;
+      for (const p of this.props) {
+        if (dominoHits >= maxDominoPerStep) break;
+        if (p.state !== 'intact') continue;
+        if (p.restPos.distanceToSquared(flyer.pos) > dominoRadiusSq) continue;
+        this.launchProp(p, flyer.pos, flyer.vel, flyer.depth + 1);
+        onHit({
+          kind: p.kind,
+          dollars: Math.round(p.dollars * 1.5),
+          label: 'DOMINO CHAIN!',
+          position: p.restPos.clone(),
+          up: p.restPos.clone().normalize(),
+          dominoChain: true,
+        });
+        if (p.kind === 'gaspump') {
+          pendingBlasts.push(p.restPos.clone());
+        }
+        dominoHits++;
       }
     }
 
     // Gas-pump chain-reaction blasts knock nearby props & neighbor pumps sky-high!
     for (const blastOrigin of pendingBlasts) {
-      for (const p of this.props) {
-        if (p.state === 'intact' && p.restPos.distanceTo(blastOrigin) < 12.0) {
-          const outward = p.restPos.clone().sub(blastOrigin).normalize().multiplyScalar(22);
-          this.launchProp(p, blastOrigin, outward);
-          onHit({
-            kind: p.kind,
-            dollars: p.dollars,
-            label: p.kind === 'gaspump' ? 'GAS PUMP CHAIN!' : p.label,
-            position: p.restPos.clone(),
-            up: p.restPos.clone().normalize(),
-          });
-        }
-      }
+      this.triggerBlast(blastOrigin, 12.0, 22, onHit);
     }
   }
 
-  private launchProp(p: PropRecord, impactOrigin: THREE.Vector3, impactVel: THREE.Vector3): void {
+  private launchProp(
+    p: PropRecord,
+    impactOrigin: THREE.Vector3,
+    impactVel: THREE.Vector3,
+    dominoChainDepth = 0,
+  ): void {
     p.state = 'flying';
     p.timer = 0;
+    p.dominoChainDepth = dominoChainDepth;
 
     if (this.activeBodies >= this.maxActiveBodies) {
       p.mesh.visible = false;
@@ -240,6 +307,7 @@ export class PropPhysicsPool {
       p.mesh.visible = true;
       p.state = 'intact';
       p.timer = 0;
+      p.dominoChainDepth = 0;
     }
   }
 }

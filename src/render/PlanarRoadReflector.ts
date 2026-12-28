@@ -189,4 +189,8 @@ export class PlanarRoadReflector {
   setVisible(visible: boolean): void {
     this.mesh.visible = visible;
   }
+
+  isVisible(): boolean {
+    return this.mesh.visible;
+  }
 }

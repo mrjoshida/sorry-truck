@@ -52,7 +52,7 @@
           <p class="busted-subtitle">"i'm sorry... i'm sorry... i'm sorry..."</p>
 
           <dl class="receipt-rows">
-            <div><dt>APOLOGIES OWED</dt><dd id="rcpt-score">$0</dd></div>
+            <div><dt>TOTAL OWED</dt><dd id="rcpt-score">$0</dd></div>
             <div><dt>BEST RUN</dt><dd id="rcpt-pb">$0</dd></div>
             <div><dt>APOLOGIES YELLED</dt><dd id="rcpt-apologies">0</dd></div>
             <div><dt>COPS WRECKED</dt><dd id="rcpt-cops">0</dd></div>
@@ -63,6 +63,18 @@
           </dl>
           <div class="new-pb-badge hidden" id="rcpt-new-pb">NEW RECORD!</div>
           <div id="rcpt-badges" class="rcpt-badges" aria-label="Run endorsement stamps"></div>
+
+          <div id="rcpt-replay-wrap" class="rcpt-replay-wrap" aria-label="Highlight replay evidence tape">
+            <div class="rcpt-replay-screen">
+              <img id="rcpt-replay-gif" class="rcpt-replay-gif hidden" alt="Peak highlight animated replay" width="384" height="216" />
+              <div id="rcpt-replay-loading" class="rcpt-replay-loading">DEVELOPING REPLAY...</div>
+            </div>
+            <div class="rcpt-replay-meta">
+              <span class="rcpt-replay-kicker">CH.04 EVIDENCE TAPE</span>
+              <span id="rcpt-replay-label" class="rcpt-replay-label">HIGHWAY MAYHEM</span>
+              <button type="button" id="btn-save-gif" class="btn-stamp-gif" disabled>SAVE REPLAY GIF</button>
+            </div>
+          </div>
 
           <form id="score-submit-form" class="score-form">
             <label for="player-name-input">SIGN CITATION</label>

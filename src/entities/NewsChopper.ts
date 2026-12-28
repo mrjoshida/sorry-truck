@@ -6,9 +6,26 @@ import { PLANET_RADIUS, parallelTransportForward } from '../world/PlanetMath';
 
 const SPAWN_ALT = 42.0;
 const ORBIT_ALT = 24.0;
+const SWOOP_ALT = 9.2;
 const CHASE_ORBIT_RADIUS = 17.5;
 const BUSTED_ORBIT_RADIUS = 22.0;
 const CHASE_AHEAD_OFFSET = 11.5;
+
+export interface ChopperReplayPose {
+  active: boolean;
+  pos: [number, number, number];
+  quat: [number, number, number, number];
+  swatted: boolean;
+}
+
+export interface ChopperSavedVisualPose {
+  visible: boolean;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  bodyTiltRot: THREE.Euler;
+  searchlightVisible: boolean;
+  searchlightPulse: number;
+}
 
 /** Build a non-indexed BufferGeometry copy with uniform normal/uv attributes ready for merging. */
 function normalizeForMerge(geom: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -159,6 +176,10 @@ export class NewsChopper {
   private bankAngle = 0;
   private pitchAngle = 0;
   private dazzleTimer = 0;
+  private swattedTimer = 0;
+  private swoopTimer = 0;
+  private swoopCooldown = 6.0;
+  private periodicSwoopTimer = 15.0;
 
   private readonly _pos = new THREE.Vector3();
   private readonly _vel = new THREE.Vector3();
@@ -453,6 +474,112 @@ export class NewsChopper {
     return this.dazzleTimer > 0;
   }
 
+  /** Swat the CH.04 helicopter out of midair so it spirals away with searchlight killed. */
+  swat(durationSec = 8.5): void {
+    this.swattedTimer = Math.max(this.swattedTimer, durationSec);
+    this.swoopTimer = 0;
+    this.swoopCooldown = Math.max(this.swoopCooldown, 12.0);
+    this.searchlightMat.uniforms.uPulse.value = 0.0;
+    this.searchlightCone.visible = false;
+  }
+
+  isSwatted(): boolean {
+    return this.swattedTimer > 0;
+  }
+
+  isActive(): boolean {
+    return this.active && this.group.visible;
+  }
+
+  getWorldPosition(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(this._pos);
+  }
+
+  /** Drop chopper into a dramatic low news pass when player launches airborne. */
+  notifyPlayerAirborne(truckAlt: number): void {
+    if (!this.active || this.swattedTimer > 0 || truckAlt < 1.5 || this.swoopCooldown > 0) return;
+    this.swoopTimer = 3.6;
+    this.swoopCooldown = 7.0;
+  }
+
+  /** Deterministic QA helper placing the active chopper ahead at low hittable altitude. */
+  positionLowAheadForTest(
+    truckPos: THREE.Vector3,
+    truckForward: THREE.Vector3,
+    alt = 6.2,
+    aheadDist = 4.2,
+  ): void {
+    this.active = true;
+    this.initializedPos = true;
+    this.swattedTimer = 0;
+    this.dazzleTimer = 0;
+    this.swoopTimer = 4.0;
+    this.currentAlt = alt;
+    this.group.visible = true;
+    this.searchlightCone.visible = true;
+
+    const up = this._truckUp.copy(truckPos).normalize();
+    const fwd = this._truckFwd.copy(parallelTransportForward(truckForward, up));
+    this._pos
+      .copy(up)
+      .multiplyScalar(PLANET_RADIUS + alt)
+      .addScaledVector(fwd, aheadDist)
+      .normalize()
+      .multiplyScalar(PLANET_RADIUS + alt);
+    this._vel.set(0, 0, 0);
+    this._prevVel.set(0, 0, 0);
+    this.group.position.copy(this._pos);
+  }
+
+  captureReplayPose(): ChopperReplayPose {
+    return {
+      active: this.active && this.group.visible,
+      pos: [this._pos.x, this._pos.y, this._pos.z],
+      quat: [
+        this.group.quaternion.x,
+        this.group.quaternion.y,
+        this.group.quaternion.z,
+        this.group.quaternion.w,
+      ],
+      swatted: this.swattedTimer > 0,
+    };
+  }
+
+  saveVisualPose(): ChopperSavedVisualPose {
+    return {
+      visible: this.group.visible,
+      pos: this.group.position.clone(),
+      quat: this.group.quaternion.clone(),
+      bodyTiltRot: this.bodyTilt.rotation.clone(),
+      searchlightVisible: this.searchlightCone.visible,
+      searchlightPulse: Number(this.searchlightMat.uniforms.uPulse.value ?? 1.0),
+    };
+  }
+
+  applyReplayPose(pose: ChopperReplayPose): void {
+    if (!pose.active) {
+      this.group.visible = false;
+      return;
+    }
+    this.group.visible = true;
+    this.group.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    this.group.quaternion.set(pose.quat[0], pose.quat[1], pose.quat[2], pose.quat[3]);
+    this.searchlightCone.visible = !pose.swatted;
+    if (pose.swatted) {
+      this.bodyTilt.rotation.set(0.35, 0.9, 0.65, 'YXZ');
+      this.searchlightMat.uniforms.uPulse.value = 0.0;
+    }
+  }
+
+  restoreVisualPose(saved: ChopperSavedVisualPose): void {
+    this.group.visible = saved.visible;
+    this.group.position.copy(saved.pos);
+    this.group.quaternion.copy(saved.quat);
+    this.bodyTilt.rotation.copy(saved.bodyTiltRot);
+    this.searchlightCone.visible = saved.searchlightVisible;
+    this.searchlightMat.uniforms.uPulse.value = saved.searchlightPulse;
+  }
+
   reset(): void {
     this.active = false;
     this.initializedPos = false;
@@ -461,8 +588,13 @@ export class NewsChopper {
     this.bankAngle = 0;
     this.pitchAngle = 0;
     this.dazzleTimer = 0;
+    this.swattedTimer = 0;
+    this.swoopTimer = 0;
+    this.swoopCooldown = 6.0;
+    this.periodicSwoopTimer = 15.0;
     this._vel.set(0, 0, 0);
     this._prevVel.set(0, 0, 0);
+    this.searchlightCone.visible = true;
     this.group.visible = false;
   }
 
@@ -484,7 +616,24 @@ export class NewsChopper {
     if (this.dazzleTimer > 0) {
       this.dazzleTimer = Math.max(0, this.dazzleTimer - safeDt);
     }
+    if (this.swattedTimer > 0) {
+      this.swattedTimer = Math.max(0, this.swattedTimer - safeDt);
+    }
+    if (this.swoopCooldown > 0) {
+      this.swoopCooldown = Math.max(0, this.swoopCooldown - safeDt);
+    }
+    if (this.swoopTimer > 0) {
+      this.swoopTimer = Math.max(0, this.swoopTimer - safeDt);
+    } else if (!isBusted && this.swattedTimer <= 0 && this.dazzleTimer <= 0) {
+      this.periodicSwoopTimer -= safeDt;
+      if (this.periodicSwoopTimer <= 0) {
+        this.periodicSwoopTimer = 18.0;
+        this.swoopTimer = 3.2;
+      }
+    }
     const isDazzled = this.dazzleTimer > 0;
+    const isSwatted = this.swattedTimer > 0;
+    const isSwooping = !isBusted && !isDazzled && !isSwatted && this.swoopTimer > 0;
 
     // Build orthonormal tangent basis at truck location on Small Earth
     if (truckPos.lengthSq() > 1e-6) {
@@ -513,18 +662,27 @@ export class NewsChopper {
       this.group.visible = true;
     }
 
-    // Smoothly descend from 42m down to orbiting 24m (or climb high while dazzled)
-    const targetAlt = isDazzled ? ORBIT_ALT + 10.0 : ORBIT_ALT;
-    const altLerp = 1 - Math.exp(-safeDt * 1.45);
+    // Smoothly descend from 42m down to orbiting 24m (swoop to 9.2m on low news pass, climb out while swatted/dazzled)
+    const targetAlt = isSwatted
+      ? ORBIT_ALT + 14.0
+      : isDazzled
+        ? ORBIT_ALT + 10.0
+        : isSwooping
+          ? SWOOP_ALT
+          : ORBIT_ALT;
+    const altLerp = 1 - Math.exp(-safeDt * (isSwooping ? 2.6 : 1.45));
     this.currentAlt += (targetAlt - this.currentAlt) * altLerp;
 
     // Advance orbit around the truck
-    const orbitSpeed = isBusted ? 0.58 : isDazzled ? 0.85 : 0.42;
+    const orbitSpeed = isSwatted ? 1.45 : isBusted ? 0.58 : isDazzled ? 0.85 : 0.42;
     this.orbitAngle += safeDt * orbitSpeed;
 
-    const orbitRadius = (isBusted ? BUSTED_ORBIT_RADIUS : CHASE_ORBIT_RADIUS) + (isDazzled ? 12.0 : 0);
-    const ahead = isBusted ? 0 : CHASE_AHEAD_OFFSET;
-    const radialBob = Math.sin(timeSec * 1.35) * 0.9;
+    const orbitRadius = isSwatted
+      ? 26.0
+      : (isBusted ? BUSTED_ORBIT_RADIUS : isSwooping ? 6.5 : CHASE_ORBIT_RADIUS) +
+        (isDazzled ? 12.0 : 0);
+    const ahead = isBusted ? 0 : isSwooping ? 13.5 : CHASE_AHEAD_OFFSET;
+    const radialBob = Math.sin(timeSec * 1.35) * (isSwooping ? 0.45 : 0.9);
 
     this._targetDir
       .copy(this._truckUp)
@@ -588,17 +746,22 @@ export class NewsChopper {
     this.group.position.copy(this._pos);
     this.group.quaternion.copy(this._worldQuat);
 
-    // Dynamic pitch & roll banking into turns
+    // Dynamic pitch & roll banking into turns (violent spin-out while swatted)
     this._accel.subVectors(this._vel, this._prevVel).divideScalar(safeDt);
     const fwdSpeed = this._vel.dot(this._fwd);
     const lateralAccel = this._accel.dot(this._right);
-    const targetPitch = THREE.MathUtils.clamp(-fwdSpeed * 0.011, -0.26, 0.14);
+    const targetPitch = isSwatted
+      ? 0.34 * Math.sin(timeSec * 8.2)
+      : THREE.MathUtils.clamp(-fwdSpeed * 0.011, -0.26, 0.14);
     const dazzleWobble = isDazzled ? Math.sin(timeSec * 6.5) * 0.24 : 0;
-    const targetBank = THREE.MathUtils.clamp(-lateralAccel * 0.018 + dazzleWobble, -0.42, 0.42);
+    const targetBank = isSwatted
+      ? 0.72 * Math.cos(timeSec * 9.5)
+      : THREE.MathUtils.clamp(-lateralAccel * 0.018 + dazzleWobble, -0.42, 0.42);
     const tiltLerp = 1 - Math.exp(-safeDt * 5.2);
     this.pitchAngle += (targetPitch - this.pitchAngle) * tiltLerp;
     this.bankAngle += (targetBank - this.bankAngle) * tiltLerp;
-    this.bodyTilt.rotation.set(this.pitchAngle, 0, this.bankAngle, 'YXZ');
+    const swatSpinYaw = isSwatted ? timeSec * 10.5 : 0;
+    this.bodyTilt.rotation.set(this.pitchAngle, swatSpinYaw, this.bankAngle, 'YXZ');
 
     // Spin rotors fast
     this.rotorAngle += safeDt * 34.0;
@@ -660,10 +823,13 @@ export class NewsChopper {
         this.gltfGimbalPivot.rotation.set(pitch, yaw, 0, 'YXZ');
       }
     }
-    this.searchlightMat.uniforms.uPulse.value = isDazzled
-      ? 0.03 + 0.32 * (Math.sin(timeSec * 29.0) > 0.35 ? 1 : 0)
-      : isBusted
-        ? 1.08 + 0.14 * Math.sin(timeSec * 4.5)
-        : 0.94 + 0.08 * Math.sin(timeSec * 7.2);
+    this.searchlightCone.visible = !isSwatted;
+    this.searchlightMat.uniforms.uPulse.value = isSwatted
+      ? 0.0
+      : isDazzled
+        ? 0.03 + 0.32 * (Math.sin(timeSec * 29.0) > 0.35 ? 1 : 0)
+        : isBusted
+          ? 1.08 + 0.14 * Math.sin(timeSec * 4.5)
+          : 0.94 + 0.08 * Math.sin(timeSec * 7.2);
   }
 }
