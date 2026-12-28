@@ -12,6 +12,7 @@ import {
 } from '../world/TrailerHitchPhysics';
 
 export const TRAILER_MAX_HP = 100;
+export const TRAILER_HIT_IFRAME_SEC = 0.65;
 
 export interface TrailerReplayPose {
   visible: boolean;
@@ -166,6 +167,7 @@ export class LoggingTrailer {
   private attached = false;
   private hp = TRAILER_MAX_HP;
   private hitFlashTimer = 0;
+  private damageIframeTimer = 0;
 
   private readonly _pos = new THREE.Vector3();
   private readonly _fwd = new THREE.Vector3();
@@ -295,6 +297,7 @@ export class LoggingTrailer {
       if (this.hp <= 0) {
         this.hp = TRAILER_MAX_HP;
         this.hitFlashTimer = 0;
+        this.damageIframeTimer = 0;
       }
       this.state = attachTrailerBehindTruck(
         [truckPos.x, truckPos.y, truckPos.z],
@@ -314,6 +317,7 @@ export class LoggingTrailer {
   repairFull(): void {
     this.hp = TRAILER_MAX_HP;
     this.hitFlashTimer = 0;
+    this.damageIframeTimer = 0;
     const mat = this.chassisMesh.material as THREE.MeshStandardMaterial;
     mat.emissive.setHex(0x000000);
     mat.emissiveIntensity = 0;
@@ -327,9 +331,13 @@ export class LoggingTrailer {
     return this.hp / TRAILER_MAX_HP;
   }
 
-  applyDamage(amount: number): boolean {
+  applyDamage(amount: number, bypassIframes = false): boolean {
     if (!this.attached || !Number.isFinite(amount) || amount <= 0) return false;
+    if (!bypassIframes && this.damageIframeTimer > 0) return false;
     this.hp = Math.max(0, this.hp - amount);
+    if (!bypassIframes) {
+      this.damageIframeTimer = TRAILER_HIT_IFRAME_SEC;
+    }
     this.hitFlashTimer = 0.22;
     const mat = this.chassisMesh.material as THREE.MeshStandardMaterial;
     mat.emissive.setHex(0xff4500);
@@ -341,6 +349,7 @@ export class LoggingTrailer {
     this.attached = false;
     this.hp = TRAILER_MAX_HP;
     this.hitFlashTimer = 0;
+    this.damageIframeTimer = 0;
     this.group.visible = false;
     this.state = createInitialTrailerHitchState();
     this.axleFront.rotation.x = 0;
@@ -360,6 +369,10 @@ export class LoggingTrailer {
     steerInput: number,
   ): TrailerHitchState {
     if (!this.attached) return this.state;
+
+    if (this.damageIframeTimer > 0) {
+      this.damageIframeTimer = Math.max(0, this.damageIframeTimer - dt);
+    }
 
     if (this.hitFlashTimer > 0) {
       this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);

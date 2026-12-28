@@ -403,7 +403,7 @@ export class PoliceDirector {
     const tailR = 4.3;
     const centerRSq = centerR * centerR;
     const tailRSq = tailR * tailR;
-    const whipKills = whipIntensity01 >= 0.25 || chromeInvincible;
+    const whipKills = whipIntensity01 >= 0.16 || chromeInvincible;
 
     for (const u of this.units) {
       if (u.destroyed) continue;
@@ -443,16 +443,16 @@ export class PoliceDirector {
       }
 
       if (u.trailerHitCooldown <= 0) {
-        u.trailerHitCooldown = 0.95;
+        u.trailerHitCooldown = 1.0;
         u.vel.addScaledVector(this._away, 18.0);
-        u.stunTimer = Math.max(u.stunTimer, 0.55);
+        u.stunTimer = Math.max(u.stunTimer, 0.65);
         particles.emitSparks(u.pos.clone().addScaledVector(this._up, 0.9), this._away, this._up, 10);
-        trailerDamage += u.isSwat ? 24 : 16;
+        trailerDamage += u.isSwat ? 18 : 12;
         copsBounced++;
       }
     }
 
-    return { wrecked: tmpRes.cruisersDestroyed, trailerDamage, copsBounced };
+    return { wrecked: tmpRes.cruisersDestroyed, trailerDamage: Math.min(20, trailerDamage), copsBounced };
   }
 
   /** Swinging articulated logging trailer whip: wrecks cruisers caught across center or tail sweep. */
@@ -462,7 +462,7 @@ export class PoliceDirector {
     whipIntensity01: number,
     particles: ParticleSystem,
   ): CruiserWreckEvent[] {
-    if (whipIntensity01 < 0.25) return [];
+    if (whipIntensity01 < 0.16) return [];
     return this.resolveTrailerContact(centerPos, tailPos, whipIntensity01, false, particles).wrecked;
   }
 

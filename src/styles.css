@@ -2778,9 +2778,11 @@ dialog::backdrop {
 
 .job-form-badge {
   --job-color: #facc15;
+  appearance: none;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  text-align: right;
   padding: 4px 8px;
   border: 2px solid var(--job-color);
   border-radius: 4px;
@@ -2789,6 +2791,24 @@ dialog::backdrop {
   font-family: var(--font-mono);
   line-height: 1.15;
   margin-top: 2px;
+  pointer-events: auto;
+  cursor: default;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.job-form-badge.is-clickable {
+  cursor: pointer;
+}
+
+.job-form-badge.is-clickable:hover,
+.job-form-badge.is-clickable:focus-visible {
+  background: rgba(20, 28, 42, 0.94);
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.job-form-badge.is-clickable:active {
+  transform: translateY(0);
 }
 
 .job-form-name {
@@ -2805,8 +2825,20 @@ dialog::backdrop {
 }
 
 @media (max-width: 520px) {
-  .job-form-badge,
   .wheel-pips {
     display: none;
+  }
+
+  .job-form-badge {
+    padding: 3px 6px;
+    border-width: 1.5px;
+  }
+
+  .job-form-name {
+    font-size: 0.52rem;
+  }
+
+  .job-form-perk {
+    font-size: 0.44rem;
   }
 }

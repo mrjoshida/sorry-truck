@@ -223,4 +223,52 @@ describe('HighlightRecorder', () => {
     expect(clip.frames.length).toBe(1);
     expect(clip.frames[0].impactFlash).toBeCloseTo(0.92, 5);
   });
+
+  it('prefers a swinging Timber Boss logging rig clip over a routine Big Air ramp jump', () => {
+    const rec = new HighlightRecorder();
+    let t = 0;
+    const step = (
+      alt: number,
+      trailerWhip01: number,
+      trailerVisible: boolean,
+    ) => {
+      t += HIGHLIGHT_SAMPLE_INTERVAL_SEC + 0.0005;
+      rec.sample(HIGHLIGHT_SAMPLE_INTERVAL_SEC + 0.0005, {
+        timeSec: t,
+        combo: 2,
+        dollarsOwed: 120000,
+        nearbyPoliceCount: 2,
+        trailerWhip01,
+        truck: makeTruckPose({
+          altitude: alt,
+          jobForm: trailerVisible ? 'logging' : 'stock',
+          jobTier: trailerVisible ? 2 : 1,
+        }),
+        police: [],
+        chopper: { active: false, pos: [0, 0, 0], quat: [0, 0, 0, 1], swatted: false },
+        trailer: trailerVisible
+          ? { visible: true, pos: [0, 110, -6], forward: [0, 0, 1], wheelSpin: t * 5 }
+          : undefined,
+      });
+    };
+
+    // Routine 1.5s Big Air ramp jump + landing slam + stunt
+    for (let i = 0; i < 18; i++) step(3.8, 0, false);
+    rec.recordEvent('big_air', 'BIG AIR!!');
+    rec.recordEvent('stunt', 'BARREL SPIN!!');
+    rec.recordEvent('air_slam', 'AIR SLAM!!');
+    for (let i = 0; i < 10; i++) step(0, 0, false);
+
+    // Quiet gap
+    for (let i = 0; i < 20; i++) step(0, 0, false);
+
+    // Swinging Timber Boss trailer whipping hard & shedding a log
+    for (let i = 0; i < 18; i++) step(0, 0.65, true);
+    rec.recordEvent('timber_log_drop', 'TIMBER WHIP!!');
+    for (let i = 0; i < 10; i++) step(0, 0.55, true);
+
+    const clip = rec.getBestClip();
+    expect(clip.label).toBe('TIMBER WHIP!!');
+    expect(clip.frames.some((f) => f.trailer?.visible)).toBe(true);
+  });
 });

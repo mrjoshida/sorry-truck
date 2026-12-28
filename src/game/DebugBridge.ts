@@ -154,9 +154,14 @@ export function registerDebugBridge(deps: DebugBridgeDeps): void {
           deps.jobForms.isTimberBossActive() && deps.loggingTrailer.isAttached()
             ? `TRAILER ${Math.round(deps.loggingTrailer.getHealth())}% · WHIP`
             : st.progressHint;
-        deps.hud.setJobForm(st.def, st.activeTier, hintText);
+        deps.hud.setJobForm(st.def, st.activeTier, hintText, st.unlockedForms.length);
       }
       return deps.jobForms.getState();
+    },
+    addTestTreesFelled: (count: number) => {
+      const n = Math.max(0, Math.floor(count));
+      for (let i = 0; i < n; i++) deps.state.registerTreeFelled();
+      return deps.state.getSnapshot().treesFelled;
     },
     getTrailerState: () => deps.loggingTrailer.getState(),
     getApologyDebugState: () => {

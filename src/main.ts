@@ -205,6 +205,7 @@ async function bootstrap(): Promise<void> {
   let gasPumpsExploded = 0;
   let manualDamageOverride = false;
   let trailerSmokeTimer = 0;
+  let lastTrailerWhip01 = 0;
   // Rolling frame-time stats declared before closures & initial graphics-quality apply (prevents TDZ on ultra boot)
   const frameSamples = new Float32Array(120);
   let frameSampleIdx = 0;
@@ -340,7 +341,12 @@ async function bootstrap(): Promise<void> {
     truck.reset();
     state.setComboWindowMultiplier(1.0);
     const resetJobState = jobForms.getState();
-    hud.setJobForm(resetJobState.def, resetJobState.activeTier, resetJobState.progressHint);
+    hud.setJobForm(
+      resetJobState.def,
+      resetJobState.activeTier,
+      resetJobState.progressHint,
+      resetJobState.unlockedForms.length,
+    );
     hud.setTruckDamage(truckDamage.getSnapshot());
     police.reset();
     chopper.reset();
@@ -378,6 +384,7 @@ async function bootstrap(): Promise<void> {
     gasPumpsExploded = 0;
     manualDamageOverride = false;
     trailerSmokeTimer = 0;
+    lastTrailerWhip01 = 0;
     touchControls.setVisible(true);
     audio.startRunAudio();
     // Kick off the chase with an iconic startled opening "I'm sorry!"
@@ -456,6 +463,9 @@ async function bootstrap(): Promise<void> {
     },
     onCycleLook: () => {
       applyBroadcastLook(nextBroadcastLook(activeBroadcastLook), true);
+    },
+    onCycleJobForm: () => {
+      input.queueJobFormCycle();
     },
   });
   hud.setSelectedTruck(truck.getVariant());
@@ -593,10 +603,17 @@ async function bootstrap(): Promise<void> {
     const treesNow = state.getSnapshot().treesFelled;
     const resetJf = jobForms.onTrailerDestroyed(treesNow);
     loggingTrailer.setAttached(false);
+    lastTrailerWhip01 = 0;
     truck.setJobForm(resetJf.activeForm, resetJf.activeTier);
     state.setComboWindowMultiplier(jobForms.getComboWindowMultiplier());
-    hud.setJobForm(resetJf.def, resetJf.activeTier, resetJf.progressHint);
-    state.showBanner('TRAILER WRECKED! FELL 20 TREES TO RE-HITCH!');
+    hud.setJobForm(
+      resetJf.def,
+      resetJf.activeTier,
+      resetJf.progressHint,
+      resetJf.unlockedForms.length,
+    );
+    highlightRecorder.recordEvent('trailer_shatter', 'TRAILER SHATTER!!');
+    state.showBanner('TRAILER WRECKED! 3 TREES: LOGS, 10: TRAILER!');
     newsTicker.pushEvent('tree', treesNow, 'TIMBER BOSS TRAILER SHATTERED! LOGS BLOCK HIGHWAY!');
     priorityHeadlineHoldTimer = 3.2;
   };
@@ -978,7 +995,7 @@ async function bootstrap(): Promise<void> {
           attached: false,
         };
       }
-      const shattered = loggingTrailer.applyDamage(amount);
+      const shattered = loggingTrailer.applyDamage(amount, true);
       if (shattered) {
         triggerTrailerShatter(truck.getPosition().clone().normalize());
       } else {
@@ -987,7 +1004,7 @@ async function bootstrap(): Promise<void> {
           jobForms.isTimberBossActive() && loggingTrailer.isAttached()
             ? `TRAILER ${Math.round(loggingTrailer.getHealth())}% · WHIP`
             : jfState.progressHint;
-        hud.setJobForm(jfState.def, jfState.activeTier, hintText);
+        hud.setJobForm(jfState.def, jfState.activeTier, hintText, jfState.unlockedForms.length);
       }
       const trSt = loggingTrailer.getState();
       return { shattered, hp: trSt.hp, maxHp: trSt.maxHp, attached: trSt.attached };
@@ -1178,7 +1195,7 @@ async function bootstrap(): Promise<void> {
           jobForms.isTimberBossActive() && loggingTrailer.isAttached()
             ? `TRAILER ${Math.round(loggingTrailer.getHealth())}% · WHIP`
             : nextSt.progressHint;
-        hud.setJobForm(nextSt.def, nextSt.activeTier, hintText);
+        hud.setJobForm(nextSt.def, nextSt.activeTier, hintText, nextSt.unlockedForms.length);
         audio.playModShopTransform();
         const fPos = truck.getPosition();
         const fUp = fPos.clone().normalize();
@@ -1873,6 +1890,7 @@ async function bootstrap(): Promise<void> {
         isDrifting,
         drive.steer,
       );
+      lastTrailerWhip01 = trState.whipIntensity01;
       loggingTrailer.getCenterPosition(tmpTrailerCenter);
       loggingTrailer.getTailPosition(tmpTrailerTail);
       const { wrecked: whipWrecks, trailerDamage } = police.resolveTrailerContact(
@@ -1905,7 +1923,7 @@ async function bootstrap(): Promise<void> {
       }
       if (
         loggingTrailer.isAttached() &&
-        trState.whipIntensity01 >= 0.25 &&
+        trState.whipIntensity01 >= 0.18 &&
         isDrifting &&
         truck.getSpeed() > 12.0 &&
         truckAlt < 0.8
@@ -1913,6 +1931,7 @@ async function bootstrap(): Promise<void> {
         loggingTrailer.getForward(tmpTrailerFwd);
         if (rollingLogs.dropLogFromPoint(tmpTrailerTail, tmpTrailerFwd, truckVel, false, 1.22)) {
           audio.playLogDrop();
+          highlightRecorder.recordEvent('timber_log_drop', 'TIMBER WHIP!!');
           juice.spawnPopup(
             tmpTrailerTail.clone().addScaledVector(upNow, 3.2),
             'TIMBER WHIP!!',
@@ -1920,6 +1939,8 @@ async function bootstrap(): Promise<void> {
           );
         }
       }
+    } else {
+      lastTrailerWhip01 = 0;
     }
 
     // Step rolling timber logs dropped by TIMBER HAULER / TIMBER BOSS & wreck struck cruisers!
@@ -1961,11 +1982,15 @@ async function bootstrap(): Promise<void> {
             jobForms.isTimberBossActive() && loggingTrailer.isAttached()
               ? `TRAILER ${Math.round(loggingTrailer.getHealth())}% · WHIP`
               : jfState.progressHint;
-          hud.setJobForm(jfState.def, jfState.activeTier, hintText);
+          hud.setJobForm(jfState.def, jfState.activeTier, hintText, jfState.unlockedForms.length);
           audio.playModShopTransform();
           particles.emitSparks(truckPos.clone().addScaledVector(upNow, 2.0), upNow, upNow, 20);
           particles.emitExhaustSmoke(truckPos.clone().addScaledVector(upNow, 1.5), upNow, false);
-          highlightRecorder.recordEvent('job_form', unlockEv.def.name);
+          highlightRecorder.recordEvent(
+            'job_form',
+            unlockEv.def.name,
+            unlockEv.tier === 2 ? 115 : undefined,
+          );
           state.showBanner(unlockEv.def.banner);
           newsTicker.pushEvent('powerup', undefined, unlockEv.def.banner);
           priorityHeadlineHoldTimer = 3.0;
@@ -1989,7 +2014,7 @@ async function bootstrap(): Promise<void> {
           jobForms.isTimberBossActive() && loggingTrailer.isAttached()
             ? `TRAILER ${Math.round(loggingTrailer.getHealth())}% · WHIP`
             : jfState.progressHint;
-        hud.setJobForm(jfState.def, jfState.activeTier, hintText);
+        hud.setJobForm(jfState.def, jfState.activeTier, hintText, jfState.unlockedForms.length);
       }
     }
 
@@ -2013,6 +2038,7 @@ async function bootstrap(): Promise<void> {
           dollarsOwed: snapForRec.apologiesOwed,
           nearbyPoliceCount: lastNearbyPoliceCount,
           impactFlash,
+          trailerWhip01: lastTrailerWhip01,
           truck: truck.captureReplayPose(lastJawOpen, truckDamage.getSnapshot()),
           police: police.sampleNearestPoses(truckPos, 6),
           chopper: chopper.captureReplayPose(),

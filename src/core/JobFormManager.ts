@@ -136,6 +136,7 @@ export const JOB_FORM_TIER2_DEFS: Record<Exclude<JobFormId, 'stock'>, JobFormDef
 };
 
 export const LOGGING_UNLOCK_TREES = 3;
+export const LOGGING_REHITCH_TREES = 10;
 export const LOGGING_TIER2_TREES = 20;
 export const DOZER_UNLOCK_BUILDINGS = 2;
 export const DOZER_TIER2_BUILDINGS = 6;
@@ -167,28 +168,35 @@ export class JobFormManager {
   private activeForm: JobFormId = 'stock';
   private unlocked = new Set<JobFormId>(['stock']);
   private tier2Unlocked = new Set<JobFormId>();
-  private timberBossTreeBaseline = 0;
+  private loggingResetBaseline = 0;
+  private hasLostTrailer = false;
   private lastStats: JobFormUnlockInput = { ...EMPTY_STATS };
 
   reset(): void {
     this.activeForm = 'stock';
     this.unlocked = new Set<JobFormId>(['stock']);
     this.tier2Unlocked = new Set<JobFormId>();
-    this.timberBossTreeBaseline = 0;
+    this.loggingResetBaseline = 0;
+    this.hasLostTrailer = false;
     this.lastStats = { ...EMPTY_STATS };
   }
 
   /**
-   * Drop Timber Boss back to Tier-1 Timber Hauler when its articulated trailer is wrecked.
-   * Requires LOGGING_TIER2_TREES fresh trees to re-earn and re-hitch a new trailer.
+   * Fully reset the logging track when its articulated trailer is wrecked.
+   * Requires LOGGING_UNLOCK_TREES (3) fresh trees to bring cab logs back and
+   * LOGGING_REHITCH_TREES (10) fresh trees to re-earn and re-hitch a fresh trailer.
    */
   onTrailerDestroyed(currentTreesFelled: number): JobFormStateSnapshot {
     this.tier2Unlocked.delete('logging');
-    this.unlocked.add('logging');
-    this.timberBossTreeBaseline = Math.max(0, Math.floor(currentTreesFelled));
+    this.unlocked.delete('logging');
+    this.loggingResetBaseline = Math.max(0, Math.floor(currentTreesFelled));
+    this.hasLostTrailer = true;
+    if (this.activeForm === 'logging') {
+      this.activeForm = 'stock';
+    }
     this.lastStats = {
       ...this.lastStats,
-      treesFelled: Math.max(this.lastStats.treesFelled, this.timberBossTreeBaseline),
+      treesFelled: Math.max(this.lastStats.treesFelled, this.loggingResetBaseline),
     };
     return this.getState();
   }
@@ -204,12 +212,14 @@ export class JobFormManager {
     this.lastStats = { ...input };
     const canopies = input.canopiesCollapsed ?? (input.canopyCollapsed ? 1 : 0);
     const pumps = input.gasPumpsExploded ?? 0;
+    const loggingTreesDelta = Math.max(0, input.treesFelled - this.loggingResetBaseline);
+    const loggingT2Target = this.hasLostTrailer ? LOGGING_REHITCH_TREES : LOGGING_TIER2_TREES;
 
     const candidates: Array<{ id: Exclude<JobFormId, 'stock'>; t1: boolean; t2: boolean }> = [
       {
         id: 'logging',
-        t1: input.treesFelled >= LOGGING_UNLOCK_TREES,
-        t2: input.treesFelled - this.timberBossTreeBaseline >= LOGGING_TIER2_TREES,
+        t1: loggingTreesDelta >= LOGGING_UNLOCK_TREES,
+        t2: loggingTreesDelta >= loggingT2Target,
       },
       {
         id: 'dozer',
@@ -364,8 +374,14 @@ export class JobFormManager {
     const s = stats ?? this.lastStats;
     const tier = this.getActiveTier();
     if (this.activeForm === 'stock') {
-      if (s.treesFelled > 0) {
-        return `TIMBER ${Math.min(s.treesFelled, LOGGING_UNLOCK_TREES)}/${LOGGING_UNLOCK_TREES}`;
+      const delta = Math.max(0, s.treesFelled - this.loggingResetBaseline);
+      if (this.hasLostTrailer) {
+        return delta > 0
+          ? `TIMBER ${Math.min(delta, LOGGING_UNLOCK_TREES)}/${LOGGING_UNLOCK_TREES}: LOGS`
+          : '3 TREES: LOGS BACK';
+      }
+      if (delta > 0) {
+        return `TIMBER ${Math.min(delta, LOGGING_UNLOCK_TREES)}/${LOGGING_UNLOCK_TREES}`;
       }
       return '3 TREES: TIMBER';
     }
@@ -374,8 +390,10 @@ export class JobFormManager {
     }
     switch (this.activeForm) {
       case 'logging': {
-        const delta = Math.max(0, s.treesFelled - this.timberBossTreeBaseline);
-        return `TIMBER ${Math.min(delta, LOGGING_TIER2_TREES)}/${LOGGING_TIER2_TREES}: FLANNEL RIG`;
+        const target = this.hasLostTrailer ? LOGGING_REHITCH_TREES : LOGGING_TIER2_TREES;
+        const delta = Math.max(0, s.treesFelled - this.loggingResetBaseline);
+        const label = this.hasLostTrailer ? 'NEW TRAILER' : 'FLANNEL RIG';
+        return `TIMBER ${Math.min(delta, target)}/${target}: ${label}`;
       }
       case 'dozer':
         return `DOZER ${Math.min(s.buildingsSmashed, DOZER_TIER2_BUILDINGS)}/${DOZER_TIER2_BUILDINGS}: MEGA PLOW`;

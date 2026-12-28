@@ -11,6 +11,8 @@ export type HighlightEventKind =
   | 'demolition'
   | 'rooftop_shear'
   | 'trailer_whip'
+  | 'trailer_shatter'
+  | 'timber_log_drop'
   | 'stunt'
   | 'job_form'
   | 'cop_wreck'
@@ -69,20 +71,22 @@ export const HIGHLIGHT_MIN_CLIP_FRAMES = 8;
 
 const EVENT_WEIGHTS: Record<HighlightEventKind, number> = {
   chopper_swat: 140,
+  trailer_whip: 130,
+  trailer_shatter: 125,
   landmark: 120,
-  air_slam: 105,
   demolition: 95,
-  rooftop_shear: 85,
-  trailer_whip: 85,
+  rooftop_shear: 90,
   job_form: 75,
-  stunt: 70,
+  air_slam: 65,
+  timber_log_drop: 65,
   cop_wreck: 60,
   gas_pump: 55,
-  big_air: 45,
+  stunt: 48,
   domino: 40,
   pole_snap: 35,
   blowout: 30,
   apology_blast: 28,
+  big_air: 25,
   combo: 22,
 };
 
@@ -207,6 +211,7 @@ export class HighlightRecorder {
       dollarsOwed: number;
       nearbyPoliceCount: number;
       impactFlash?: number;
+      trailerWhip01?: number;
       truck: HighlightTruckPose;
       police: PoliceReplayPose[];
       chopper: ChopperReplayPose;
@@ -229,6 +234,7 @@ export class HighlightRecorder {
       dollarsOwed: number;
       nearbyPoliceCount: number;
       impactFlash?: number;
+      trailerWhip01?: number;
       truck: HighlightTruckPose;
       police: PoliceReplayPose[];
       chopper: ChopperReplayPose;
@@ -260,10 +266,17 @@ export class HighlightRecorder {
       }
     }
 
+    const airBonus = input.truck.altitude > 1.8 ? 4 : 0;
+    const whipClamped =
+      typeof input.trailerWhip01 === 'number' && Number.isFinite(input.trailerWhip01)
+        ? Math.max(0, Math.min(1, input.trailerWhip01))
+        : 0;
+    const trailerBonus = input.trailer?.visible ? 5 + Math.round(whipClamped * 22) : 0;
     const continuousBonus =
       input.truck.jawOpen * 16 +
       Math.min(25, input.combo * 2.2) +
-      (input.truck.altitude > 1.2 ? 18 : 0) +
+      airBonus +
+      trailerBonus +
       Math.min(18, input.nearbyPoliceCount * 5);
 
     const frameScore = this.pendingEventScore + continuousBonus;
