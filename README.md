@@ -38,9 +38,20 @@ node scripts/qa_e2e_screenshots.mjs
 - **Drive-Thru Tire Swap Bays:** Hit glowing teal `+` arches (`TREAD LIGHTLY TIRE SWAP`, `WHEEL BE SORRY AUTO SPA`) for fresh rubber (`+35%` rig)
 - **Stunt Jump Ramps & Spike Strips:** Launch off yellow/black ramps to clear police convoys and 3+ star spike strips for `+$5,000 BIG AIR!`
 - **Near Misses & Personal Best:** Thread past cruisers at speed for `+$1,500 NEAR MISS!`; local Personal Best (`BEST RUN`) stamps onto the thermal paper County Citation
+- **Air Horn:** `H`
 - **Cycle Camera:** `C` (Chase / Low Bumper / Orbital News Chopper)
+- **Photo Mode:** `P` (`WASD` / `Q E` / `Z X` orbit, `1-4` filters)
+- **Cab Manual (Controls & Briefing):** `?` or `I`
 - **Mute Audio (persisted):** `M`
 - **Instant Restart:** `R`
+
+## Contributing
+
+Pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup (no Cloudflare account required), project layout, and testing guidelines.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ## Documentation
 
