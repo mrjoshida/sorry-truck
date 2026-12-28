@@ -2264,8 +2264,7 @@ async function bootstrap(): Promise<void> {
         snap.phase === 'playing' && powerupManager.hasTurboEspresso(),
       );
     }
-    const shadowInterval =
-      activeGraphicsQuality === 'ultra' ? 1 : perfTier === 'low' ? 6 : perfTier === 'medium' ? 4 : 2;
+    const shadowInterval = perfTier === 'low' ? 6 : perfTier === 'medium' ? 4 : 2;
     renderer.focusShadowsOn(truckPos, isPhoto || frameIndex % shadowInterval === 0);
     const sunDir = renderer.getSunDir(tmpWaterSunDir);
     harborWater.update(elapsedSec, sunDir);
