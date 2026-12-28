@@ -112,11 +112,11 @@ function createSearchlightMaterial(): THREE.ShaderMaterial {
         // vUv.y = 1.0 at apex (gimbal), 0.0 at ground pool
         vec3 n = normalize(vNormalView);
         vec3 v = normalize(vViewPos);
-        float edgeFade = pow(abs(dot(n, v)), 1.55);
+        float edgeFade = pow(max(1e-4, abs(dot(n, v))), 1.55);
         float topTight = smoothstep(0.0, 0.22, vUv.y);
-        float bottomSoft = pow(vUv.y, 0.72);
+        float bottomSoft = pow(max(1e-4, vUv.y), 0.72);
         float alpha = edgeFade * topTight * (0.28 + 0.72 * bottomSoft) * uIntensity * uPulse;
-        gl_FragColor = vec4(uColor, alpha);
+        gl_FragColor = vec4(uColor, clamp(alpha, 0.0, 1.0));
       }
     `,
     transparent: true,

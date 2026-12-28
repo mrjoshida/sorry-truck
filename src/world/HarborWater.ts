@@ -163,7 +163,7 @@ export class HarborWater {
           vec3 beachCol = mix(dryShore, wetSand, wetnessBand);
           float beachNdotL = max(0.28, dot(N, L) * 0.5 + 0.5);
           beachCol *= beachNdotL;
-          float beachSpec = pow(max(0.0, dot(N, normalize(L + V))), 36.0) * wetnessBand * 0.18;
+          float beachSpec = pow(max(1e-4, dot(N, normalize(L + V))), 36.0) * wetnessBand * 0.18;
           beachCol += vec3(0.92, 0.56, 0.28) * beachSpec;
 
           // --- MOODY PNW DUSK HARBOR WATER (grazing-angle AA prevents specular confetti!) ---
@@ -180,7 +180,7 @@ export class HarborWater {
 
           // Physically balanced Fresnel so water mirrors the moody dusk sky naturally
           float NdotV = max(0.0, dot(rippleN, V));
-          float fresnel = clamp(0.04 + 0.68 * pow(1.0 - NdotV, 3.6), 0.04, 0.72);
+          float fresnel = clamp(0.04 + 0.68 * pow(max(1e-4, 1.0 - NdotV), 3.6), 0.04, 0.72);
 
           // Dusk sky reflection gradient matched to SceneRenderer (deep slate-navy -> warm apricot horizon)
           vec3 R = reflect(-V, rippleN);
@@ -204,8 +204,8 @@ export class HarborWater {
           // Silky golden sunset reflection ribbon (broadened slightly at grazing angles to prevent aliasing)
           vec3 H = normalize(L + V);
           float specPower = mix(28.0, 120.0, grazingAA);
-          float specBroad = pow(max(0.0, dot(rippleN, H)), 24.0) * 0.26;
-          float specGlint = pow(max(0.0, dot(rippleN, H)), specPower) * (0.65 + 0.85 * grazingAA);
+          float specBroad = pow(max(1e-4, dot(rippleN, H)), 24.0) * 0.26;
+          float specGlint = pow(max(1e-4, dot(rippleN, H)), specPower) * (0.65 + 0.85 * grazingAA);
           vec3 sunTint = vec3(0.98, 0.66, 0.36);
           waterCol += sunTint * (specBroad + specGlint);
 

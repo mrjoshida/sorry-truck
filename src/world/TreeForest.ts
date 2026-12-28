@@ -1266,14 +1266,14 @@ export class TreeForest {
           '#include <dithering_fragment>',
           `if (uUltra > 0.5) {
              vec3 V = normalize(cameraPosition - vLeafWorldPos);
-             vec3 N = normalize(vLeafWorldNormal);
+             vec3 N = length(vLeafWorldNormal) > 1e-4 ? normalize(vLeafWorldNormal) : vec3(0.0, 1.0, 0.0);
              vec3 L = normalize(uSunDir);
              // Wrapped twilight sky bounce on shadowed pine faces so trees never crush to black cutouts
              float shadowSide = 1.0 - max(0.0, dot(N, L));
              vec3 coolFill = vec3(0.055, 0.095, 0.135) * shadowSide;
              // Golden-hour subsurface translucency + warm rim light on outer sunlit leaves
-             float backLight = pow(clamp(dot(V, -L + N * 0.42), 0.0, 1.0), 2.8);
-             float rim = pow(1.0 - max(0.0, dot(N, V)), 2.2) * clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
+             float backLight = pow(clamp(dot(V, -L + N * 0.42), 1e-4, 1.0), 2.8);
+             float rim = pow(max(1e-4, 1.0 - max(0.0, dot(N, V))), 2.2) * clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
              vec3 sssTint = vec3(1.0, 0.66, 0.32);
              gl_FragColor.rgb += coolFill + gl_FragColor.rgb * sssTint * (backLight * 0.48 + rim * 0.34);
            }

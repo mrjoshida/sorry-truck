@@ -58,10 +58,10 @@ function createTwilightEnvScene(): { scene: THREE.Scene; dispose: () => void } {
           : mix(horizon * 0.65, ground, smoothstep(0.0, -0.35, h));
         // Warm golden sunset lobe
         vec3 sunDir = normalize(vec3(0.36, 0.24, -0.90));
-        float sunDot = max(0.0, dot(vDir, sunDir));
+        float sunDot = max(1e-4, dot(vDir, sunDir));
         col += vec3(2.8, 1.55, 0.78) * pow(sunDot, 14.0);
         // Cool twilight cyan rim opposite the sun
-        float oppDot = max(0.0, dot(vDir, -sunDir));
+        float oppDot = max(1e-4, dot(vDir, -sunDir));
         col += vec3(0.25, 0.45, 0.78) * pow(oppDot, 4.0) * 0.65;
         gl_FragColor = vec4(col, 1.0);
       }
@@ -284,7 +284,7 @@ export class SceneRenderer {
           }
 
           // Stylized glowing solar horizon halo + crisp Firewatch solar disc
-          float sunDot = max(0.0, dot(viewDir, sunD));
+          float sunDot = max(1e-4, dot(viewDir, sunD));
           float horizMask = smoothstep(-0.24, 0.06, h) * (1.0 - smoothstep(0.55, 0.95, h));
           col += horizonColor * pow(sunDot, 4.0) * 0.44 * horizMask;
           col += glowColor * pow(sunDot, 22.0) * 0.62 * horizMask;

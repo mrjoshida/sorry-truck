@@ -246,7 +246,7 @@ export function buildSmallEarth(
            );
          }
          float triDetail(vec3 wp, vec3 wn, float scale) {
-           vec3 blend = abs(wn);
+           vec3 blend = max(abs(wn), vec3(1e-4));
            blend = pow(blend, vec3(4.0));
            blend /= max(0.0001, blend.x + blend.y + blend.z);
            float nx = pNoise(wp.yz * scale);

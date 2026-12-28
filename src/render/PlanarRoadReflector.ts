@@ -79,7 +79,7 @@ const WET_PUDDLE_SHADER = {
 
       vec3 viewDir = normalize(cameraPosition - vWorldPos);
       vec3 surfNorm = normalize(vWorldPos);
-      float fresnel = pow(1.0 - max(0.0, dot(viewDir, surfNorm)), mix(2.4, 3.1, uUltra));
+      float fresnel = pow(max(1e-4, 1.0 - max(0.0, dot(viewDir, surfNorm))), mix(2.4, 3.1, uUltra));
       float wetness = mix(dampBase, 1.0, puddleMask);
       float maxAlpha = mix(0.48, 0.54, uUltra);
       float alpha = clamp(edgeFade * wetness * (uOpacity * 0.68 + uOpacity * fresnel * mix(1.1, 1.48, uUltra)), 0.0, maxAlpha);

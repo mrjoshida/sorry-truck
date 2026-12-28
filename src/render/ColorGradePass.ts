@@ -69,7 +69,7 @@ const ColorGradeShader = {
         // NOIR INK: punchy graphic monochrome ink with selective vivid red & neon green pop
         float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
         float ink = smoothstep(0.08, 0.90, luma);
-        ink = mix(ink, pow(ink, 1.18), 0.5);
+        ink = mix(ink, pow(max(1e-4, ink), 1.18), 0.5);
         vec3 mono = vec3(ink * 0.97, ink * 0.98, ink * 1.02);
 
         float redDom = c.r - max(c.g, c.b);
