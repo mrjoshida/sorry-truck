@@ -253,56 +253,81 @@ export function buildSmallEarth(
            float ny = pNoise(wp.xz * scale);
            float nz = pNoise(wp.xy * scale);
            return nx * blend.x + ny * blend.y + nz * blend.z;
+         }
+         float slabSeam(vec2 p) {
+           vec2 f = abs(sin(p * 0.72));
+           return 1.0 - smoothstep(0.0, 0.075, min(f.x, f.y));
+         }
+         float triSlabJoint(vec3 wp, vec3 wn) {
+           vec3 blend = max(abs(wn), vec3(1e-4));
+           blend = pow(blend, vec3(4.0));
+           blend /= max(0.0001, blend.x + blend.y + blend.z);
+           return slabSeam(wp.yz) * blend.x + slabSeam(wp.xz) * blend.y + slabSeam(wp.xy) * blend.z;
          }`,
       )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
+         float pIsAsphalt = 0.0;
+         float pIsConcrete = 0.0;
+         float pIsGrass = 0.0;
+         float pWetPatch = 0.0;
          if (uUltra > 0.5) {
            float dCoarse = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.55);
            float dMed = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 2.4);
            float dFine = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 9.5);
+           // diffuseColor.rgb is linear RGB (colorTex uses SRGBColorSpace)
            vec3 baseC = diffuseColor.rgb;
            float maxC = max(baseC.r, max(baseC.g, baseC.b));
            float minC = min(baseC.r, min(baseC.g, baseC.b));
            float chroma = maxC - minC;
            float luma = dot(baseC, vec3(0.299, 0.587, 0.114));
-           // Detect asphalt (dark neutral) vs grass/foliage ground (greenish) vs concrete/sand
-           float isAsphalt = (1.0 - smoothstep(0.03, 0.085, chroma)) * (1.0 - smoothstep(0.16, 0.34, luma));
-           float isGrass = smoothstep(0.015, 0.06, baseC.g - max(baseC.r, baseC.b) * 0.88);
-           // Crisp asphalt aggregate pebble grit + subtle weathered tar variation
-           float asphaltGrit = ((dFine - 0.5) * 0.16 + (dMed - 0.5) * 0.12) * isAsphalt;
+           pIsGrass = smoothstep(0.004, 0.024, baseC.g - max(baseC.r, baseC.b) * 0.90);
+           // Asphalt (32,37,48 -> linear luma ~0.018, chroma ~0.016); harbor water has chroma >= 0.049
+           pIsAsphalt = (1.0 - smoothstep(0.022, 0.045, chroma)) * (1.0 - smoothstep(0.030, 0.052, luma)) * (1.0 - pIsGrass);
+           // Concrete aprons (66,72,84 -> luma ~0.064) & curbs (114..132 -> luma 0.187..0.266, chroma 0.062..0.102)
+           pIsConcrete = (1.0 - smoothstep(0.075, 0.125, chroma))
+                       * smoothstep(0.042, 0.060, luma)
+                       * (1.0 - smoothstep(0.32, 0.45, luma))
+                       * (1.0 - pIsAsphalt)
+                       * (1.0 - pIsGrass);
+           // Crisp two-scale asphalt aggregate pebble grit + broken damp puddle sheen (cached for roughness pass)
+           pWetPatch = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.42) * 0.55
+                     + triDetail(vPlanetWorldPos, vPlanetWorldNormal, 1.35) * 0.30
+                     + triDetail(vPlanetWorldPos, vPlanetWorldNormal, 3.60) * 0.15;
+           float wetRing = smoothstep(0.48, 0.66, pWetPatch);
+           float asphaltGrit = ((dFine - 0.5) * 0.18 + (dMed - 0.5) * 0.13) * pIsAsphalt;
+           // Triplanar troweled concrete grain + expansion-joint seams (safe on equator aprons)
+           float jointMask = triSlabJoint(vPlanetWorldPos, vPlanetWorldNormal);
+           float concreteDetail = ((dFine - 0.5) * 0.11 + (dMed - 0.5) * 0.09) * pIsConcrete;
            // Lush organic macro meadow patches (moss / olive / warm ochre) without noisy moire
-           float grassDetail = ((dFine - 0.5) * 0.07 + (dMed - 0.5) * 0.12 + (dCoarse - 0.5) * 0.22) * isGrass;
-           // General concrete/sand fine grain
-           float otherGrain = ((dFine - 0.5) * 0.08 + (dMed - 0.5) * 0.08) * (1.0 - max(isAsphalt, isGrass));
-           float micro = 1.0 + asphaltGrit + grassDetail + otherGrain;
+           float grassDetail = ((dFine - 0.5) * 0.07 + (dMed - 0.5) * 0.12 + (dCoarse - 0.5) * 0.22) * pIsGrass;
+           // General sand/earth fine grain
+           float otherGrain = ((dFine - 0.5) * 0.08 + (dMed - 0.5) * 0.08) * max(0.0, 1.0 - max(pIsAsphalt, max(pIsConcrete, pIsGrass)));
+           float micro = 1.0 + asphaltGrit + concreteDetail + grassDetail + otherGrain;
            diffuseColor.rgb = clamp(diffuseColor.rgb * micro, 0.0, 1.0);
+           diffuseColor.rgb *= mix(1.0, 0.86, wetRing * pIsAsphalt);
+           diffuseColor.rgb *= mix(1.0, 0.86, jointMask * pIsConcrete * 0.65);
            // Subtle warm-ochre / deep-moss tonal breakup on grass hills
-           vec3 meadowTint = mix(vec3(0.92, 0.98, 0.90), vec3(1.06, 0.98, 0.86), dCoarse);
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * meadowTint, isGrass * 0.55);
+           vec3 meadowTint = mix(vec3(0.90, 0.98, 0.88), vec3(1.07, 0.98, 0.85), dCoarse);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * meadowTint, pIsGrass * 0.58);
            // Deepen damp asphalt slightly so yellow markings & headlights pop with cinema contrast
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.86, isAsphalt * 0.60);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.84, pIsAsphalt * 0.62);
          }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
          if (uUltra > 0.5) {
-           vec3 baseR = diffuseColor.rgb;
-           float maxR = max(baseR.r, max(baseR.g, baseR.b));
-           float minR = min(baseR.r, min(baseR.g, baseR.b));
-           float lumaR = dot(baseR, vec3(0.299, 0.587, 0.114));
-           float isAsphaltR = (1.0 - smoothstep(0.03, 0.085, maxR - minR)) * (1.0 - smoothstep(0.16, 0.34, lumaR));
-           float isGrassR = smoothstep(0.015, 0.06, baseR.g - max(baseR.r, baseR.b) * 0.88);
-           // Irregular glossy rain puddles & streaks on matte asphalt (dry tarmac 0.86 vs wet mirror streaks 0.08)
-           float pPatch = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.30) * 0.65
-                        + triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.92) * 0.35;
-           float puddle = smoothstep(0.50, 0.68, pPatch);
-           float asphaltRough = mix(0.86, 0.08, puddle);
-           roughnessFactor = mix(roughnessFactor, asphaltRough, isAsphaltR);
-           // Push grass to truly matte velvety turf (0.95) — zero glittery sandpaper specular!
-           roughnessFactor = mix(roughnessFactor, 0.95, isGrassR);
+           // Reuse linear-space surface masks & pWetPatch computed before diffuse mutations
+           float puddle = smoothstep(0.54, 0.78, pWetPatch);
+           float asphaltRough = mix(0.90, 0.18, puddle);
+           roughnessFactor = mix(roughnessFactor, asphaltRough, pIsAsphalt);
+           // Varied dampness sheen across concrete aprons & curbs (dry 0.84 vs damp 0.50)
+           float concreteDamp = smoothstep(0.42, 0.72, pWetPatch);
+           roughnessFactor = mix(roughnessFactor, mix(0.84, 0.50, concreteDamp), pIsConcrete);
+           // Push grass to truly matte velvety turf (0.95) with zero glittery specular
+           roughnessFactor = mix(roughnessFactor, 0.95, pIsGrass);
          }`,
       );
   };
@@ -348,6 +373,7 @@ export function applyPlanetGraphicsQuality(
   mat.bumpScale = isUltra ? 0.14 : 0.26;
   mat.roughness = isUltra ? 0.90 : 0.88;
   mat.metalness = isUltra ? 0.06 : 0.16;
+  mat.envMapIntensity = isUltra ? 0.92 : 1.0;
   const ultraUniforms = mat.userData.ultraUniforms as { uUltra: { value: number } } | undefined;
   if (ultraUniforms) {
     ultraUniforms.uUltra.value = isUltra ? 1.0 : 0.0;

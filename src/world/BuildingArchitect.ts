@@ -860,7 +860,12 @@ interface FacadePbrMaps {
   roughnessMap: THREE.Texture;
 }
 
-/** Generates paired architectural bumpMap (mortar/siding relief + recessed glass) & roughnessMap (glossy windows vs matte walls). */
+function facadeHash(x: number, y: number): number {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+/** Generates paired architectural bumpMap (mortar/siding/concrete relief + recessed glass) & roughnessMap (glossy windows vs varied masonry/timber). */
 function makeFacadePbrMaps(style: BuildingStyle): FacadePbrMaps | null {
   if (typeof document === 'undefined') return null;
   const size = 512;
@@ -881,26 +886,94 @@ function makeFacadePbrMaps(style: BuildingStyle): FacadePbrMaps | null {
   rCtx.fillStyle = style === 'slate' ? '#b8b8b8' : style === 'commercial' ? '#c8c8c8' : '#e2e2e2';
   rCtx.fillRect(0, 0, size, size);
 
-  // Masonry / panel / clapboard surface relief
+  // Masonry / precast concrete / timber clapboard surface relief & deterministic weathering
   if (style === 'brick') {
     const rowH = 16;
     const brickW = 48;
-    bCtx.fillStyle = '#6c6c6c';
     for (let y = 0; y < size; y += rowH) {
+      const rowIdx = Math.floor(y / rowH);
+      const offset = (rowIdx % 2) * (brickW / 2);
+      for (let x = -offset; x < size; x += brickW) {
+        const hVal = facadeHash(x + 17, rowIdx * 7);
+        const bShade = Math.round(196 + hVal * 26);
+        const rShade = Math.round(202 + hVal * 32);
+        bCtx.fillStyle = `rgb(${bShade},${bShade},${bShade})`;
+        bCtx.fillRect(x + 2, y + 2, brickW - 2, rowH - 2);
+        rCtx.fillStyle = `rgb(${rShade},${rShade},${rShade})`;
+        rCtx.fillRect(x + 2, y + 2, brickW - 2, rowH - 2);
+      }
+      bCtx.fillStyle = '#686868';
       bCtx.fillRect(0, y, size, 2);
-      const offset = ((y / rowH) % 2) * (brickW / 2);
+      rCtx.fillStyle = '#f2f2f2';
+      rCtx.fillRect(0, y, size, 2);
       for (let x = -offset; x < size; x += brickW) {
         bCtx.fillRect(x, y, 2, rowH);
+        rCtx.fillRect(x, y, 2, rowH);
       }
     }
+    // Grounded damp stone plinth band along lower 12%
+    bCtx.fillStyle = '#d8d8d8';
+    bCtx.fillRect(0, Math.round(size * 0.88) - 4, size, 5);
+    rCtx.fillStyle = '#a0a0a0';
+    rCtx.fillRect(0, Math.round(size * 0.88), size, Math.round(size * 0.12));
   } else if (style === 'commercial' || style === 'slate') {
-    bCtx.fillStyle = '#7c7c7c';
+    // Precast architectural concrete panels with form-tie dimples & aggregate variation
+    for (let py = 0; py < size; py += 64) {
+      for (let px = 0; px < size; px += 128) {
+        const pHash = facadeHash(px * 0.13, py * 0.17);
+        const bShade = Math.round(188 + pHash * 22);
+        const rShade = Math.round((style === 'slate' ? 168 : 186) + pHash * 36);
+        bCtx.fillStyle = `rgb(${bShade},${bShade},${bShade})`;
+        bCtx.fillRect(px + 2, py + 2, 124, 60);
+        rCtx.fillStyle = `rgb(${rShade},${rShade},${rShade})`;
+        rCtx.fillRect(px + 2, py + 2, 124, 60);
+        // Form-tie dimples
+        bCtx.fillStyle = '#707070';
+        bCtx.fillRect(px + 14, py + 14, 4, 4);
+        bCtx.fillRect(px + 110, py + 14, 4, 4);
+        bCtx.fillRect(px + 14, py + 46, 4, 4);
+        bCtx.fillRect(px + 110, py + 46, 4, 4);
+      }
+    }
+    // Fine concrete aggregate speckle
+    for (let i = 0; i < 600; i++) {
+      const sx = Math.floor(facadeHash(i, 3.1) * size);
+      const sy = Math.floor(facadeHash(i, 9.7) * size);
+      const sp = facadeHash(i, 15.3) > 0.5 ? 216 : 162;
+      bCtx.fillStyle = `rgba(${sp},${sp},${sp},0.35)`;
+      bCtx.fillRect(sx, sy, 2, 2);
+      rCtx.fillStyle = `rgba(${sp},${sp},${sp},0.28)`;
+      rCtx.fillRect(sx, sy, 3, 2);
+    }
+    // Crisp reveal joints & grounded base plinth
+    bCtx.fillStyle = '#6c6c6c';
     for (let y = 0; y < size; y += 64) bCtx.fillRect(0, y, size, 3);
     for (let x = 0; x < size; x += 128) bCtx.fillRect(x, 0, 3, size);
+    rCtx.fillStyle = '#929292';
+    rCtx.fillRect(0, Math.round(size * 0.90), size, Math.round(size * 0.10));
   } else {
-    // House clapboard horizontal bevels
-    bCtx.fillStyle = '#888888';
-    for (let y = 0; y < size - 68; y += 16) bCtx.fillRect(0, y, size, 3);
+    // Timber clapboard siding with grain fibers, per-plank satin variation & stone foundation band
+    for (let y = 0; y < size - 68; y += 16) {
+      const plankIdx = Math.floor(y / 16);
+      const pHash = facadeHash(plankIdx * 1.9, 4.7);
+      const rShade = Math.round(196 + pHash * 42);
+      rCtx.fillStyle = `rgb(${rShade},${rShade},${rShade})`;
+      rCtx.fillRect(0, y, size, 16);
+      // Subtle horizontal timber fiber striations
+      for (let f = 0; f < 3; f++) {
+        const fy = y + 3 + f * 4;
+        const gShade = Math.round(176 + facadeHash(plankIdx, f * 11.3) * 34);
+        bCtx.fillStyle = `rgb(${gShade},${gShade},${gShade})`;
+        bCtx.fillRect(0, fy, size, 1);
+      }
+      bCtx.fillStyle = '#7c7c7c';
+      bCtx.fillRect(0, y, size, 3);
+    }
+    // Foundation contact band (bottom 14%)
+    bCtx.fillStyle = '#d4d4d4';
+    bCtx.fillRect(0, size - 72, size, 4);
+    rCtx.fillStyle = '#a8a8a8';
+    rCtx.fillRect(0, size - 68, size, 68);
   }
 
   // Upper floor windows: raised lintel/sill in bump, deep recessed glass in bump, ultra-glossy glass in roughnessMap
@@ -931,12 +1004,17 @@ function makeFacadePbrMaps(style: BuildingStyle): FacadePbrMaps | null {
       bCtx.fillRect(wx + ww / 2 - 2, wy, 4, wh);
       bCtx.fillRect(wx, wy + wh / 2 - 2, ww, 4);
 
-      // Glossy reflective glass in roughnessMap (low roughness = specular sunset reflection!)
-      rCtx.fillStyle = '#1a1a1a';
+      // Mirror-glossy reflective glass in roughnessMap (low roughness = specular sunset reflection!)
+      rCtx.fillStyle = '#121212';
       rCtx.fillRect(wx, wy, ww, wh);
       rCtx.fillStyle = '#9e9e9e';
       rCtx.fillRect(wx + ww / 2 - 2, wy, 4, wh);
       rCtx.fillRect(wx, wy + wh / 2 - 2, ww, 4);
+      // Subtle vertical rain-streak sheen beneath commercial/slate window sills
+      if (style === 'commercial' || style === 'slate') {
+        rCtx.fillStyle = 'rgba(130,130,130,0.35)';
+        rCtx.fillRect(wx + 4, wy + wh + 10, ww - 8, 16);
+      }
     }
   }
 
@@ -2093,12 +2171,12 @@ export class BuildingArchitect {
     ) => {
       const pbr = isUltra ? this.ultraPbrMaps?.[style] ?? null : null;
       mat.bumpMap = pbr ? pbr.bumpMap : null;
-      mat.bumpScale = pbr ? 0.34 : 0.0;
+      mat.bumpScale = pbr ? 0.38 : 0.0;
       mat.roughnessMap = pbr ? pbr.roughnessMap : null;
       mat.roughness = pbr ? 1.0 : classicRough;
       mat.metalness = isUltra ? Math.min(0.36, classicMetal + 0.14) : classicMetal;
-      mat.envMapIntensity = isUltra ? 2.2 : 1.0;
-      mat.emissiveIntensity = isUltra ? 1.38 : 0.95;
+      mat.envMapIntensity = isUltra ? 1.55 : 1.0;
+      mat.emissiveIntensity = isUltra ? 1.24 : 0.95;
       if (mat.map) {
         mat.map.anisotropy = aniso;
         mat.map.needsUpdate = true;

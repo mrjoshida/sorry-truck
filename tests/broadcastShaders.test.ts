@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   PHOTO_FILTERS,
   getBroadcastLookLabel,
@@ -7,6 +9,18 @@ import {
   nextBroadcastLook,
 } from '../src/ui/PhotoMode';
 import { ColorGradePass } from '../src/render/ColorGradePass';
+
+function assertAscendingSmoothstepLiterals(source: string, label: string): number {
+  const ssMatches = source.matchAll(/smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,/g);
+  let count = 0;
+  for (const match of ssMatches) {
+    count++;
+    expect(Number(match[1]), `${label}: smoothstep(${match[1]}, ${match[2]})`).toBeLessThan(
+      Number(match[2]),
+    );
+  }
+  return count;
+}
 
 describe('Broadcast live look shaders', () => {
   it('cycles through all 7 broadcast looks in order and wraps back to dusk', () => {
@@ -24,7 +38,7 @@ describe('Broadcast live look shaders', () => {
     expect(isValidPhotoFilter('bogus')).toBe(false);
   });
 
-  it('keeps ColorGradePass GLSL shader Metal-safe with clamped pow() and safeRgb()', () => {
+  it('keeps ColorGradePass, SceneRenderer, and PlanetBuilder GLSL shaders Metal-safe', () => {
     const pass = new ColorGradePass();
     const frag = pass.material.fragmentShader;
     expect(frag).toContain('COMIC INK');
@@ -38,5 +52,15 @@ describe('Broadcast live look shaders', () => {
     for (const m of powMatches) {
       expect(m).toContain('max(1e-4');
     }
+
+    // Every smoothstep(a, b, ...) with numeric literal edges must satisfy a < b (no GLSL ES UB)
+    expect(assertAscendingSmoothstepLiterals(frag, 'ColorGradePass')).toBeGreaterThan(0);
+
+    const sceneSrc = readFileSync(join(process.cwd(), 'src/render/SceneRenderer.ts'), 'utf8');
+    const planetSrc = readFileSync(join(process.cwd(), 'src/world/PlanetBuilder.ts'), 'utf8');
+    expect(assertAscendingSmoothstepLiterals(sceneSrc, 'SceneRenderer')).toBeGreaterThan(0);
+    expect(assertAscendingSmoothstepLiterals(planetSrc, 'PlanetBuilder')).toBeGreaterThan(0);
+    expect(planetSrc).toContain('triSlabJoint');
+    expect(planetSrc).toContain('pIsConcrete');
   });
 });

@@ -1273,7 +1273,7 @@ export class TreeForest {
              float NdotV = clamp(dot(N, V), 0.0, 1.0);
              // Wrapped twilight sky bounce on shadowed pine faces so trees never crush to black cutouts
              float shadowSide = 1.0 - max(0.0, dot(N, L));
-             vec3 coolFill = vec3(0.065, 0.115, 0.165) * shadowSide;
+             vec3 coolFill = vec3(0.018, 0.042, 0.062) * shadowSide;
              // Golden-hour subsurface translucency + warm rim light on outer sunlit leaves
              float backLight = pow(max(1e-4, clamp(dot(V, -L + N * 0.42), 0.0, 1.0)), 2.8);
              float rim = pow(max(1e-4, 1.0 - NdotV), 2.2) * clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
