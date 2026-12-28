@@ -160,9 +160,13 @@ export class SorryTruck {
   private altVel = 0;
   private airborneTime = 0;
 
-  // Shockwave visual ring triggered on SPACE ("I'M SORRRY!")
+  // Layered comic sonic-boom shockwave triggered on ready SPACE blast (Layer 0 only)
   private readonly shockwaveRing: THREE.Mesh;
+  private readonly shockwaveRingMat: THREE.ShaderMaterial;
+  private readonly shockwaveEcho: THREE.Mesh;
+  private readonly shockwaveEchoMat: THREE.ShaderMaterial;
   private shockwaveAge = 99;
+  private shockwaveRadiusScale = 1.0;
 
   // Spherical arcade physics state (rock-solid over poles, zero upside-down softlocks!)
   private pos = surfacePoint(0, 0, 0);
@@ -189,20 +193,88 @@ export class SorryTruck {
     this.group.name = 'SorryTruckPlayer';
     scene.add(this.group);
 
-    // Expanding comic neon-green/red apology shockwave ring around cab
-    const ringGeo = new THREE.RingGeometry(1.8, 2.5, 36);
+    // Layered comic supersonic soundwave blast (ground shock wave + vertical pressure collar, Layer 0 only)
+    const ringGeo = new THREE.RingGeometry(0.16, 1.0, 48);
     ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x39ff14,
+    this.shockwaveRingMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0x39ff14) },
+        uProgress: { value: 0 },
+        uOpacity: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vPos;
+        void main() {
+          vPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uProgress;
+        uniform float uOpacity;
+        varying vec3 vPos;
+        void main() {
+          float r = length(vPos.xz);
+          float ang = atan(vPos.z, vPos.x);
+          float leading = smoothstep(0.84, 0.96, r) * (1.0 - smoothstep(0.965, 1.0, r));
+          float body = smoothstep(0.32, 0.88, r) * (1.0 - smoothstep(0.95, 1.0, r));
+          float s = max(0.0, 0.5 + 0.5 * sin(ang * 24.0 + uProgress * 6.0));
+          float spokes = 0.55 + 0.45 * (s * s * s);
+          float band = body * spokes * 0.65 + leading * 1.15;
+          float alpha = clamp(band * uOpacity, 0.0, 1.0);
+          if (alpha <= 0.008) discard;
+          vec3 col = mix(uColor, vec3(1.0, 1.0, 1.0), clamp(leading * 0.92, 0.0, 1.0));
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0,
-      toneMapped: false,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
     });
-    this.shockwaveRing = new THREE.Mesh(ringGeo, ringMat);
-    this.shockwaveRing.position.y = 0.6;
+    this.shockwaveRing = new THREE.Mesh(ringGeo, this.shockwaveRingMat);
+    this.shockwaveRing.position.y = 0.55;
+    this.shockwaveRing.visible = false;
     this.group.add(this.shockwaveRing);
+
+    const echoGeo = new THREE.CylinderGeometry(0.96, 1.0, 0.85, 40, 1, true);
+    this.shockwaveEchoMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0x39ff14) },
+        uOpacity: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float rim = pow(max(1e-4, 1.0 - abs(vUv.y - 0.5) * 2.0), 1.35);
+          float crest = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.65, 1.0, vUv.y));
+          float alpha = clamp((rim * 0.55 + crest * 0.28) * uOpacity, 0.0, 1.0);
+          if (alpha <= 0.008) discard;
+          vec3 col = mix(uColor, vec3(1.0), rim * 0.55);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      side: THREE.DoubleSide,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    this.shockwaveEcho = new THREE.Mesh(echoGeo, this.shockwaveEchoMat);
+    this.shockwaveEcho.position.y = 1.05;
+    this.shockwaveEcho.visible = false;
+    this.group.add(this.shockwaveEcho);
 
     this.jobKitsGroup.name = 'JobFormKits';
     this.jobKitsGroup.scale.setScalar(0.95);
@@ -678,8 +750,9 @@ export class SorryTruck {
     if (activeModel) {
       this.bindActiveModelNodes(activeModel);
     }
-    const ringMat = this.shockwaveRing.material as THREE.MeshBasicMaterial;
-    ringMat.color.setHex(variant === 'pit-viper' ? 0xff2bd6 : 0x39ff14);
+    const defaultBlastHex = variant === 'pit-viper' ? 0xff2bd6 : 0x39ff14;
+    this.shockwaveRingMat.uniforms.uColor.value.setHex(defaultBlastHex);
+    this.shockwaveEchoMat.uniforms.uColor.value.setHex(defaultBlastHex);
 
     // Sync current visual state onto the newly active rig
     if (this.damageStage1) this.damageStage1.visible = this.currentHealth01 < 0.70 || this.bustedPoseActive;
@@ -735,6 +808,11 @@ export class SorryTruck {
     this.steerVisualAngle = 0;
     this.extraSpinYawRad = 0;
     this.shockwaveAge = 99;
+    this.shockwaveRadiusScale = 1.0;
+    this.shockwaveRing.visible = false;
+    this.shockwaveEcho.visible = false;
+    this.shockwaveRingMat.uniforms.uOpacity.value = 0;
+    this.shockwaveEchoMat.uniforms.uOpacity.value = 0;
     this.winceTimer = 0;
     this.winceSeverity = 0;
     this.backfireTimer = 0;
@@ -765,12 +843,26 @@ export class SorryTruck {
     this.syncTransform();
   }
 
-  triggerApologyVisual(): void {
+  triggerApologyVisual(radiusScale = 1.0, colorHex?: number): void {
     this.shockwaveAge = 0;
+    this.shockwaveRadiusScale = THREE.MathUtils.clamp(radiusScale, 0.7, 2.2);
+    const hex = colorHex ?? (this.activeVariant === 'pit-viper' ? 0xff2bd6 : 0x39ff14);
+    this.shockwaveRingMat.uniforms.uColor.value.setHex(hex);
+    this.shockwaveEchoMat.uniforms.uColor.value.setHex(hex);
+    this.shockwaveRingMat.uniforms.uProgress.value = 0;
+    this.shockwaveRingMat.uniforms.uOpacity.value = 0.95;
+    this.shockwaveEchoMat.uniforms.uOpacity.value = 0;
+    this.shockwaveRing.scale.set(2.2, 1, 2.2);
+    this.shockwaveRing.visible = true;
+    this.shockwaveEcho.visible = false;
     // Tiny comedic adrenaline burst forward!
     if (!this.bustedPoseActive && this.speed > 4) {
       this.velocity.addScaledVector(this.forward, 3.5);
     }
+  }
+
+  isShockwaveActive(): boolean {
+    return this.shockwaveRing.visible || this.shockwaveEcho.visible;
   }
 
   /** Burst bright orange/yellow (or Tier-2 cyan-blue afterburner) flames + sparks out of both chrome stacks! */
@@ -1067,15 +1159,40 @@ export class SorryTruck {
 
     this.setSunglassesHealth(this.bustedPoseActive ? 0.10 : this.currentHealth01);
 
-    // Animate apology shockwave ring
-    if (this.shockwaveAge < 0.65) {
+    // Animate layered comic sonic-boom apology shockwave (matches real blast reach!)
+    if (this.shockwaveAge < 0.68) {
       this.shockwaveAge += dt;
-      const t = Math.min(1, this.shockwaveAge / 0.65);
-      const scale = 1 + t * 7.5;
-      this.shockwaveRing.scale.set(scale, scale, scale);
-      (this.shockwaveRing.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+      const targetR = 24.0 * this.shockwaveRadiusScale;
+      const t = Math.min(1, this.shockwaveAge / 0.58);
+      if (t < 1) {
+        const ease = 1 - Math.pow(1 - t, 3);
+        const radius = 2.2 + ease * (targetR - 2.2);
+        this.shockwaveRing.visible = true;
+        this.shockwaveRing.scale.set(radius, 1, radius);
+        this.shockwaveRingMat.uniforms.uProgress.value = t;
+        this.shockwaveRingMat.uniforms.uOpacity.value = (1 - t * t) * 0.95;
+      } else {
+        this.shockwaveRing.visible = false;
+        this.shockwaveRingMat.uniforms.uOpacity.value = 0;
+      }
+
+      const echoAge = this.shockwaveAge - 0.07;
+      if (echoAge >= 0 && echoAge < 0.58) {
+        const te = Math.min(1, echoAge / 0.58);
+        const easeE = 1 - Math.pow(1 - te, 2.6);
+        const echoR = 2.0 + easeE * (targetR * 0.88 - 2.0);
+        this.shockwaveEcho.visible = true;
+        this.shockwaveEcho.scale.set(echoR, 1 + (1 - te) * 1.4, echoR);
+        this.shockwaveEchoMat.uniforms.uOpacity.value = (1 - te) * 0.72;
+      } else {
+        this.shockwaveEcho.visible = false;
+        this.shockwaveEchoMat.uniforms.uOpacity.value = 0;
+      }
     } else {
-      (this.shockwaveRing.material as THREE.MeshBasicMaterial).opacity = 0;
+      this.shockwaveRing.visible = false;
+      this.shockwaveEcho.visible = false;
+      this.shockwaveRingMat.uniforms.uOpacity.value = 0;
+      this.shockwaveEchoMat.uniforms.uOpacity.value = 0;
     }
 
     const up = this.pos.clone().normalize();
@@ -1446,6 +1563,8 @@ export class SorryTruck {
     if (this.wheelPivotFR) this.wheelPivotFR.rotation.y = this.steerVisualAngle;
     for (const w of this.wheelNodes) w.rotation.x = -this.wheelSpin;
 
+    this.shockwaveRing.visible = false;
+    this.shockwaveEcho.visible = false;
     this.setJawOpen(pose.jawOpen);
     this.setSunglassesHealth(pose.health01);
     this.syncTransform(false);
@@ -1487,6 +1606,9 @@ export class SorryTruck {
     for (const w of this.wheelNodes) w.rotation.x = -this.wheelSpin;
 
     this.setSunglassesHealth(saved.bustedPoseActive ? 0.1 : saved.currentHealth01);
+    this.shockwaveRing.visible = !saved.bustedPoseActive && this.shockwaveAge < 0.58;
+    const echoAge = this.shockwaveAge - 0.07;
+    this.shockwaveEcho.visible = !saved.bustedPoseActive && echoAge >= 0 && echoAge < 0.58;
     this.syncTransform(saved.bustedPoseActive);
   }
 }

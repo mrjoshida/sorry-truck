@@ -1107,13 +1107,28 @@ async function bootstrap(): Promise<void> {
     if (!isBusted && powerupManager.consumeAutoPulse()) {
       const apPos = truck.getPosition();
       const apUp = apPos.clone().normalize();
-      truck.triggerApologyVisual();
+      const blueAfterburner = jobForms.hasBlueAfterburner();
+      const blastColor = blueAfterburner
+        ? 0x38bdf8
+        : fuelRunnerActive
+          ? 0xff7a12
+          : truck.getVariant() === 'pit-viper'
+            ? 0xff2bd6
+            : 0x39ff14;
+      const blastRadius = 26 * apologyRadiusScale;
+      truck.triggerApologyVisual(apologyRadiusScale, blastColor);
+      particles.emitApologyWave(apPos, apUp, blastRadius, blastColor);
       audio.playShockwaveSfx();
       bystanders.scatterFrom(apPos, 32 * apologyRadiusScale);
+      const secondaryOrigin = loggingTrailer.isAttached()
+        ? loggingTrailer.getCenterPosition(tmpTrailerCenter)
+        : undefined;
       const { pushed, spikeDisarmed } = police.applyApologyShockwave(
         apPos,
-        21 * apologyRadiusScale,
+        blastRadius,
         fuelRunnerActive,
+        secondaryOrigin,
+        particles,
       );
       if (pushed > 0) {
         chaseCam.addShake(0.38);
@@ -1137,7 +1152,7 @@ async function bootstrap(): Promise<void> {
       triggerHaptic(22);
       truck.triggerHornBounce();
       bystanders.scatterFrom(hornPos, 38);
-      police.applyApologyShockwave(hornPos, 11);
+      police.applyHornStartle(hornPos, 11);
       newsTicker.pushEvent('horn', state.getSnapshot().hornHonks);
       juice.spawnPopup(hornPos.clone().addScaledVector(hornUp, 4.0), 'HONK!!', '#facc15');
     }
@@ -1174,22 +1189,23 @@ async function bootstrap(): Promise<void> {
       const apPos = truck.getPosition();
       const apUp = apPos.clone().normalize();
       const blueAfterburner = jobForms.hasBlueAfterburner();
-      truck.triggerApologyVisual();
-      truck.triggerBackfire(particles, fuelRunnerActive, blueAfterburner);
-      juice.triggerBoostLines(1.0);
       audio.playApology(res.tier, true);
-      if (res.politeBonus > 0) {
-        juice.spawnPopup(
-          apPos.clone().addScaledVector(apUp, 4.4),
-          `+$${res.politeBonus.toLocaleString()} POLITE!`,
-          '#4ade80',
-        );
-      } else {
-        juice.spawnPopup(apPos.clone().addScaledVector(apUp, 4.2), "I'M SORRRY!", '#f7f3e3');
-      }
-      recentApologyBurstTimer = 0.45;
+
       if (res.shockwaveFired) {
+        const blastColor = blueAfterburner
+          ? 0x38bdf8
+          : fuelRunnerActive
+            ? 0xff7a12
+            : truck.getVariant() === 'pit-viper'
+              ? 0xff2bd6
+              : 0x39ff14;
+        const blastRadius = 26 * apologyRadiusScale;
+        truck.triggerApologyVisual(apologyRadiusScale, blastColor);
+        truck.triggerBackfire(particles, fuelRunnerActive, blueAfterburner);
+        particles.emitApologyWave(apPos, apUp, blastRadius, blastColor);
+        juice.triggerBoostLines(1.0);
         audio.playShockwaveSfx();
+        recentApologyBurstTimer = 0.45;
         if (blueAfterburner) {
           particles.emitElectricArc(apPos.clone().addScaledVector(apUp, 1.8), apUp, 24);
         }
@@ -1204,18 +1220,50 @@ async function bootstrap(): Promise<void> {
         } else {
           bystanders.scatterFrom(apPos, 32 * apologyRadiusScale);
         }
+        const secondaryOrigin = loggingTrailer.isAttached()
+          ? loggingTrailer.getCenterPosition(tmpTrailerCenter)
+          : undefined;
         const { pushed, spikeDisarmed } = police.applyApologyShockwave(
           apPos,
-          21 * apologyRadiusScale,
+          blastRadius,
           fuelRunnerActive,
+          secondaryOrigin,
+          particles,
         );
+        if (res.politeBonus > 0) {
+          juice.spawnPopup(
+            apPos.clone().addScaledVector(apUp, 4.4),
+            `+$${res.politeBonus.toLocaleString()} POLITE!`,
+            '#4ade80',
+          );
+        } else if (pushed > 0) {
+          juice.spawnPopup(
+            apPos.clone().addScaledVector(apUp, 4.2),
+            `SORRY BLAST! x${pushed}`,
+            blueAfterburner ? '#7dd3fc' : fuelRunnerActive ? '#fb923c' : '#f7f3e3',
+          );
+        } else {
+          juice.spawnPopup(apPos.clone().addScaledVector(apUp, 4.2), "I'M SORRRY!", '#f7f3e3');
+        }
         if (pushed > 0) {
-          chaseCam.addShake(0.45);
+          chaseCam.addShake(0.48);
           impactFlash = Math.max(impactFlash, 0.55);
           recordMissionEvent('apology_blast', pushed);
         }
         for (let s = 0; s < spikeDisarmed; s++) {
           state.registerSpikeDisarmed(scoreMult);
+        }
+      } else {
+        // Cooldown yell only: honest visual feedback (no fake shockwave ring when pushback is recharging).
+        truck.triggerHornBounce();
+        if (res.politeBonus > 0) {
+          juice.spawnPopup(
+            apPos.clone().addScaledVector(apUp, 4.4),
+            `+$${res.politeBonus.toLocaleString()} POLITE!`,
+            '#4ade80',
+          );
+        } else {
+          juice.spawnPopup(apPos.clone().addScaledVector(apUp, 4.0), 'SORRY! (RECHARGING)', '#cbd5e1');
         }
       }
     }

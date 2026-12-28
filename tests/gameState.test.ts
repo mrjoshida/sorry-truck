@@ -23,7 +23,7 @@ describe('GameState (Scoring, Polite Destruction, Wanted Stars, Vocal Arc, BUSTE
     expect(gs.getSnapshot().combo).toBeLessThanOrEqual(10);
   });
 
-  it('grants Polite Destruction +50% bonus when yelling I\'M SORRRY within 2.5s of a smash and enforces 4s shockwave cooldown', () => {
+  it('grants Polite Destruction +50% bonus when yelling I\'M SORRRY within 2.5s of a smash and enforces 2.8s shockwave cooldown', () => {
     const gs = new GameState();
     gs.startRun();
     gs.registerSmash(10000, 'CRUISER');
@@ -34,13 +34,17 @@ describe('GameState (Scoring, Polite Destruction, Wanted Stars, Vocal Arc, BUSTE
     expect(gs.getSnapshot().apologiesOwed).toBe(15000);
     expect(gs.getSnapshot().apologiesYelled).toBe(1);
 
-    // Immediate second press still yells/animates jaw, but shockwave is on 4s cooldown and cannot double-claim polite bonus
+    // Immediate second press still yells/animates jaw, but shockwave is on 2.8s cooldown and cannot double-claim polite bonus
     const ap2 = gs.triggerApology();
     expect(ap2.shockwaveFired).toBe(false);
     expect(ap2.politeBonus).toBe(0);
 
-    // After 4.1s cooldown resets shockwave
-    gs.update(4.1, 20, 0);
+    // Still on cooldown at 2.0s
+    gs.update(2.0, 20, 0);
+    expect(gs.triggerApology().shockwaveFired).toBe(false);
+
+    // After 2.9s total cooldown resets shockwave
+    gs.update(0.9, 20, 0);
     const ap3 = gs.triggerApology();
     expect(ap3.shockwaveFired).toBe(true);
   });

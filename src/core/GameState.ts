@@ -32,7 +32,7 @@ export interface GameSnapshot {
 const STAR_THRESHOLDS = [1000, 15000, 50000, 125000, 250000];
 const COMBO_WINDOW = 3.5;
 const POLITE_WINDOW = 2.5;
-const SHOCKWAVE_COOLDOWN = 4.0;
+const SHOCKWAVE_COOLDOWN = 2.8;
 const BOXED_IN_LIMIT = 3.0;
 
 export class GameState {

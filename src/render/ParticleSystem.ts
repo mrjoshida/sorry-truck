@@ -219,6 +219,7 @@ export class ParticleSystem {
   private readonly _right = new THREE.Vector3();
   private readonly _tmp = new THREE.Vector3();
   private readonly _dir = new THREE.Vector3();
+  private readonly _spawn = new THREE.Vector3();
 
   // Lightweight winter sleet/snow flakes orbiting near the player
   private readonly sleetCount = 150;
@@ -351,6 +352,78 @@ export class ParticleSystem {
       const radial = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
       const vel = radial.multiplyScalar(5 + Math.random() * 4).addScaledVector(upDir, 5 + Math.random() * 6);
       this.glowPool.spawn(origin, vel, 0.45 + Math.random() * 0.3, 1.15, 0.2, i % 2 === 0 ? 0x39ff14 : 0x5eead4, 0.2, 0.92);
+    }
+  }
+
+  /** Radial sonic-boom spark & ground dust ring for apology blasts (zero extra draw calls). */
+  emitApologyWave(
+    origin: THREE.Vector3,
+    upDir: THREE.Vector3,
+    radius: number,
+    colorHex: number,
+  ): void {
+    if (Math.abs(upDir.y) < 0.9) this._right.set(0, 1, 0);
+    else this._right.set(1, 0, 0);
+    this._right.cross(upDir).normalize();
+    this._tmp.crossVectors(upDir, this._right).normalize();
+
+    const sparkSpeed = Math.max(16, radius * 1.15);
+    const sparkCount = 26;
+    for (let i = 0; i < sparkCount; i++) {
+      const ang = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.24;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const radialOff = 0.8 + Math.random() * 1.6;
+      this._dir
+        .copy(this._right)
+        .multiplyScalar(ca)
+        .addScaledVector(this._tmp, sa);
+      this._spawn
+        .copy(origin)
+        .addScaledVector(this._dir, radialOff)
+        .addScaledVector(upDir, 0.7 + Math.random() * 0.45);
+      this._dir
+        .multiplyScalar(sparkSpeed * (0.72 + Math.random() * 0.66))
+        .addScaledVector(upDir, 1.8 + Math.random() * 2.8);
+      this.glowPool.spawn(
+        this._spawn,
+        this._dir,
+        0.30 + Math.random() * 0.16,
+        0.55 + Math.random() * 0.50,
+        0.14,
+        i % 2 === 0 ? colorHex : 0xffffff,
+        0.15,
+        0.96,
+      );
+    }
+
+    const dustCount = 14;
+    for (let i = 0; i < dustCount; i++) {
+      const ang = ((i + 0.5) / dustCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.24;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const radialOff = 0.8 + Math.random() * 1.6;
+      this._dir
+        .copy(this._right)
+        .multiplyScalar(ca)
+        .addScaledVector(this._tmp, sa);
+      this._spawn
+        .copy(origin)
+        .addScaledVector(this._dir, radialOff)
+        .addScaledVector(upDir, 0.35 + Math.random() * 0.2);
+      this._dir
+        .multiplyScalar(sparkSpeed * (0.58 + Math.random() * 0.42))
+        .addScaledVector(upDir, 1.1 + Math.random() * 1.6);
+      this.smokePool.spawn(
+        this._spawn,
+        this._dir,
+        0.44 + Math.random() * 0.22,
+        0.8 + Math.random() * 0.5,
+        2.6 + Math.random() * 0.6,
+        0xdbeafe,
+        -0.08,
+        0.42,
+      );
     }
   }
 

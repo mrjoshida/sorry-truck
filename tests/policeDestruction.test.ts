@@ -304,4 +304,84 @@ describe('PoliceDirector physical collisions & destruction', () => {
     expect(second.trailerDamage).toBe(0);
     expect(second.copsBounced).toBe(0);
   });
+
+  it('reverses charging 5-star cruisers on apology shockwave, pops close-range units, and blasts around secondary trailer origin', () => {
+    const truckPos = new THREE.Vector3(0, PLANET_RADIUS, 0);
+    const truckFwd = new THREE.Vector3(0, 0, -1);
+    const particles = makeParticles();
+
+    // 1. Cruiser charging straight at truck at 38 m/s gets fully reversed and pushed far back over 0.5s
+    const chargePos = new THREE.Vector3(0, PLANET_RADIUS, 12).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: chargeDir, internal: chargeInt } = makeDirectorWithUnit(
+      chargePos,
+      new THREE.Vector3(0, 0, -38),
+    );
+    const blastRes = chargeDir.applyApologyShockwave(truckPos, 22, false, undefined, particles);
+    expect(blastRes.pushed).toBe(1);
+    expect((chargeInt.units[0].vel as THREE.Vector3).z).toBeGreaterThan(20);
+    expect(chargeInt.units[0].stunTimer).toBeGreaterThanOrEqual(1.3);
+    for (let i = 0; i < 30; i++) {
+      chargeDir.update(1 / 60, truckPos, truckFwd, new THREE.Vector3(), 5, false, particles);
+    }
+    expect((chargeInt.units[0].pos as THREE.Vector3).z).toBeGreaterThan(20);
+
+    // 2. Close-range cruiser (6m) gets immediate positional pop outward
+    const closePos = new THREE.Vector3(0, PLANET_RADIUS, 6).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: closeDir, internal: closeInt } = makeDirectorWithUnit(
+      closePos,
+      new THREE.Vector3(0, 0, -20),
+    );
+    const distBefore = (closeInt.units[0].pos as THREE.Vector3).distanceTo(truckPos);
+    closeDir.applyApologyShockwave(truckPos, 22, false, undefined, particles);
+    const distAfter = (closeInt.units[0].pos as THREE.Vector3).distanceTo(truckPos);
+    expect(distAfter).toBeGreaterThan(distBefore + 0.5);
+
+    // 3. Cruiser closer to secondaryOrigin (trailer center 8m behind truck) is blasted away from trailer
+    const trailerPos = new THREE.Vector3(0, PLANET_RADIUS, 8).normalize().multiplyScalar(PLANET_RADIUS);
+    const behindTrailerPos = new THREE.Vector3(0, PLANET_RADIUS, 24).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: secDir, internal: secInt } = makeDirectorWithUnit(
+      behindTrailerPos,
+      new THREE.Vector3(0, 0, -30),
+    );
+    const secRes = secDir.applyApologyShockwave(truckPos, 26, false, trailerPos, particles);
+    expect(secRes.pushed).toBe(1);
+    expect((secInt.units[0].vel as THREE.Vector3).z).toBeGreaterThan(15);
+
+    // 4. Outer-perimeter cruiser (29m, inside 26 * 1.32 = 34.3m) is startled outward instead of immediately swarming
+    const outerPos = new THREE.Vector3(0, PLANET_RADIUS, 29).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: outerDir, internal: outerInt } = makeDirectorWithUnit(
+      outerPos,
+      new THREE.Vector3(0, 0, -34),
+    );
+    const outerRes = outerDir.applyApologyShockwave(truckPos, 26, false, undefined, particles);
+    expect(outerRes.pushed).toBe(0);
+    expect((outerInt.units[0].vel as THREE.Vector3).z).toBeGreaterThan(10);
+    expect(outerInt.units[0].stunTimer).toBeGreaterThanOrEqual(0.7);
+
+    // 5. Cruiser flanking near the hitch blasts cleanly laterally away (never forward into the cab)
+    const hitchTrailerPos = new THREE.Vector3(0, PLANET_RADIUS, 6.6).normalize().multiplyScalar(PLANET_RADIUS);
+    const hitchFlankPos = new THREE.Vector3(2.0, PLANET_RADIUS, 4.0).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: hitchDir, internal: hitchInt } = makeDirectorWithUnit(
+      hitchFlankPos,
+      new THREE.Vector3(-12, 0, 0),
+    );
+    const hitchRes = hitchDir.applyApologyShockwave(truckPos, 26, false, hitchTrailerPos, particles);
+    expect(hitchRes.pushed).toBe(1);
+    const hv = hitchInt.units[0].vel as THREE.Vector3;
+    expect(hv.x).toBeGreaterThan(25);
+    expect(Math.abs(hv.z)).toBeLessThan(2.5);
+
+    // 6. Lightweight air-horn startle stays gentle and never disarms spike strips
+    const hornPos = new THREE.Vector3(0, PLANET_RADIUS, 8).normalize().multiplyScalar(PLANET_RADIUS);
+    const { director: hornDir, scene: hornScene, internal: hornInt } = makeDirectorWithUnit(
+      hornPos,
+      new THREE.Vector3(0, 0, -20),
+    );
+    const hornSpike = new THREE.Group();
+    hornScene.add(hornSpike);
+    hornInt.spikeStrips.push({ mesh: hornSpike, pos: hornPos.clone(), age: 1.0 });
+    expect(hornDir.applyHornStartle(truckPos, 11)).toBe(1);
+    expect(hornInt.units[0].stunTimer).toBeCloseTo(0.3, 3);
+    expect(hornInt.spikeStrips.length).toBe(1);
+  });
 });
