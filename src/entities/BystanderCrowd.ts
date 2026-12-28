@@ -676,4 +676,24 @@ export class BystanderCrowd {
   private _cupScaleHidden(idx: number): void {
     this.cupMesh.setMatrixAt(idx, this._zeroMat);
   }
+
+  reset(): void {
+    for (const a of this.agents) {
+      a.pos.copy(a.homePos);
+      a.forward.copy(a.homeForward);
+      a.behavior = a.strollSpeed > 0 ? 'stroll' : a.archetype === 'filmer' || a.archetype === 'news_crew' ? 'film' : 'idle';
+      a.panicTimer = 0;
+      a.reactTimer = 0;
+      a.appeasedCooldown = 0;
+      a.diveCooldown = 0;
+      a.flashTimer = 0;
+      a.cupLaunched = false;
+    }
+    for (let i = 0; i < this.cups.length; i++) {
+      this.cups[i].active = false;
+      this._cupScaleHidden(i);
+    }
+    this.nextCupIdx = 0;
+    this.cupMesh.instanceMatrix.needsUpdate = true;
+  }
 }

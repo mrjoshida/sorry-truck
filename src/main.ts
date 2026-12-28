@@ -18,31 +18,7 @@ import {
 } from './core/GraphicsQuality';
 import { PropPhysicsPool } from './world/PropPhysicsPool';
 import { populateSmallEarth } from './world/DistrictSpawner';
-import { CanopyCollapse } from './world/CanopyCollapse';
-import {
-  WATER_TOWER_FLOOD_PUSH_RADIUS_M,
-  WATER_TOWER_FLOOD_WRECK_RADIUS_M,
-  WaterTowerCollapse,
-} from './world/WaterTowerCollapse';
-import {
-  BILLBOARD_CRUSH_OFFSET_M,
-  BILLBOARD_CRUSH_RADIUS_M,
-  BRIDGE_CRUSH_RADIUS_M,
-  BRIDGE_HAZARD_RADIUS_M,
-  BillboardDrop,
-  BridgeGantryCollapse,
-  CONTAINER_STACK_CRUSH_RADIUS_M,
-  ContainerStackRamp,
-  LIGHTHOUSE_CHOPPER_DAZZLE_S,
-  LIGHTHOUSE_FLASH_BLIND_RADIUS_M,
-  LIGHTHOUSE_FLASH_WRECK_RADIUS_M,
-  LighthouseCollapse,
-  SILO_DUST_RADIUS_M,
-  SILO_STUN_DURATION_S,
-  SiloDustBurst,
-} from './world/WorldSetpieces';
-import { surfaceTransformMatrix } from './world/PlanetMath';
-import { evaluateDirectionalRamp, getCanopyRampDirection } from './world/RampPhysics';
+import { evaluateDirectionalRamp } from './world/RampPhysics';
 import { PowerupSystem } from './world/PowerupSystem';
 import { HighwayGuardrails } from './world/HighwayGuardrails';
 import { BreakableDebrisPool } from './world/BreakableDebrisPool';
@@ -69,9 +45,9 @@ import {
 } from './entities/CivilianTraffic';
 import { NewsChopper } from './entities/NewsChopper';
 import { GameState } from './core/GameState';
-import { JobFormManager, type JobFormId } from './core/JobFormManager';
+import { JobFormManager } from './core/JobFormManager';
 import { HighlightRecorder } from './core/HighlightRecorder';
-import { TruckDamageModel, type HeadlightState, type WheelId } from './core/TruckDamageModel';
+import { TruckDamageModel } from './core/TruckDamageModel';
 import { BUILD_ID, VersionWatcher } from './core/BuildVersion';
 import { InputManager } from './core/InputManager';
 import { MissionDirector, type MissionEventType } from './core/MissionDirector';
@@ -84,7 +60,6 @@ import {
   PhotoMode,
   filterToIndex,
   getBroadcastLookLabel,
-  isValidPhotoFilter,
   loadSavedBroadcastLook,
   nextBroadcastLook,
   saveBroadcastLook,
@@ -94,6 +69,8 @@ import { TouchControls } from './ui/TouchControls';
 import { LeaderboardModal } from './ui/LeaderboardModal';
 import { saveCitationPostcard } from './ui/TicketPostcard';
 import { exportHighlightGif } from './render/HighlightGifExporter';
+import { SetpieceController } from './game/SetpieceController';
+import { registerDebugBridge } from './game/DebugBridge';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -164,20 +141,7 @@ async function bootstrap(): Promise<void> {
   const jobForms = new JobFormManager();
   const police = new PoliceDirector(renderer.scene);
   const traffic = new CivilianTraffic(renderer.scene, sharedVehicleKit);
-  const canopyCollapse = new CanopyCollapse(4);
-  const waterTowerCollapse = new WaterTowerCollapse();
-  const bridgeGantryCollapse = new BridgeGantryCollapse();
-  const lighthouseCollapse = new LighthouseCollapse();
-  const siloBursts = worldHandle.getSiloRigs().map(() => new SiloDustBurst());
-  const billboardDrops = worldHandle.getBillboardRigs().map(() => new BillboardDrop());
-  const containerRamps = worldHandle.getContainerStackRigs().map(() => new ContainerStackRamp());
-  const tmpSetpieceMatA = new THREE.Matrix4();
-  const tmpSetpieceMatB = new THREE.Matrix4();
-  const tmpSetpiecePos = new THREE.Vector3();
-  const tmpSetpieceQuat = new THREE.Quaternion();
-  const tmpSetpieceEuler = new THREE.Euler();
-  const tmpSetpieceScale = new THREE.Vector3(1, 1, 1);
-  const containerDirtyLast = containerRamps.map(() => false);
+  let setpieces: SetpieceController | null = null;
   const stuntTracker = new StuntTracker();
   const powerupManager = new PowerupManager();
   const powerupSystem = new PowerupSystem(renderer.scene);
@@ -329,84 +293,16 @@ async function bootstrap(): Promise<void> {
     props.resetAll();
     worldHandle.treeForest.resetAll();
     worldHandle.buildingArchitect.resetAll();
-    canopyCollapse.reset();
-    waterTowerCollapse.reset();
-    bridgeGantryCollapse.reset();
-    lighthouseCollapse.reset();
-    for (const s of siloBursts) s.reset();
-    for (const b of billboardDrops) b.reset();
-    for (const c of containerRamps) c.reset();
-    containerDirtyLast.fill(false);
+    setpieces?.reset();
+    particles.clear();
+    traffic.reset();
+    bystanders.reset();
     stuntTracker.reset();
     powerupManager.reset();
     powerupSystem.reset();
     guardrails.reset();
     duskPools.reset();
     missions.reset();
-    const canopyRigOnReset = worldHandle.getCanopyRig();
-    if (canopyRigOnReset) {
-      canopyRigOnReset.roofPivot.position.y = canopyRigOnReset.restRoofY;
-      canopyRigOnReset.roofPivot.rotation.z = 0;
-      canopyRigOnReset.rampCooldown = 0;
-    }
-    const wtRigOnReset = worldHandle.getWaterTowerRig();
-    if (wtRigOnReset) {
-      wtRigOnReset.pivot.rotation.x = 0;
-      wtRigOnReset.fallAxisGroup.rotation.y = 0;
-      wtRigOnReset.floodRing.visible = false;
-      wtRigOnReset.puddleMesh.visible = false;
-      wtRigOnReset.collider.demolished = false;
-      wtRigOnReset.rapierCollider.setEnabled(true);
-      wtRigOnReset.fallDir.copy(wtRigOnReset.forward);
-      wtRigOnReset.rampCooldown = 0;
-    }
-    const brRigOnReset = worldHandle.getBridgeGantryRig();
-    if (brRigOnReset) {
-      brRigOnReset.gantryPivot.position.y = brRigOnReset.restY;
-      brRigOnReset.gantryPivot.rotation.x = 0;
-      brRigOnReset.tiltSign = 1;
-      brRigOnReset.rampDir.copy(brRigOnReset.forward);
-      brRigOnReset.rampCooldown = 0;
-      brRigOnReset.hazardCooldown = 0;
-    }
-    const lhRigOnReset = worldHandle.getLighthouseRig();
-    if (lhRigOnReset) {
-      lhRigOnReset.pivot.rotation.x = 0;
-      lhRigOnReset.fallAxisGroup.rotation.y = 0;
-      lhRigOnReset.flashRing.visible = false;
-      lhRigOnReset.collider.demolished = false;
-      lhRigOnReset.rapierCollider.setEnabled(true);
-      lhRigOnReset.fallDir.copy(lhRigOnReset.forward);
-      lhRigOnReset.rampCooldown = 0;
-    }
-    for (const sr of worldHandle.getSiloRigs()) {
-      sr.pivot.rotation.x = 0;
-      sr.fallAxisGroup.rotation.y = 0;
-      sr.chaffDome.visible = false;
-      sr.collider.demolished = false;
-      sr.rapierCollider.setEnabled(true);
-      sr.fallDir.copy(sr.forward);
-      sr.dustCooldown = 0;
-    }
-    for (const bb of worldHandle.getBillboardRigs()) {
-      bb.pivot.rotation.x = 0;
-      bb.fallSign = 1;
-      bb.collider.demolished = false;
-      bb.rapierCollider.setEnabled(true);
-      bb.fallDir.copy(bb.forward);
-      bb.rampCooldown = 0;
-    }
-    const cRigsOnReset = worldHandle.getContainerStackRigs();
-    for (const cr of cRigsOnReset) {
-      cr.mesh.setMatrixAt(cr.bottomIdx, cr.bottomRestMatrix);
-      cr.mesh.setMatrixAt(cr.topIdx, cr.topRestMatrix);
-      cr.mesh.instanceMatrix.needsUpdate = true;
-      cr.tiltSign = 1;
-      cr.rampDir.copy(cr.right);
-      cr.collider.demolished = false;
-      cr.rapierCollider.setEnabled(true);
-      cr.rampCooldown = 0;
-    }
     skidMarks.clear();
     rollingLogs.reset();
     breakableDebris.reset();
@@ -425,6 +321,11 @@ async function bootstrap(): Promise<void> {
     for (const bay of worldHandle.repairBays) bay.cooldown = 0;
     for (const r of worldHandle.ramps) r.cooldown = 0;
     chaseCam.resetBusted();
+    chaseCam.snapNextFrame();
+    frameSampleIdx = 0;
+    frameSampleCount = 0;
+    qualityGraceFrames = 20;
+    renderer.setPerformanceTier('high');
     state.startRun(isTouchDevice);
     hud.setMissionState(missions.getCurrentMission());
     bustedBlend = 0;
@@ -763,299 +664,6 @@ async function bootstrap(): Promise<void> {
     truck.triggerWince(0.85);
   };
 
-  const triggerWaterTowerImpact = (
-    impactSpeed: number,
-    fallDirHint: THREE.Vector3,
-    scoreMult: number,
-    forceOneShot = false,
-  ): boolean => {
-    const wtRig = worldHandle.getWaterTowerRig();
-    if (!wtRig) return false;
-    const ev = waterTowerCollapse.registerHit(impactSpeed, forceOneShot);
-    if (!ev) return false;
-
-    const wtUp = wtRig.pos.clone().normalize();
-    if (ev.type === 'buckle') {
-      const awarded = state.registerBonus(ev.dollars * scoreMult, ev.label);
-      particles.emitWaterGeyser(wtRig.pos.clone().addScaledVector(wtUp, 1.5), wtUp);
-      particles.emitSparks(wtRig.pos.clone().addScaledVector(wtUp, 1.2), wtUp, wtUp, 10);
-      juice.spawnPopup(
-        wtRig.pos.clone().addScaledVector(wtUp, 4.4),
-        `+$${awarded.toLocaleString()} ${ev.label}`,
-        '#38bdf8',
-      );
-      newsTicker.pushEvent('building', undefined, ev.headline);
-      priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 2.2);
-      chaseCam.addShake(0.55);
-      truck.triggerWince(0.55);
-      audio.playSmashSfx('building');
-      triggerHaptic(35);
-      return false;
-    }
-
-    // Orient the water tower fall axis away from the truck impact direction
-    const dir = fallDirHint.clone().addScaledVector(wtUp, -fallDirHint.dot(wtUp));
-    if (dir.lengthSq() < 1e-4) dir.copy(wtRig.forward);
-    else dir.normalize();
-    wtRig.fallDir.copy(dir);
-    const localX = dir.dot(wtRig.right);
-    const localZ = -dir.dot(wtRig.forward);
-    wtRig.fallAxisGroup.rotation.y = Math.atan2(localX, localZ);
-    wtRig.collider.demolished = true;
-    wtRig.rapierCollider.setEnabled(false);
-
-    const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
-    audio.playBuildingCollapse();
-    audio.notifyMusicCollision('heavy', combo);
-    highlightRecorder.recordEvent('landmark', ev.label);
-    juice.spawnPopup(
-      wtRig.pos.clone().addScaledVector(wtUp, 5.2),
-      `+$${awarded.toLocaleString()} ${ev.label}`,
-      '#38bdf8',
-    );
-    state.showBanner('WATER TOWER TOPPLED!');
-    newsTicker.pushEvent('building', undefined, ev.headline);
-    priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 3.0);
-    chaseCam.addShake(1.0);
-    impactFlash = 0.8;
-    hitStopTimer = Math.max(hitStopTimer, 0.08);
-    truck.triggerWince(0.9);
-    triggerHaptic([60, 30, 80]);
-    return true;
-  };
-
-  const triggerBridgeGantryImpact = (
-    pierId: number,
-    impactSpeed: number,
-    hitDirHint: THREE.Vector3,
-    scoreMult: number,
-    forceOneShot = false,
-  ): boolean => {
-    const rig = worldHandle.getBridgeGantryRig();
-    if (!rig) return false;
-    const pierSide: -1 | 1 = pierId === 0 ? -1 : 1;
-    const ev = bridgeGantryCollapse.registerPierHit(pierSide, impactSpeed, forceOneShot);
-    if (!ev) return false;
-    const brUp = rig.pos.clone().normalize();
-    if (ev.type === 'buckle') {
-      const awarded = state.registerBonus(ev.dollars * scoreMult, ev.label);
-      particles.emitSparks(rig.pos.clone().addScaledVector(brUp, 2.0), brUp, brUp, 12);
-      juice.spawnPopup(
-        rig.pos.clone().addScaledVector(brUp, 5.2),
-        `+$${awarded.toLocaleString()} ${ev.label}`,
-        '#4ade80',
-      );
-      newsTicker.pushEvent('building', undefined, ev.headline);
-      priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 2.2);
-      chaseCam.addShake(0.6);
-      truck.triggerWince(0.55);
-      audio.playSmashSfx('building');
-      triggerHaptic(38);
-      return false;
-    }
-    const dir = hitDirHint.clone().addScaledVector(brUp, -hitDirHint.dot(brUp));
-    rig.tiltSign = dir.dot(rig.forward) >= 0 ? 1 : -1;
-    rig.rampDir.copy(rig.forward).multiplyScalar(rig.tiltSign);
-    const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
-    audio.playBuildingCollapse();
-    audio.notifyMusicCollision('demolition', combo);
-    highlightRecorder.recordEvent('landmark', ev.label);
-    juice.spawnPopup(
-      rig.pos.clone().addScaledVector(brUp, 6.2),
-      `+$${awarded.toLocaleString()} ${ev.label}`,
-      '#4ade80',
-    );
-    state.showBanner('BRIDGE GANTRY DOWN!');
-    newsTicker.pushEvent('building', undefined, ev.headline);
-    priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 3.0);
-    chaseCam.addShake(1.2);
-    impactFlash = 0.85;
-    hitStopTimer = Math.max(hitStopTimer, 0.08);
-    truck.triggerWince(0.95);
-    triggerHaptic([70, 30, 90]);
-    return true;
-  };
-
-  const triggerLighthouseImpact = (
-    impactSpeed: number,
-    fallDirHint: THREE.Vector3,
-    scoreMult: number,
-    forceOneShot = false,
-  ): boolean => {
-    const rig = worldHandle.getLighthouseRig();
-    if (!rig) return false;
-    const ev = lighthouseCollapse.registerHit(impactSpeed, forceOneShot);
-    if (!ev) return false;
-    const lhUp = rig.pos.clone().normalize();
-    if (ev.type === 'buckle') {
-      const awarded = state.registerBonus(ev.dollars * scoreMult, ev.label);
-      particles.emitSparks(rig.pos.clone().addScaledVector(lhUp, 2.2), lhUp, lhUp, 12);
-      juice.spawnPopup(
-        rig.pos.clone().addScaledVector(lhUp, 5.0),
-        `+$${awarded.toLocaleString()} ${ev.label}`,
-        '#fef08a',
-      );
-      newsTicker.pushEvent('building', undefined, ev.headline);
-      priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 2.2);
-      chaseCam.addShake(0.6);
-      truck.triggerWince(0.55);
-      audio.playSmashSfx('building');
-      triggerHaptic(35);
-      return false;
-    }
-    const dir = fallDirHint.clone().addScaledVector(lhUp, -fallDirHint.dot(lhUp));
-    if (dir.lengthSq() < 1e-4) dir.copy(rig.forward);
-    else dir.normalize();
-    rig.fallDir.copy(dir);
-    rig.fallAxisGroup.rotation.y = Math.atan2(dir.dot(rig.right), -dir.dot(rig.forward));
-    rig.collider.demolished = true;
-    rig.rapierCollider.setEnabled(false);
-
-    const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
-    audio.playBuildingCollapse();
-    audio.notifyMusicCollision('demolition', combo);
-    highlightRecorder.recordEvent('landmark', ev.label);
-    juice.spawnPopup(
-      rig.pos.clone().addScaledVector(lhUp, 6.2),
-      `+$${awarded.toLocaleString()} ${ev.label}`,
-      '#fef08a',
-    );
-    state.showBanner('LIGHTHOUSE TOPPLED!');
-    newsTicker.pushEvent('building', undefined, ev.headline);
-    priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 3.0);
-    chaseCam.addShake(1.1);
-    impactFlash = 0.9;
-    hitStopTimer = Math.max(hitStopTimer, 0.08);
-    truck.triggerWince(0.9);
-    triggerHaptic([65, 30, 85]);
-    return true;
-  };
-
-  const triggerSiloImpact = (
-    siloId: number,
-    impactSpeed: number,
-    fallDirHint: THREE.Vector3,
-    scoreMult: number,
-    forceOneShot = false,
-  ): boolean => {
-    const rig = worldHandle.getSiloRigs()[siloId];
-    const sm = siloBursts[siloId];
-    if (!rig || !sm) return false;
-    const ev = sm.registerHit(impactSpeed, forceOneShot);
-    if (!ev) return false;
-    const sUp = rig.pos.clone().normalize();
-    const dir = fallDirHint.clone().addScaledVector(sUp, -fallDirHint.dot(sUp));
-    if (dir.lengthSq() < 1e-4) dir.copy(rig.forward);
-    else dir.normalize();
-    rig.fallDir.copy(dir);
-    rig.fallAxisGroup.rotation.y = Math.atan2(dir.dot(rig.right), -dir.dot(rig.forward));
-    rig.collider.demolished = true;
-    rig.rapierCollider.setEnabled(false);
-
-    const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
-    audio.playBuildingCollapse();
-    audio.notifyMusicCollision('heavy', combo);
-    particles.emitExplosion(rig.pos.clone().addScaledVector(sUp, 2.2), sUp);
-    for (let i = 0; i < 4; i++) {
-      const ang = (i / 4) * Math.PI * 2;
-      const pPos = rig.pos
-        .clone()
-        .addScaledVector(rig.right, Math.cos(ang) * 4.5)
-        .addScaledVector(rig.forward, Math.sin(ang) * 4.5)
-        .addScaledVector(sUp, 1.4);
-      particles.emitExhaustSmoke(pPos, sUp, false);
-    }
-    const blinded = police.applyDustCloud(rig.pos, SILO_DUST_RADIUS_M, SILO_STUN_DURATION_S);
-    juice.spawnPopup(
-      rig.pos.clone().addScaledVector(sUp, 5.2),
-      blinded > 0
-        ? `+$${awarded.toLocaleString()} ${ev.label} (${blinded} BLINDED!)`
-        : `+$${awarded.toLocaleString()} ${ev.label}`,
-      '#fbbf24',
-    );
-    newsTicker.pushEvent('building', undefined, ev.headline);
-    priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 2.8);
-    chaseCam.addShake(0.95);
-    impactFlash = 0.75;
-    truck.triggerWince(0.75);
-    triggerHaptic([55, 25, 65]);
-    return true;
-  };
-
-  const triggerBillboardImpact = (
-    bbId: number,
-    impactSpeed: number,
-    fallDirHint: THREE.Vector3,
-    scoreMult: number,
-    forceOneShot = false,
-  ): boolean => {
-    const rig = worldHandle.getBillboardRigs()[bbId];
-    const sm = billboardDrops[bbId];
-    if (!rig || !sm) return false;
-    const ev = sm.registerHit(impactSpeed, forceOneShot);
-    if (!ev) return false;
-    const bUp = rig.pos.clone().normalize();
-    const dir = fallDirHint.clone().addScaledVector(bUp, -fallDirHint.dot(bUp));
-    rig.fallSign = dir.dot(rig.forward) >= 0 ? 1 : -1;
-    rig.fallDir.copy(rig.forward).multiplyScalar(rig.fallSign);
-    rig.collider.demolished = true;
-    rig.rapierCollider.setEnabled(false);
-
-    const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
-    audio.playSmashSfx('building_smash');
-    audio.notifyMusicCollision('heavy', combo);
-    particles.emitSparks(rig.pos.clone().addScaledVector(bUp, 1.5), rig.fallDir, bUp, 14);
-    juice.spawnPopup(
-      rig.pos.clone().addScaledVector(bUp, 5.2),
-      `+$${awarded.toLocaleString()} ${ev.label}`,
-      '#4ade80',
-    );
-    newsTicker.pushEvent('building', undefined, ev.headline);
-    priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 2.4);
-    chaseCam.addShake(0.75);
-    impactFlash = Math.max(impactFlash, 0.55);
-    truck.triggerWince(0.6);
-    triggerHaptic([45, 25, 45]);
-    return true;
-  };
-
-  const triggerContainerStackImpact = (
-    stackId: number,
-    impactSpeed: number,
-    hitDirHint: THREE.Vector3,
-    scoreMult: number,
-    forceOneShot = false,
-  ): boolean => {
-    const rig = worldHandle.getContainerStackRigs()[stackId];
-    const sm = containerRamps[stackId];
-    if (!rig || !sm) return false;
-    const ev = sm.registerHit(impactSpeed, forceOneShot);
-    if (!ev) return false;
-    const cUp = rig.pos.clone().normalize();
-    const dir = hitDirHint.clone().addScaledVector(cUp, -hitDirHint.dot(cUp));
-    rig.tiltSign = dir.dot(rig.right) >= 0 ? 1 : -1;
-    rig.rampDir.copy(rig.right).multiplyScalar(rig.tiltSign);
-    rig.collider.demolished = true;
-    rig.rapierCollider.setEnabled(false);
-
-    const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
-    audio.playSmashSfx('building_smash');
-    audio.notifyMusicCollision('heavy', combo);
-    particles.emitSparks(rig.pos.clone().addScaledVector(cUp, 1.8), rig.rampDir, cUp, 16);
-    juice.spawnPopup(
-      rig.pos.clone().addScaledVector(cUp, 4.8),
-      `+$${awarded.toLocaleString()} ${ev.label}`,
-      '#fb923c',
-    );
-    newsTicker.pushEvent('building', undefined, ev.headline);
-    priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 2.4);
-    chaseCam.addShake(0.8);
-    impactFlash = Math.max(impactFlash, 0.6);
-    truck.triggerWince(0.65);
-    triggerHaptic([50, 25, 50]);
-    return true;
-  };
-
   const handleRampBackHit = (launchDir: THREE.Vector3, speed: number, upVec: THREE.Vector3): void => {
     truck.applyExternalShove(
       launchDir.clone().multiplyScalar(-Math.min(16, speed * 0.55)),
@@ -1172,36 +780,7 @@ async function bootstrap(): Promise<void> {
       bystanders.scatterFrom(ev.position, 34);
       audio.playApology(state.getVocalTier(), false);
 
-      const canopyRig = worldHandle.getCanopyRig();
-      if (canopyRig) {
-        for (let pi = 0; pi < canopyRig.pumpPositions.length; pi++) {
-          if (ev.position.distanceToSquared(canopyRig.pumpPositions[pi]) < 1.0) {
-            const cEv = canopyCollapse.notifyPumpExploded(pi);
-            if (cEv?.type === 'sag') {
-              newsTicker.pushEvent('canopy', undefined, cEv.headline);
-              triggerHaptic([35, 25, 35]);
-            } else if (cEv?.type === 'collapse') {
-              audio.notifyMusicCollision('demolition', combo);
-              const lvlBonus = state.registerBonus(cEv.dollars * scoreMult, cEv.label);
-              const cPos = canopyRig.root.getWorldPosition(new THREE.Vector3());
-              const cUp = cPos.clone().normalize();
-              highlightRecorder.recordEvent('landmark', cEv.label);
-              juice.spawnPopup(
-                cPos.addScaledVector(cUp, 7.2),
-                `+$${lvlBonus.toLocaleString()} ${cEv.label}`,
-                '#ff5a12',
-              );
-              newsTicker.pushEvent('canopy', undefined, cEv.headline);
-              state.showBanner('GAS STATION LEVELED!');
-              priorityHeadlineHoldTimer = 3.0;
-              chaseCam.addShake(1.6);
-              impactFlash = 1.0;
-              triggerHaptic([90, 40, 120, 40, 90]);
-            }
-            break;
-          }
-        }
-      }
+      setpieces?.notifyCanopyPumpExploded(ev.position, combo, scoreMult);
     } else if (ev.kind === 'hydrant') {
       audio.notifyMusicCollision('light', combo);
       particles.emitWaterGeyser(ev.position, ev.up);
@@ -1225,247 +804,92 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  // Expose lightweight debug + telemetry handle on window for automated QA & perf soak checks
-  (window as unknown as Record<string, unknown>).__sorryTruck = {
-    getState: () => state.getSnapshot(),
+  setpieces = new SetpieceController({
+    worldHandle,
+    state,
+    powerupManager,
+    highlightRecorder,
+    audio,
+    newsTicker,
+    juice,
+    particles,
+    chaseCam,
+    truck,
+    police,
+    chopper,
+    handleCruiserWreck,
+    handleRampBackHit,
+    setImpactFlash: (v) => {
+      impactFlash = Math.max(impactFlash, v);
+    },
+    setHitStop: (v) => {
+      hitStopTimer = Math.max(hitStopTimer, v);
+    },
+    holdPriorityHeadline: (sec) => {
+      priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, sec);
+    },
+  });
+
+  registerDebugBridge({
+    state,
+    renderer,
+    roadReflector,
+    chaseCam,
+    duskPools,
+    worldHandle,
+    props,
+    guardrails,
+    bystanders,
+    truck,
+    police,
+    chopper,
+    rollingLogs,
+    truckDamage,
+    jobForms,
+    highlightRecorder,
+    missions,
+    powerupManager,
+    versionWatcher,
+    input,
+    audio,
+    hud,
+    modal,
+    photoMode,
+    setpieces,
     getGraphicsQuality: () => activeGraphicsQuality,
-    setGraphicsQuality: (q: GraphicsQuality) => {
-      if (q === 'classic' || q === 'ultra') applyGraphicsQuality(q);
-      return activeGraphicsQuality;
-    },
+    applyGraphicsQuality,
     getBroadcastLook: () => activeBroadcastLook,
-    setBroadcastLook: (look: string) => {
-      if (isValidPhotoFilter(look)) applyBroadcastLook(look, false);
-      return activeBroadcastLook;
+    applyBroadcastLook,
+    setManualDamageOverride: (v) => {
+      manualDamageOverride = v;
     },
-    getBystanderStats: () => bystanders.getStats(),
-    getTruckDamage: () => truckDamage.getSnapshot(),
-    setTruckDamageState: (opts: {
-      blownWheels?: WheelId[];
-      headlightL?: HeadlightState;
-      headlightR?: HeadlightState;
-      bumperCrooked01?: number;
-      stackRightBent01?: number;
-      rightLensMissing?: boolean;
-      radiatorSteam?: boolean;
-      health?: number;
-    }) => {
-      manualDamageOverride = true;
-      truckDamage.forceState(opts);
-      const dmg = truckDamage.getSnapshot();
-      hud.setTruckDamage(dmg);
-      return dmg;
+    getPrevWantedStars: () => prevWantedStars,
+    setPrevWantedStars: (v) => {
+      prevWantedStars = v;
     },
-    triggerPitStopRepair: (full = true) => {
-      manualDamageOverride = false;
-      truckDamage.startPitStopRepair(full);
-      audio.playPitStopWrench();
-      return truckDamage.getSnapshot();
+    getPeakAirAlt: () => peakAirAlt,
+    setPeakAirAlt: (v) => {
+      peakAirAlt = v;
     },
-    getJobFormState: () => jobForms.getState(),
-    setJobForm: (id: JobFormId) => {
-      if (jobForms.setActiveForm(id, true)) {
-        truck.setJobForm(id);
-        hud.setJobForm(jobForms.getState().def);
-      }
-      return jobForms.getState();
+    getLastReplayGifBytes: () => lastReplayGifBytes,
+    setLastReplayGifBytes: (v) => {
+      lastReplayGifBytes = v;
     },
-    dropTestLog: () => {
-      const ok = rollingLogs.dropLog(truck.getPosition(), truck.getForward(), truck.getVelocity(), true);
-      if (ok) audio.playLogDrop();
-      return ok;
+    setImpactFlash: (v) => {
+      impactFlash = Math.max(impactFlash, v);
     },
-    triggerTestChopperSwat: () => {
-      for (let i = 0; i < 12; i++) state.registerSmash(25000, 'SOAK');
-      prevWantedStars = Math.max(prevWantedStars, 4);
-      chopper.positionLowAheadForTest(truck.getPosition(), truck.getForward(), 4.2, 1.5);
-      truck.launchJump(14);
-      const res = evaluateChopperSwat({
-        truckPos: truck.getPosition().clone().addScaledVector(truck.getPosition().normalize(), 4.0),
-        truckAlt: 4.0,
-        chopperPos: chopper.getWorldPosition(new THREE.Vector3()),
-        chopperActive: true,
-        chopperSwatted: false,
-        apologyBurstActive: true,
-      });
-      if (res.swatted) {
-        handleChopperSwat(res.label, res.headline, res.dollars, powerupManager.getScoreMultiplier());
-      }
-      return {
-        swatted: chopper.isSwatted(),
-        jobForm: jobForms.getActiveForm(),
-      };
-    },
-    triggerTestAirSlam: () => {
-      truck.launchJump(17.5);
-      peakAirAlt = Math.max(peakAirAlt, 6.2);
-      return { launched: true, peakAirAlt };
-    },
-    getNearestUtilityPole: () => {
-      const p = worldHandle.utilityPoles.getNearestIntactPosition(truck.getPosition());
-      if (!p) return null;
-      const n = p.clone().normalize();
-      return {
-        lat: Math.asin(Math.max(-1, Math.min(1, n.y))),
-        lon: Math.atan2(n.x, n.z),
-        x: p.x,
-        y: p.y,
-        z: p.z,
-      };
-    },
-    getHighlightSummary: () => ({
-      ...highlightRecorder.getSummary(),
-      hasReplayGif: lastReplayGifBytes > 0,
-      replayGifBytes: lastReplayGifBytes,
-    }),
-    exportHighlightGifNow: () => {
-      const clip = highlightRecorder.getBestClip();
-      if (clip.frames.length === 0) {
-        return { ok: false, bytes: 0, frameCount: 0, label: clip.label, base64: '' };
-      }
-      const res = exportHighlightGif({
-        clip,
-        renderer: renderer.renderer,
-        scene: renderer.scene,
-        truck,
-        police,
-        chopper,
-        updateVisibility: (pos) => {
-          worldHandle.updateVisibility(pos);
-          props.updateVisibilityOnly(pos);
-        },
-        focusShadowsOn: (pos, refresh) => renderer.focusShadowsOn(pos, refresh),
-        setReflectorVisible: (vis) => roadReflector.setVisible(vis),
-        getLiveReflectorVisible: () => roadReflector.isVisible(),
-      });
-      if (!res) {
-        return { ok: false, bytes: 0, frameCount: 0, label: clip.label, base64: '' };
-      }
-      lastReplayGifBytes = res.bytes.byteLength;
-      let bin = '';
-      for (let i = 0; i < res.bytes.length; i += 8192) {
-        bin += String.fromCharCode(...res.bytes.subarray(i, i + 8192));
-      }
-      return {
-        ok: true,
-        bytes: res.bytes.byteLength,
-        frameCount: res.frameCount,
-        label: res.label,
-        base64: btoa(bin),
-      };
-    },
-    teleportTo: (lat: number, lon: number, headingRad = 0) => {
-      truck.teleportTo(lat, lon, headingRad);
-      chaseCam.snapNextFrame();
-      const p = truck.getPosition();
-      worldHandle.updateVisibility(p);
-      props.updateVisibilityOnly(p);
-    },
-    teleportFacing: (lat: number, lon: number, targetLat: number, targetLon: number) => {
-      truck.teleportFacing(lat, lon, targetLat, targetLon);
-      chaseCam.snapNextFrame();
-      const p = truck.getPosition();
-      worldHandle.updateVisibility(p);
-      props.updateVisibilityOnly(p);
-    },
-    getBuildInfo: () => ({ buildId: BUILD_ID, updateAvailable: versionWatcher.isUpdateAvailable() }),
-    toggleInfoModal: () => modal.toggleInfo(),
-    isInfoOpen: () => modal.isInfoOpen(),
-    forceBusted: () => {
-      if (state.getSnapshot().phase === 'playing') {
-        state.forceBusted();
-        triggerBusted();
-      }
-    },
-    triggerApology: () => input.queueApologize(),
-    triggerHorn: () => input.queueHorn(),
-    boostToFiveStars: () => {
-      for (let i = 0; i < 12; i++) state.registerSmash(25000, 'SOAK');
-    },
-    applyDamage: (amount: number) => {
-      const busted = state.applyDamage(amount);
-      truck.triggerWince(Math.min(1, amount / 25));
-      impactFlash = Math.max(impactFlash, 0.75);
-      if (busted) triggerBusted();
-    },
-    startRun: () => startNewRun(),
-    grantPowerup: (type: PowerupType) => {
-      if (state.getSnapshot().phase === 'playing') activatePowerup(type);
-    },
-    getActivePowerups: () => powerupManager.getActivePowerups(),
-    getCanopyState: () => canopyCollapse.getState(),
-    getWaterTowerState: () => waterTowerCollapse.getState(),
-    getSetpiecesState: () => ({
-      bridge: bridgeGantryCollapse.getState(),
-      lighthouse: lighthouseCollapse.getState(),
-      silos: siloBursts.map((s) => s.getState()),
-      billboards: billboardDrops.map((b) => b.getState()),
-      containers: containerRamps.map((c) => c.getState()),
-      chopperDazzled: chopper.isDazzled(),
-    }),
-    triggerSetpiece: (
-      kind: 'bridge' | 'lighthouse' | 'silo' | 'billboard' | 'container',
-      index = 0,
-    ) => {
-      const m = powerupManager.getScoreMultiplier();
-      if (kind === 'bridge') triggerBridgeGantryImpact(index, 30, truck.getForward(), m, true);
-      else if (kind === 'lighthouse') triggerLighthouseImpact(30, truck.getForward(), m, true);
-      else if (kind === 'silo') triggerSiloImpact(index, 30, truck.getForward(), m, true);
-      else if (kind === 'billboard') triggerBillboardImpact(index, 30, truck.getForward(), m, true);
-      else if (kind === 'container') triggerContainerStackImpact(index, 30, truck.getForward(), m, true);
-    },
-    triggerWaterTowerHit: (forceOneShot = false) => {
-      const wtRig = worldHandle.getWaterTowerRig();
-      if (!wtRig) return null;
-      triggerWaterTowerImpact(
-        forceOneShot ? 32 : 18,
-        truck.getForward(),
-        powerupManager.getScoreMultiplier(),
-        forceOneShot,
-      );
-      return waterTowerCollapse.getState();
-    },
-    getMissionState: () => missions.getCurrentMission(),
-    getPhotoModeState: () => photoMode.getState(),
-    getAudioState: () => audio.getMusicTelemetry(),
-    toggleMute: () => handleToggleMute(),
-    togglePhotoMode: (on?: boolean, filter?: PhotoFilter) => {
-      const next = typeof on === 'boolean' ? on : !photoMode.isActive();
-      photoMode.setActive(next, filter);
-      return photoMode.getState();
-    },
-    demolishNearestBuilding: (demolishableOnly = true) => {
-      const pos = truck.getPosition();
-      const id =
-        worldHandle.buildingArchitect.getNearestBuildingId(pos, {
-          demolishableOnly,
-          intactOnly: true,
-        }) ?? worldHandle.buildingArchitect.getNearestBuildingId(pos, { intactOnly: true });
-      if (id === null) return null;
-      const ev = worldHandle.buildingArchitect.forceDemolishBuilding(id);
-      if (!ev) return null;
-      handleBuildingDestruction(ev, 24, powerupManager.getScoreMultiplier());
-      return {
-        buildingId: id,
-        stage: ev.stage,
-        demolished: ev.demolished,
-        label: ev.label,
-        headline: ev.headline,
-        dollars: ev.dollars,
-        pos: { x: ev.pos.x, y: ev.pos.y, z: ev.pos.z },
-      };
-    },
-    getGuardrailCounts: () => ({
-      intact: guardrails.getIntactCount(),
-      total: guardrails.getTotalCount(),
-      drawCalls: guardrails.getDrawCallCount(),
-    }),
-    getPerfStats: () => {
+    triggerBusted,
+    startNewRun,
+    activatePowerup,
+    handleToggleMute,
+    handleChopperSwat,
+    handleBuildingDestruction,
+    getPerfSnapshot: () => {
       const n = frameSampleCount;
       let sum = 0;
       const sorted: number[] = [];
-      for (let i = 0; i < n; i++) {
-        const v = frameSamples[i];
+      for (let k = 0; k < n; k++) {
+        const v = frameSamples[k];
         sum += v;
         sorted.push(v);
       }
@@ -1488,7 +912,7 @@ async function bootstrap(): Promise<void> {
         perfTier: renderer.getPerformanceTier(),
       };
     },
-  };
+  });
 
   // Fixed-timestep simulation + smooth 60fps render loop
   let prevMs = performance.now();
@@ -1738,41 +1162,41 @@ async function bootstrap(): Promise<void> {
           state.showBanner(dirRes.callout);
         }
         if (collider.landmarkKind === 'water_tower') {
-          destroyed = triggerWaterTowerImpact(boostedImpactSpeed, hitDir, scoreMult, isInvincible);
+          destroyed = setpieces?.triggerWaterTowerImpact(boostedImpactSpeed, hitDir, scoreMult, isInvincible) ?? false;
         } else if (collider.landmarkKind === 'bridge_pier') {
-          destroyed = triggerBridgeGantryImpact(
+          destroyed = setpieces?.triggerBridgeGantryImpact(
             collider.landmarkId ?? 0,
             boostedImpactSpeed,
             hitDir,
             scoreMult,
             isInvincible,
-          );
+          ) ?? false;
         } else if (collider.landmarkKind === 'lighthouse') {
-          destroyed = triggerLighthouseImpact(boostedImpactSpeed, hitDir, scoreMult, isInvincible);
+          destroyed = setpieces?.triggerLighthouseImpact(boostedImpactSpeed, hitDir, scoreMult, isInvincible) ?? false;
         } else if (collider.landmarkKind === 'silo') {
-          destroyed = triggerSiloImpact(
+          destroyed = setpieces?.triggerSiloImpact(
             collider.landmarkId ?? 0,
             boostedImpactSpeed,
             hitDir,
             scoreMult,
             isInvincible,
-          );
+          ) ?? false;
         } else if (collider.landmarkKind === 'billboard') {
-          destroyed = triggerBillboardImpact(
+          destroyed = setpieces?.triggerBillboardImpact(
             collider.landmarkId ?? 0,
             boostedImpactSpeed,
             hitDir,
             scoreMult,
             isInvincible,
-          );
+          ) ?? false;
         } else if (collider.landmarkKind === 'container_stack') {
-          destroyed = triggerContainerStackImpact(
+          destroyed = setpieces?.triggerContainerStackImpact(
             collider.landmarkId ?? 0,
             boostedImpactSpeed,
             hitDir,
             scoreMult,
             isInvincible,
-          );
+          ) ?? false;
         } else if (buildingId !== undefined) {
           const ev = worldHandle.buildingArchitect.registerImpact(
             buildingId,
@@ -2036,239 +1460,7 @@ async function bootstrap(): Promise<void> {
         }
       }
 
-      // Collapsed OPE! & GO Gas Station canopy becomes a directional launch ramp!
-      const canopyRigPlay = worldHandle.getCanopyRig();
-      const canopySnap = canopyCollapse.getState();
-      if (canopyRigPlay) {
-        if (canopyRigPlay.rampCooldown > 0) {
-          canopyRigPlay.rampCooldown = Math.max(0, canopyRigPlay.rampCooldown - dt);
-        } else if (canopySnap.collapseProgress01 >= 0.85) {
-          const launchDir = getCanopyRampDirection(canopyRigPlay.right, canopySnap.tiltRad);
-          const evalRes = evaluateDirectionalRamp({
-            truckPos,
-            truckVel,
-            truckAlt,
-            rampPos: canopyRigPlay.pos,
-            rampForward: launchDir,
-            rampRight: canopyRigPlay.forward,
-            halfWidth: 5.2,
-            halfLength: 7.8,
-            minSpeed: 12.0,
-            maxAlt: 1.5,
-          });
-          if (evalRes.kind === 'launch') {
-            canopyRigPlay.rampCooldown = 2.2;
-            truck.launchJump(Math.min(19.5, evalRes.speed * 0.56));
-            const bonus = state.registerBonus(12000 * scoreMult, 'CANOPY LAUNCH!!');
-            audio.playShockwaveSfx();
-            juice.triggerBoostLines(0.95);
-            juice.spawnPopup(
-              truckPos.clone().addScaledVector(upNow, 4.4),
-              `+$${bonus.toLocaleString()} CANOPY LAUNCH!!`,
-              '#facc15',
-            );
-            newsTicker.pushEvent('bigair', undefined, 'SEMI USES COLLAPSED GAS ROOF AS RAMP!');
-            priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 2.2);
-          } else if (evalRes.kind === 'back_hit') {
-            canopyRigPlay.rampCooldown = 0.6;
-            handleRampBackHit(launchDir, evalRes.speed, upNow);
-          }
-        }
-      }
-
-      // Fallen Downtown Water Tower leaves a persistent Hydro-Launch ramp along its fall direction
-      const wtRigPlay = worldHandle.getWaterTowerRig();
-      const wtSnapPlay = waterTowerCollapse.getState();
-      if (wtRigPlay) {
-        if (wtRigPlay.rampCooldown > 0) {
-          wtRigPlay.rampCooldown = Math.max(0, wtRigPlay.rampCooldown - dt);
-        } else if (wtSnapPlay.phase === 'fallen') {
-          const wtSide = new THREE.Vector3().crossVectors(wtRigPlay.fallDir, wtRigPlay.pos.clone().normalize()).normalize();
-          const wtRampPos = wtRigPlay.pos.clone().addScaledVector(wtRigPlay.fallDir, 6.0);
-          const evalRes = evaluateDirectionalRamp({
-            truckPos,
-            truckVel,
-            truckAlt,
-            rampPos: wtRampPos,
-            rampForward: wtRigPlay.fallDir,
-            rampRight: wtSide,
-            halfWidth: 5.5,
-            halfLength: 7.5,
-            minSpeed: 12.0,
-            maxAlt: 1.4,
-          });
-          if (evalRes.kind === 'launch') {
-            wtRigPlay.rampCooldown = 2.5;
-            truck.launchJump(Math.min(16.5, evalRes.speed * 0.5));
-            particles.emitWaterGeyser(truckPos.clone().addScaledVector(upNow, 0.8), upNow);
-            const bonus = state.registerBonus(6000 * scoreMult, 'HYDRO LAUNCH!!');
-            audio.playShockwaveSfx();
-            juice.triggerBoostLines(0.8);
-            juice.spawnPopup(
-              truckPos.clone().addScaledVector(upNow, 4.2),
-              `+$${bonus.toLocaleString()} HYDRO LAUNCH!!`,
-              '#38bdf8',
-            );
-          } else if (evalRes.kind === 'back_hit') {
-            wtRigPlay.rampCooldown = 0.6;
-            handleRampBackHit(wtRigPlay.fallDir, evalRes.speed, upNow);
-          }
-        }
-      }
-
-      // Fallen Big Ope Bridge gantry becomes a wide directional highway launch ramp
-      const brRigPlay = worldHandle.getBridgeGantryRig();
-      const brSnapPlay = bridgeGantryCollapse.getState();
-      if (brRigPlay) {
-        if (brRigPlay.rampCooldown > 0) {
-          brRigPlay.rampCooldown = Math.max(0, brRigPlay.rampCooldown - dt);
-        } else if (brSnapPlay.phase === 'fallen') {
-          const evalRes = evaluateDirectionalRamp({
-            truckPos,
-            truckVel,
-            truckAlt,
-            rampPos: brRigPlay.pos,
-            rampForward: brRigPlay.rampDir,
-            rampRight: brRigPlay.right,
-            halfWidth: 11.5,
-            halfLength: 5.2,
-            minSpeed: 12.0,
-            maxAlt: 1.5,
-          });
-          if (evalRes.kind === 'launch') {
-            brRigPlay.rampCooldown = 2.2;
-            truck.launchJump(Math.min(18.5, evalRes.speed * 0.54));
-            const bonus = state.registerBonus(10000 * scoreMult, 'BRIDGE LAUNCH!!');
-            audio.playShockwaveSfx();
-            juice.triggerBoostLines(0.95);
-            juice.spawnPopup(
-              truckPos.clone().addScaledVector(upNow, 4.4),
-              `+$${bonus.toLocaleString()} BRIDGE LAUNCH!!`,
-              '#4ade80',
-            );
-          } else if (evalRes.kind === 'back_hit') {
-            brRigPlay.rampCooldown = 0.6;
-            handleRampBackHit(brRigPlay.rampDir, evalRes.speed, upNow);
-          }
-        }
-      }
-
-      // Fallen Harbor Bay Lighthouse becomes a coastal headland launch ramp
-      const lhRigPlay = worldHandle.getLighthouseRig();
-      const lhSnapPlay = lighthouseCollapse.getState();
-      if (lhRigPlay) {
-        if (lhRigPlay.rampCooldown > 0) {
-          lhRigPlay.rampCooldown = Math.max(0, lhRigPlay.rampCooldown - dt);
-        } else if (lhSnapPlay.phase === 'fallen') {
-          const lhSide = new THREE.Vector3().crossVectors(lhRigPlay.fallDir, lhRigPlay.pos.clone().normalize()).normalize();
-          const lhRampPos = lhRigPlay.pos.clone().addScaledVector(lhRigPlay.fallDir, 6.0);
-          const evalRes = evaluateDirectionalRamp({
-            truckPos,
-            truckVel,
-            truckAlt,
-            rampPos: lhRampPos,
-            rampForward: lhRigPlay.fallDir,
-            rampRight: lhSide,
-            halfWidth: 4.5,
-            halfLength: 7.5,
-            minSpeed: 12.0,
-            maxAlt: 1.4,
-          });
-          if (evalRes.kind === 'launch') {
-            lhRigPlay.rampCooldown = 2.4;
-            truck.launchJump(Math.min(17.5, evalRes.speed * 0.52));
-            const bonus = state.registerBonus(10000 * scoreMult, 'LIGHTHOUSE LAUNCH!!');
-            audio.playShockwaveSfx();
-            juice.triggerBoostLines(0.9);
-            juice.spawnPopup(
-              truckPos.clone().addScaledVector(upNow, 4.4),
-              `+$${bonus.toLocaleString()} LIGHTHOUSE LAUNCH!!`,
-              '#fef08a',
-            );
-          } else if (evalRes.kind === 'back_hit') {
-            lhRigPlay.rampCooldown = 0.6;
-            handleRampBackHit(lhRigPlay.fallDir, evalRes.speed, upNow);
-          }
-        }
-      }
-
-      // Fallen highway billboards become instant directional roadside launch ramps
-      const bbRigsPlay = worldHandle.getBillboardRigs();
-      for (let i = 0; i < bbRigsPlay.length; i++) {
-        const bb = bbRigsPlay[i];
-        if (bb.rampCooldown > 0) {
-          bb.rampCooldown = Math.max(0, bb.rampCooldown - dt);
-          continue;
-        }
-        if (billboardDrops[i]?.getState().phase !== 'fallen') continue;
-        const bbRampPos = bb.pos.clone().addScaledVector(bb.fallDir, 4.8);
-        const bbSide = new THREE.Vector3().crossVectors(bb.fallDir, bb.pos.clone().normalize()).normalize();
-        const evalRes = evaluateDirectionalRamp({
-          truckPos,
-          truckVel,
-          truckAlt,
-          rampPos: bbRampPos,
-          rampForward: bb.fallDir,
-          rampRight: bbSide,
-          halfWidth: 5.0,
-          halfLength: 4.8,
-          minSpeed: 11.0,
-          maxAlt: 1.4,
-        });
-        if (evalRes.kind === 'launch') {
-          bb.rampCooldown = 2.2;
-          truck.launchJump(Math.min(16.5, evalRes.speed * 0.5));
-          const bonus = state.registerBonus(8000 * scoreMult, 'BILLBOARD LAUNCH!!');
-          audio.playShockwaveSfx();
-          juice.triggerBoostLines(0.85);
-          juice.spawnPopup(
-            truckPos.clone().addScaledVector(upNow, 4.2),
-            `+$${bonus.toLocaleString()} BILLBOARD LAUNCH!!`,
-            '#4ade80',
-          );
-        } else if (evalRes.kind === 'back_hit') {
-          bb.rampCooldown = 0.6;
-          handleRampBackHit(bb.fallDir, evalRes.speed, upNow);
-        }
-      }
-
-      // Dropped shipping container stacks become Harbor Bay wharf launch ramps
-      const cRigsPlay = worldHandle.getContainerStackRigs();
-      for (let i = 0; i < cRigsPlay.length; i++) {
-        const cr = cRigsPlay[i];
-        if (cr.rampCooldown > 0) {
-          cr.rampCooldown = Math.max(0, cr.rampCooldown - dt);
-          continue;
-        }
-        if (containerRamps[i]?.getState().phase !== 'ramp') continue;
-        const evalRes = evaluateDirectionalRamp({
-          truckPos,
-          truckVel,
-          truckAlt,
-          rampPos: cr.pos,
-          rampForward: cr.rampDir,
-          rampRight: cr.forward,
-          halfWidth: 2.6,
-          halfLength: 3.4,
-          minSpeed: 11.0,
-          maxAlt: 1.4,
-        });
-        if (evalRes.kind === 'launch') {
-          cr.rampCooldown = 2.2;
-          truck.launchJump(Math.min(17.0, evalRes.speed * 0.52));
-          const bonus = state.registerBonus(8000 * scoreMult, 'WHARF RAMP LAUNCH!!');
-          audio.playShockwaveSfx();
-          juice.triggerBoostLines(0.9);
-          juice.spawnPopup(
-            truckPos.clone().addScaledVector(upNow, 4.2),
-            `+$${bonus.toLocaleString()} WHARF RAMP LAUNCH!!`,
-            '#fb923c',
-          );
-        } else if (evalRes.kind === 'back_hit') {
-          cr.rampCooldown = 0.6;
-          handleRampBackHit(cr.rampDir, evalRes.speed, upNow);
-        }
-      }
+      setpieces?.updateRamps(dt, truckPos, truckVel, truckAlt, upNow, scoreMult);
 
       // 1. Destructible props (with domino chains) + smashable wooden utility poles
       props.update(dt, truckPos, truckVel, 2.75 * powerupManager.getPickupRadiusMultiplier(), (ev) =>
@@ -2475,7 +1667,7 @@ async function bootstrap(): Promise<void> {
       const unlockEv = jobForms.evaluateUnlocks({
         treesFelled: snapCheck.treesFelled,
         buildingsSmashed: snapCheck.buildingsSmashed,
-        canopyCollapsed: canopyCollapse.getState().phase === 'collapsed',
+        canopyCollapsed: Boolean(setpieces?.canopyCollapse.getState().phase === 'collapsed'),
         gasPumpsExploded,
         chopperDazzled: chopper.isDazzled() || chopper.isSwatted(),
         wantedStars: snapCheck.wantedStars,
@@ -2594,218 +1786,7 @@ async function bootstrap(): Promise<void> {
     }
 
     if (!isPhoto && !isModalPaused) {
-      const canopyState = canopyCollapse.update(dt);
-      const wtState = waterTowerCollapse.update(dt);
-      const brState = bridgeGantryCollapse.update(dt);
-      const lhState = lighthouseCollapse.update(dt);
-      activeSlowMoScale = Math.min(
-        canopyState.slowMoScale,
-        wtState.slowMoScale,
-        brState.slowMoScale,
-        lhState.slowMoScale,
-      );
-      const canopyRigNow = worldHandle.getCanopyRig();
-      if (canopyRigNow) {
-        canopyRigNow.roofPivot.position.y =
-          canopyRigNow.restRoofY + canopyState.dropOffsetM + canopyState.collapseProgress01 * 0.9;
-        canopyRigNow.roofPivot.rotation.z = canopyState.tiltRad;
-        if (canopyState.fireballOffsets.length > 0) {
-          const tmpWorld = new THREE.Vector3();
-          const tmpUp = new THREE.Vector3();
-          for (const off of canopyState.fireballOffsets) {
-            tmpWorld.set(off.x * 7.5, canopyRigNow.restRoofY + off.y * 2.5, off.z * 4.5);
-            canopyRigNow.root.localToWorld(tmpWorld);
-            tmpUp.copy(tmpWorld).normalize();
-            particles.emitExplosion(tmpWorld, tmpUp);
-          }
-          chaseCam.addShake(0.65);
-        }
-      }
-      const wtRigNow = worldHandle.getWaterTowerRig();
-      if (wtRigNow) {
-        wtRigNow.pivot.rotation.x = wtState.tiltRad;
-        if (wtState.floodBurstNow) {
-          const wtUp = wtRigNow.pos.clone().normalize();
-          const floodRes = police.applyFloodWave(
-            wtRigNow.pos,
-            WATER_TOWER_FLOOD_WRECK_RADIUS_M,
-            WATER_TOWER_FLOOD_PUSH_RADIUS_M,
-            particles,
-          );
-          const curMult = powerupManager.getScoreMultiplier();
-          for (const wreck of floodRes.wrecked) {
-            handleCruiserWreck(wreck, curMult);
-          }
-          for (let gIdx = 0; gIdx < 3; gIdx++) {
-            const ang = (gIdx / 3) * Math.PI * 2;
-            const burstPos = wtRigNow.pos
-              .clone()
-              .addScaledVector(wtRigNow.right, Math.cos(ang) * 5.0)
-              .addScaledVector(wtRigNow.forward, Math.sin(ang) * 5.0);
-            particles.emitWaterGeyser(burstPos, wtUp);
-          }
-          state.repairRig(15);
-          juice.spawnPopup(
-            truck.getPosition().clone().addScaledVector(truck.getPosition().clone().normalize(), 4.2),
-            'WATER COOLED!',
-            '#38bdf8',
-          );
-          wtRigNow.puddleMesh.visible = true;
-          chaseCam.addShake(0.95);
-        }
-        if (wtState.floodActive) {
-          wtRigNow.floodRing.visible = true;
-          wtRigNow.floodRing.scale.set(wtState.floodRadiusM, wtState.floodRadiusM, 1);
-          wtRigNow.floodMat.opacity = Math.max(0, (1 - wtState.floodProgress01) * 0.85);
-        } else {
-          wtRigNow.floodRing.visible = false;
-        }
-      }
-
-      const brRigNow = worldHandle.getBridgeGantryRig();
-      if (brRigNow) {
-        brRigNow.gantryPivot.position.y = brRigNow.restY + brState.dropOffsetM;
-        brRigNow.gantryPivot.rotation.x = brRigNow.tiltSign * brState.tiltRad;
-        if (brState.impactNow) {
-          const brUp = brRigNow.pos.clone().normalize();
-          const crushed = police.applyDropCrush(brRigNow.pos, BRIDGE_CRUSH_RADIUS_M, 'gantry', particles);
-          const curMult = powerupManager.getScoreMultiplier();
-          for (const wreck of crushed) handleCruiserWreck(wreck, curMult);
-          particles.emitExplosion(brRigNow.pos.clone().addScaledVector(brUp, 1.5), brUp);
-          particles.emitSparks(brRigNow.pos.clone().addScaledVector(brUp, 1.2), brRigNow.right, brUp, 18);
-          chaseCam.addShake(1.1);
-        }
-        if (brState.phase === 'fallen') {
-          brRigNow.hazardCooldown = Math.max(0, brRigNow.hazardCooldown - dt);
-          if (brRigNow.hazardCooldown <= 0) {
-            brRigNow.hazardCooldown = 0.2;
-            const hazardWrecks = police.checkGantryHazard(brRigNow.pos, BRIDGE_HAZARD_RADIUS_M, particles);
-            const curMult = powerupManager.getScoreMultiplier();
-            for (const wreck of hazardWrecks) handleCruiserWreck(wreck, curMult);
-          }
-        }
-      }
-
-      const lhRigNow = worldHandle.getLighthouseRig();
-      if (lhRigNow) {
-        lhRigNow.pivot.rotation.x = lhState.tiltRad;
-        if (lhState.flashBurstNow) {
-          const lhUp = lhRigNow.pos.clone().normalize();
-          const res = police.applyBlindingFlash(
-            lhRigNow.pos,
-            LIGHTHOUSE_FLASH_WRECK_RADIUS_M,
-            LIGHTHOUSE_FLASH_BLIND_RADIUS_M,
-            3.2,
-            particles,
-          );
-          const curMult = powerupManager.getScoreMultiplier();
-          for (const wreck of res.wrecked) handleCruiserWreck(wreck, curMult);
-          chopper.dazzle(LIGHTHOUSE_CHOPPER_DAZZLE_S);
-          particles.emitExplosion(lhRigNow.pos.clone().addScaledVector(lhUp, 2.2), lhUp);
-          state.showBanner('BEACON FLASH!');
-          impactFlash = 1.0;
-          chaseCam.addShake(1.0);
-        }
-        if (lhState.flashActive) {
-          lhRigNow.flashRing.visible = true;
-          lhRigNow.flashRing.scale.set(lhState.flashRadiusM, lhState.flashRadiusM, 1);
-          lhRigNow.flashMat.opacity = Math.max(0, (1 - lhState.flashProgress01) * 0.9);
-        } else {
-          lhRigNow.flashRing.visible = false;
-        }
-      }
-
-      const siloRigsNow = worldHandle.getSiloRigs();
-      for (let i = 0; i < siloRigsNow.length; i++) {
-        const sr = siloRigsNow[i];
-        const sm = siloBursts[i];
-        if (!sm) continue;
-        const sState = sm.update(dt);
-        sr.pivot.rotation.x = sState.tiltRad;
-        if (sState.dustBurstNow) {
-          const sUp = sr.pos.clone().normalize();
-          particles.emitSparks(sr.pos.clone().addScaledVector(sUp, 2.0), sr.fallDir, sUp, 14);
-          for (let pIdx = 0; pIdx < 6; pIdx++) {
-            const ang = (pIdx / 6) * Math.PI * 2;
-            const puffPos = sr.pos
-              .clone()
-              .addScaledVector(sr.right, Math.cos(ang) * 6.5)
-              .addScaledVector(sr.forward, Math.sin(ang) * 6.5)
-              .addScaledVector(sUp, 1.8);
-            particles.emitExhaustSmoke(puffPos, sUp, false);
-          }
-        }
-        if (sState.cloudActive) {
-          sr.chaffDome.visible = true;
-          sr.chaffDome.scale.set(sState.cloudRadiusM, sState.cloudRadiusM * 0.42, sState.cloudRadiusM);
-          sr.chaffMat.opacity = Math.max(0, (1 - sState.cloudProgress01) * 0.46);
-          sr.dustCooldown = Math.max(0, sr.dustCooldown - dt);
-          if (sr.dustCooldown <= 0) {
-            sr.dustCooldown = 0.35;
-            police.applyDustCloud(sr.pos, sState.cloudRadiusM, 2.5);
-          }
-        } else {
-          sr.chaffDome.visible = false;
-        }
-      }
-
-      const bbRigsNow = worldHandle.getBillboardRigs();
-      for (let i = 0; i < bbRigsNow.length; i++) {
-        const bb = bbRigsNow[i];
-        const sm = billboardDrops[i];
-        if (!sm) continue;
-        const bbState = sm.update(dt);
-        bb.pivot.rotation.x = -bb.fallSign * bbState.tiltRad;
-        if (bbState.crushNow) {
-          const dropPos = bb.pos.clone().addScaledVector(bb.fallDir, BILLBOARD_CRUSH_OFFSET_M);
-          const dropUp = dropPos.clone().normalize();
-          const crushed = police.applyDropCrush(dropPos, BILLBOARD_CRUSH_RADIUS_M, 'billboard', particles);
-          const curMult = powerupManager.getScoreMultiplier();
-          for (const wreck of crushed) handleCruiserWreck(wreck, curMult);
-          particles.emitSparks(dropPos.clone().addScaledVector(dropUp, 1.0), bb.fallDir, dropUp, 16);
-          chaseCam.addShake(0.65);
-        }
-      }
-
-      const cRigsNow = worldHandle.getContainerStackRigs();
-      let anyContainerDirty = false;
-      for (let i = 0; i < cRigsNow.length; i++) {
-        const cr = cRigsNow[i];
-        const sm = containerRamps[i];
-        if (!sm) continue;
-        const cState = sm.update(dt);
-        if (cState.crushNow) {
-          const crushed = police.applyDropCrush(cr.pos, CONTAINER_STACK_CRUSH_RADIUS_M, 'container', particles);
-          const curMult = powerupManager.getScoreMultiplier();
-          for (const wreck of crushed) handleCruiserWreck(wreck, curMult);
-          chaseCam.addShake(0.75);
-        }
-        const needUpdate = cState.phase === 'dropping' || (cState.phase === 'ramp' && !containerDirtyLast[i]);
-        if (needUpdate) {
-          const p = cState.progress01;
-          const ease = p * p;
-          const baseM = surfaceTransformMatrix(cr.lat, cr.lon, cr.heading, 0);
-          tmpSetpiecePos.set(0, 1.22, 4.8 * p);
-          tmpSetpieceEuler.set(1.42 * ease, 0, 0);
-          tmpSetpieceQuat.setFromEuler(tmpSetpieceEuler);
-          tmpSetpieceMatA.compose(tmpSetpiecePos, tmpSetpieceQuat, tmpSetpieceScale);
-          tmpSetpieceMatB.multiplyMatrices(baseM, tmpSetpieceMatA);
-          cr.mesh.setMatrixAt(cr.bottomIdx, tmpSetpieceMatB);
-
-          tmpSetpiecePos.set(0, 3.68 + (1.42 - 3.68) * ease, 0);
-          tmpSetpieceEuler.set(0, 0, cr.tiltSign * 0.28 * ease);
-          tmpSetpieceQuat.setFromEuler(tmpSetpieceEuler);
-          tmpSetpieceMatA.compose(tmpSetpiecePos, tmpSetpieceQuat, tmpSetpieceScale);
-          tmpSetpieceMatB.multiplyMatrices(baseM, tmpSetpieceMatA);
-          cr.mesh.setMatrixAt(cr.topIdx, tmpSetpieceMatB);
-
-          anyContainerDirty = true;
-          if (cState.phase === 'ramp') containerDirtyLast[i] = true;
-        }
-      }
-      if (anyContainerDirty && cRigsNow.length > 0) {
-        cRigsNow[0].mesh.instanceMatrix.needsUpdate = true;
-      }
+      activeSlowMoScale = setpieces ? setpieces.updateAnimations(dt) : 1.0;
       if (hitStopTimer > 0) {
         hitStopTimer = Math.max(0, hitStopTimer - dt);
         accumulator = 0;

@@ -17,14 +17,14 @@ describe('JobFormManager', () => {
     expect(mgr.getActiveForm()).toBe('stock');
     expect(mgr.getState().unlockedForms).toEqual(['stock']);
 
-    const logEv = mgr.evaluateUnlocks({ ...baseStats, treesFelled: 6 });
+    const logEv = mgr.evaluateUnlocks({ ...baseStats, treesFelled: 3 });
     expect(logEv?.form).toBe('logging');
     expect(mgr.hasLogDropPerk()).toBe(true);
     expect(mgr.getScoreMultiplier()).toBe(1);
 
     const dozerEv = mgr.evaluateUnlocks({
       ...baseStats,
-      treesFelled: 6,
+      treesFelled: 3,
       buildingsSmashed: 2,
     });
     expect(dozerEv?.form).toBe('dozer');
@@ -34,7 +34,7 @@ describe('JobFormManager', () => {
 
     const tankerEv = mgr.evaluateUnlocks({
       ...baseStats,
-      treesFelled: 6,
+      treesFelled: 3,
       buildingsSmashed: 2,
       canopyCollapsed: true,
     });
@@ -44,7 +44,7 @@ describe('JobFormManager', () => {
 
     const bcastEv = mgr.evaluateUnlocks({
       ...baseStats,
-      treesFelled: 6,
+      treesFelled: 3,
       buildingsSmashed: 2,
       canopyCollapsed: true,
       wantedStars: 4,

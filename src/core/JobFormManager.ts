@@ -56,7 +56,7 @@ export const JOB_FORM_DEFS: Record<JobFormId, JobFormDef> = {
     perkSummary: 'DRIFT DROPS LOGS',
     banner: 'TIMBER HAULER! DRIFT TO DROP LOGS!',
     color: '#4ade80',
-    unlockHint: 'FELL 6 TREES',
+    unlockHint: 'FELL 3 TREES',
   },
   dozer: {
     id: 'dozer',
@@ -87,7 +87,7 @@ export const JOB_FORM_DEFS: Record<JobFormId, JobFormDef> = {
   },
 };
 
-export const LOGGING_UNLOCK_TREES = 6;
+export const LOGGING_UNLOCK_TREES = 3;
 export const DOZER_UNLOCK_BUILDINGS = 2;
 export const TANKER_UNLOCK_PUMPS = 4;
 export const BROADCAST_UNLOCK_STARS = 4;

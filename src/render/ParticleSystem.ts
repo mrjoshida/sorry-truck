@@ -50,6 +50,7 @@ class SpriteParticlePool {
   private readonly mat: THREE.ShaderMaterial;
   private readonly maxCount: number;
   private cursor = 0;
+  private readonly _up = new THREE.Vector3();
 
   constructor(
     scene: THREE.Scene,
@@ -175,8 +176,8 @@ class SpriteParticlePool {
       }
 
       if (p.gravityScale !== 0) {
-        const up = p.pos.clone().normalize();
-        p.vel.addScaledVector(up, -18.0 * p.gravityScale * dt);
+        this._up.copy(p.pos).normalize();
+        p.vel.addScaledVector(this._up, -18.0 * p.gravityScale * dt);
       }
       p.pos.addScaledVector(p.vel, dt);
       const t = p.age / p.life;
@@ -196,12 +197,28 @@ class SpriteParticlePool {
       (this.geo.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
     }
   }
+
+  clear(): void {
+    this.cursor = 0;
+    for (let i = 0; i < this.maxCount; i++) {
+      this.particles[i].alive = false;
+      this.alphas[i] = 0;
+      this.sizes[i] = 0;
+    }
+    (this.geo.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
+    (this.geo.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
+  }
 }
 
 export class ParticleSystem {
   private readonly glowPool: SpriteParticlePool;
   private readonly smokePool: SpriteParticlePool;
   private readonly waterPool: SpriteParticlePool;
+
+  // Reusable scratch vectors for zero-allocation particle & sleet stepping
+  private readonly _right = new THREE.Vector3();
+  private readonly _tmp = new THREE.Vector3();
+  private readonly _dir = new THREE.Vector3();
 
   // Lightweight winter sleet/snow flakes orbiting near the player
   private readonly sleetCount = 150;
@@ -320,8 +337,7 @@ export class ParticleSystem {
     anchorUp: THREE.Vector3,
     anchorForward: THREE.Vector3,
   ): void {
-    const right = new THREE.Vector3().crossVectors(anchorForward, anchorUp).normalize();
-    const tmp = new THREE.Vector3();
+    this._right.crossVectors(anchorForward, anchorUp).normalize();
     for (let i = 0; i < this.sleetCount; i++) {
       const o = this.sleetOffsets[i];
       o.y -= (6.2 + (i % 5) * 0.7) * dt;
@@ -330,16 +346,23 @@ export class ParticleSystem {
       if (o.y < 0.2) o.y += 20;
       if (o.x < -29) o.x += 58;
       if (o.z < -29) o.z += 58;
-      tmp
+      this._tmp
         .copy(anchorPos)
-        .addScaledVector(right, o.x)
+        .addScaledVector(this._right, o.x)
         .addScaledVector(anchorUp, o.y)
         .addScaledVector(anchorForward, o.z);
-      this.sleetPos[i * 3] = tmp.x;
-      this.sleetPos[i * 3 + 1] = tmp.y;
-      this.sleetPos[i * 3 + 2] = tmp.z;
+      this.sleetPos[i * 3] = this._tmp.x;
+      this.sleetPos[i * 3 + 1] = this._tmp.y;
+      this.sleetPos[i * 3 + 2] = this._tmp.z;
     }
     (this.sleetGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  clear(): void {
+    this.glowPool.clear();
+    this.smokePool.clear();
+    this.waterPool.clear();
+    void this._dir;
   }
 
   update(dt: number, viewportHeightPx = 720): void {

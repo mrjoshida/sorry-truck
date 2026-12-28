@@ -44,6 +44,7 @@ interface TrafficCar {
   hitLabel: string;
   dollars: number;
   lane: 'equator' | 'ridgeway' | 'coastal';
+  initialAngle: number;
   angle: number;
   dir: number;
   offset: number;
@@ -701,6 +702,7 @@ export class CivilianTraffic {
         hitLabel,
         dollars,
         lane,
+        initialAngle: angle,
         angle,
         dir,
         offset,
@@ -722,6 +724,23 @@ export class CivilianTraffic {
 
   getKit(): SharedVehicleKit {
     return this.kit;
+  }
+
+  reset(): void {
+    for (const c of this.cars) {
+      c.angle = c.initialAngle;
+      c.hitCooldown = 0;
+      c.knockTimer = 0;
+      c.knockVel.set(0, 0, 0);
+      c.tumbleRateX = 0;
+      c.tumbleRateY = 0;
+      c.tumbleRateZ = 0;
+      c.detachActive = false;
+      c.detachVel.set(0, 0, 0);
+      c.looseDetach.visible = false;
+      c.attachedDetach.visible = true;
+      this.syncCruiseTransform(c);
+    }
   }
 
   update(
