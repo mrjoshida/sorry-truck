@@ -584,87 +584,281 @@ def build_sorry_truck() -> None:
         add_box(f"TaillightBezel{side}", (sx, -3.00, 0.99), (0.44, 0.08, 0.20), mat_chrome, root, bevel=0.015)
         add_box(f"Taillight{side}", (sx, -3.04, 0.99), (0.38, 0.06, 0.14), mat_taillight, root, bevel=0.02)
 
-    # --- 3. GIANT SCULPTED 3D GRINNING FANGED SKULL CAB ---
-    add_box("ThroatCavity", (0.0, 1.38, 1.60), (1.38, 1.32, 1.35), mat_cavity, root)
-    add_box("GrilleCrown", (0.0, 1.92, 1.62), (1.28, 0.12, 0.075), mat_chrome, root, bevel=0.016, bevel_segs=1)
-    add_box("GrilleSill", (0.0, 1.92, 0.94), (1.28, 0.12, 0.075), mat_chrome, root, bevel=0.016, bevel_segs=1)
+    # --- 3. SEAMLESS HOT-ROD SCULPTED SKULL CAB (continuous bmesh cranium + mandible + curved monster fangs) ---
+    add_box("ThroatCavity", (0.0, 1.44, 1.38), (1.06, 0.86, 1.06), mat_cavity, root)
+    add_box("GrilleCrown", (0.0, 1.46, 1.62), (1.28, 0.12, 0.075), mat_chrome, root, bevel=0.016, bevel_segs=1)
+    add_box("GrilleSill", (0.0, 1.46, 0.94), (1.28, 0.12, 0.075), mat_chrome, root, bevel=0.016, bevel_segs=1)
     for sgn in (-1.0, 1.0):
-        add_box(f"GrilleCheek{sgn}", (sgn * 0.64, 1.92, 1.28), (0.085, 0.12, 0.72), mat_chrome, root, rot=(0.0, sgn * 0.08, 0.0), bevel=0.016, bevel_segs=1)
+        add_box(f"GrilleCheek{sgn}", (sgn * 0.64, 1.46, 1.28), (0.085, 0.12, 0.72), mat_chrome, root, rot=(0.0, sgn * 0.08, 0.0), bevel=0.016, bevel_segs=1)
     for i in range(7):
         gx = -0.48 + i * 0.16
-        add_box(f"GrilleSlat_{i}", (gx, 1.90, 1.26), (0.052, 0.08, 0.66), mat_chrome, root, bevel=0.012, bevel_segs=1)
+        add_box(f"GrilleSlat_{i}", (gx, 1.44, 1.26), (0.052, 0.08, 0.66), mat_chrome, root, bevel=0.012, bevel_segs=1)
 
-    # Main cranium + sharpened supraorbital brow ridges + outer temporal crests + glabellar keystone
-    add_sphere("SkullCranium", (0.0, 1.15, 2.38), (1.28, 1.24, 1.05), mat_bone, root, segs=26, rings=18, box_uv=True)
-    add_sphere("SkullBrow", (0.0, 1.88, 2.28), (1.16, 0.66, 0.48), mat_bone, root, segs=22, rings=14, box_uv=True)
-    add_box("BrowRidgeL", (-0.54, 2.34, 2.54), (0.72, 0.22, 0.16), mat_bone, root, rot=(0.20, 0.08, -0.26), bevel=0.045, bevel_segs=1, box_uv=True)
-    add_box("BrowRidgeR", (0.54, 2.34, 2.54), (0.72, 0.22, 0.16), mat_bone, root, rot=(0.20, -0.08, 0.26), bevel=0.045, bevel_segs=1, box_uv=True)
-    add_box("BrowArchOuterL", (-0.98, 2.14, 2.38), (0.28, 0.34, 0.26), mat_bone, root, rot=(0.14, -0.26, -0.42), bevel=0.05, bevel_segs=1, box_uv=True)
-    add_box("BrowArchOuterR", (0.98, 2.14, 2.38), (0.28, 0.34, 0.26), mat_bone, root, rot=(0.14, 0.26, 0.42), bevel=0.05, bevel_segs=1, box_uv=True)
-    add_box("TemporalRidgeL", (-1.12, 1.56, 2.36), (0.16, 0.72, 0.18), mat_bone, root, rot=(0.12, 0.18, -0.14), bevel=0.04, bevel_segs=1, box_uv=True)
-    add_box("TemporalRidgeR", (1.12, 1.56, 2.36), (0.16, 0.72, 0.18), mat_bone, root, rot=(0.12, -0.18, 0.14), bevel=0.04, bevel_segs=1, box_uv=True)
-    add_box("GlabellaRidge", (0.0, 2.41, 2.43), (0.24, 0.20, 0.24), mat_bone, root, rot=(0.18, 0.0, 0.0), bevel=0.05, bevel_segs=1, box_uv=True)
+    def gauss(val: float, center: float, sigma: float) -> float:
+        d = (val - center) / sigma
+        return math.exp(-d * d)
 
-    # Sculpted nasal arch + central bone septum divider framing deep piriform cavity
-    add_box("NasalArchTop", (0.0, 2.36, 2.15), (0.24, 0.22, 0.14), mat_bone, root, rot=(-0.22, 0.0, 0.0), bevel=0.04, bevel_segs=1, box_uv=True)
-    add_box("NasalSeptum", (0.0, 2.36, 1.92), (0.045, 0.20, 0.34), mat_bone, root, rot=(-0.20, 0.0, 0.0), bevel=0.012, bevel_segs=1, box_uv=True)
-    add_box("NasalWallL", (-0.21, 2.32, 1.94), (0.11, 0.20, 0.34), mat_bone, root, rot=(-0.18, 0.24, -0.15), bevel=0.03, bevel_segs=1, box_uv=True)
-    add_box("NasalWallR", (0.21, 2.32, 1.94), (0.11, 0.20, 0.34), mat_bone, root, rot=(-0.18, -0.24, 0.15), bevel=0.03, bevel_segs=1, box_uv=True)
+    def apply_spherical_uvs(obj) -> None:
+        """Continuous spherical UV wrap (zero boxy seam patches across cheekbones/snout)."""
+        mesh = obj.data
+        if not mesh.uv_layers:
+            mesh.uv_layers.new(name="UVMap")
+        else:
+            mesh.uv_layers[0].name = "UVMap"
+        uv_layer = mesh.uv_layers.active.data
+        xs = [v.co.x for v in mesh.vertices]
+        ys = [v.co.y for v in mesh.vertices]
+        zs = [v.co.z for v in mesh.vertices]
+        cx = 0.5 * (min(xs) + max(xs))
+        cy = 0.5 * (min(ys) + max(ys))
+        cz = 0.5 * (min(zs) + max(zs))
+        for poly in mesh.polygons:
+            for li in poly.loop_indices:
+                co = mesh.vertices[mesh.loops[li].vertex_index].co
+                dx, dy, dz = co.x - cx, co.y - cy, co.z - cz
+                u = (math.atan2(dx, dy) / math.tau) + 0.5
+                r = max(1e-4, math.sqrt(dx * dx + dy * dy + dz * dz))
+                v = 0.5 + math.asin(max(-1.0, min(1.0, dz / r))) / math.pi
+                uv_layer[li].uv = (u, v)
 
-    # Sharper cheekbones, canine buttresses & faceted zygomatic arches
-    add_sphere("CheekL", (-0.84, 1.90, 1.88), (0.48, 0.52, 0.32), mat_bone, root, rot=(0.0, -0.18, -0.12), box_uv=True)
-    add_sphere("CheekR", (0.84, 1.90, 1.88), (0.48, 0.52, 0.32), mat_bone, root, rot=(0.0, 0.18, 0.12), box_uv=True)
-    add_box("CheekBladeL", (-0.88, 2.02, 1.92), (0.50, 0.34, 0.16), mat_bone, root, rot=(0.12, -0.20, -0.28), bevel=0.04, bevel_segs=1, box_uv=True)
-    add_box("CheekBladeR", (0.88, 2.02, 1.92), (0.50, 0.34, 0.16), mat_bone, root, rot=(0.12, 0.20, 0.28), bevel=0.04, bevel_segs=1, box_uv=True)
-    add_box("CanineButtressL", (-0.48, 2.36, 1.69), (0.18, 0.18, 0.34), mat_bone, root, rot=(0.12, -0.12, -0.22), bevel=0.04, bevel_segs=1, box_uv=True)
-    add_box("CanineButtressR", (0.48, 2.36, 1.69), (0.18, 0.18, 0.34), mat_bone, root, rot=(0.12, 0.12, 0.22), bevel=0.04, bevel_segs=1, box_uv=True)
-    add_box("ZygomaticL", (-1.04, 1.38, 1.92), (0.22, 1.00, 0.18), mat_bone, root, bevel=0.045, bevel_segs=1, box_uv=True)
-    add_box("ZygomaticR", (1.04, 1.38, 1.92), (0.22, 1.00, 0.18), mat_bone, root, bevel=0.045, bevel_segs=1, box_uv=True)
+    def add_sculpted_skull_upper() -> bpy.types.Object:
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=56, v_segments=40, radius=1.0)
+        cx, cy, cz = 0.0, 1.38, 2.22
+        for v in bm.verts:
+            ux, uy, uz = v.co.x, v.co.y, v.co.z
+            ax = abs(ux)
+            sgn = 1.0 if ux >= 0.0 else -1.0
 
-    # Upper snout / maxilla + fleshy dark gum ridge
-    add_sphere("UpperJaw", (0.0, 2.02, 1.66), (0.86, 0.58, 0.34), mat_bone, root, box_uv=True)
-    add_sphere("UpperGumRidge", (0.0, 2.00, 1.48), (0.76, 0.52, 0.14), mat_gum, root)
-    add_cone("NoseCavity", (0.0, 2.38, 1.92), 0.23, 0.03, 0.38, mat_cavity, root, rot=(-0.22, 0.0, 0.0), verts=8)
-    add_sphere("EyeSocketL", (-0.52, 2.08, 2.20), (0.36, 0.28, 0.30), mat_cavity, root)
-    add_sphere("EyeSocketR", (0.52, 2.08, 2.20), (0.36, 0.28, 0.30), mat_cavity, root)
+            # Sleek anatomical base cranium (taller & narrower than old balloon sphere)
+            x = ux * 1.15
+            y = uy * 1.24
+            z = uz * 0.94
 
+            # Occipital rear tuck toward sleeper cab
+            rear_t = max(0.0, -uy - 0.10)
+            x *= 1.0 - 0.16 * rear_t * (1.0 - max(0.0, uz) * 0.5)
+            y += rear_t * 0.12
+
+            # Hourglass temporal hollows behind brows & above cheekbones
+            temple = gauss(uy, 0.24, 0.34) * gauss(uz, 0.16, 0.28) * max(0.0, ax - 0.45)
+            x -= sgn * 0.20 * temple
+
+            # Smooth lower cranial taper beneath cheekbones (continuous into upper maxilla, no flat shelf!)
+            if uz < -0.10:
+                t_low = min(1.0, (-uz - 0.10) / 0.85)
+                x *= 1.0 - 0.30 * (t_low ** 1.15)
+                if uy < 0.20:
+                    y += 0.26 * t_low * min(1.0, (0.20 - uy) * 1.4)
+
+            # Fierce supraorbital brow crest sweeping forward with V-dip at glabella
+            brow_z = 0.26 - 0.09 * gauss(ax, 0.0, 0.22)
+            brow_mask = gauss(uz, brow_z, 0.13) * max(0.0, uy - 0.28) * (1.0 - 0.42 * max(0.0, ax - 0.72))
+            y += 0.22 * brow_mask
+            z += 0.045 * brow_mask
+
+            # Deeply carved concave orbital eye sockets
+            eye_front = max(0.0, uy - 0.32)
+            socket = gauss(ax, 0.44, 0.19) * gauss(uz, -0.01, 0.17) * min(1.0, eye_front * 2.2)
+            y -= 0.30 * socket
+
+            # Angular zygomatic cheekbones flaring out and forward smoothly into jawline
+            cheek = gauss(ax, 0.74, 0.22) * gauss(uz, -0.25, 0.16) * gauss(uy, 0.48, 0.30)
+            x += sgn * 0.14 * cheek
+            y += 0.10 * cheek
+
+            # Subtle sculpted sub-malar hollow beneath cheekbones (never cuts a hard cliff!)
+            sub_malar = gauss(ax, 0.74, 0.24) * gauss(uz, -0.58, 0.18) * gauss(uy, 0.40, 0.34)
+            x -= sgn * 0.11 * sub_malar
+            y -= 0.05 * sub_malar
+
+            # Crisp nasal bridge crest + deeply carved piriform nasal cavity
+            nasal_bridge = gauss(ax, 0.0, 0.11) * gauss(uz, 0.05, 0.15) * max(0.0, uy - 0.55)
+            y += 0.12 * nasal_bridge
+            nose_hole = gauss(ax, 0.0, 0.15) * gauss(uz, -0.27, 0.16) * max(0.0, uy - 0.52)
+            y -= 0.28 * nose_hole
+
+            # Smooth tapered hot-rod maxilla & alveolar arch extending down right behind teeth!
+            maxilla_mask = gauss(uz, -0.66, 0.28) * max(0.0, uy - 0.14)
+            y += 0.22 * maxilla_mask * (1.0 - 0.40 * (ax ** 1.4))
+            canine_flute = gauss(ax, 0.38, 0.11) * gauss(uz, -0.62, 0.22) * max(0.0, uy - 0.42)
+            y += 0.065 * canine_flute
+            x += sgn * 0.03 * canine_flute
+
+            wz = cz + z
+            if wz < 1.46:
+                wz = 1.46 + (wz - 1.46) * 0.20
+            v.co.x = cx + x
+            v.co.y = cy + y
+            v.co.z = wz
+
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        mesh = bpy.data.meshes.new("SculptedSkullUpperMesh")
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new("SculptedSkullUpper", mesh)
+        bpy.context.collection.objects.link(obj)
+        for p in obj.data.polygons:
+            p.use_smooth = True
+        apply_spherical_uvs(obj)
+        obj.data.materials.append(mat_bone)
+        obj.parent = root
+        return obj
+
+    def add_fang(name: str, loc, radius: float, height: float, yaw_z: float, parent, point_up: bool = False) -> None:
+        """Build a fierce smooth-shaded 3-ring curved hot-rod skull fang curving inward (-Y)."""
+        bm = bmesh.new()
+        hh = height * 0.5
+        s = 1.0 if point_up else -1.0
+        segs = 8
+        stops = [
+            (-s * hh, radius, 0.0, 1.0),              # rooted base embedded cleanly in bone
+            (s * hh * 0.08, radius * 0.78, -0.024, 1.05),  # thick mid-shaft hooking back into mouth
+            (s * hh, radius * 0.14, -0.052, 1.0),     # sharp rounded fang tip
+        ]
+        rings = []
+        for z_off, rad, y_off, y_stretch in stops:
+            ring = []
+            for k in range(segs):
+                a = (k / segs) * math.tau
+                ring.append(bm.verts.new((math.cos(a) * rad, y_off + math.sin(a) * rad * y_stretch, z_off)))
+            rings.append(ring)
+        for r_i in range(len(rings) - 1):
+            r0, r1 = rings[r_i], rings[r_i + 1]
+            for k in range(segs):
+                kn = (k + 1) % segs
+                bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+        bm.faces.new(list(reversed(rings[0])))
+        bm.faces.new(rings[-1])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        mesh = bpy.data.meshes.new(f"{name}Mesh")
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new(name, mesh)
+        bpy.context.collection.objects.link(obj)
+        obj.location = loc
+        obj.rotation_euler = (0.0, 0.0, yaw_z)
+        for p in obj.data.polygons:
+            p.use_smooth = True
+        normalize_uv_layer_name(obj)
+        obj.data.materials.append(mat_tooth)
+        obj.parent = parent
+
+    def add_sculpted_mandible(parent) -> bpy.types.Object:
+        # Swept U-shaped horseshoe mandible with bold square chin, crisp gonial angles & ascending rami
+        bm = bmesh.new()
+        profile_stops = [
+            # (center_xyz, width_x_or_rad, height_z, yaw_angle)
+            ((-0.70, 0.04, 0.24), 0.11, 0.18, math.pi * 0.50),   # left ramus top
+            ((-0.72, 0.12, -0.02), 0.12, 0.19, math.pi * 0.48),  # left ramus mid
+            ((-0.68, 0.28, -0.17), 0.14, 0.20, math.pi * 0.42),  # left gonial jaw corner
+            ((-0.56, 0.66, -0.18), 0.13, 0.19, math.pi * 0.30),  # left jawline
+            ((-0.34, 1.00, -0.18), 0.13, 0.20, math.pi * 0.14),  # left chin flank
+            ((0.00, 1.16, -0.18), 0.17, 0.24, 0.0),              # bold square chin boss (visible above bumper!)
+            ((0.34, 1.00, -0.18), 0.13, 0.20, -math.pi * 0.14),  # right chin flank
+            ((0.56, 0.66, -0.18), 0.13, 0.19, -math.pi * 0.30),  # right jawline
+            ((0.68, 0.28, -0.17), 0.14, 0.20, -math.pi * 0.42),  # right gonial jaw corner
+            ((0.72, 0.12, -0.02), 0.12, 0.19, -math.pi * 0.48),  # right ramus mid
+            ((0.70, 0.04, 0.24), 0.11, 0.18, -math.pi * 0.50),   # right ramus top
+        ]
+        ring_segs = 10
+        rings = []
+        for idx, ((px, py, pz), rw, rh, yaw) in enumerate(profile_stops):
+            # Build squared-off rounded cross-section in local (tangent, normal, z) plane
+            nx, ny = math.sin(yaw), math.cos(yaw)
+            ring = []
+            for k in range(ring_segs):
+                a = (k / ring_segs) * math.tau
+                ca, sa = math.cos(a), math.sin(a)
+                # Superellipse gives chiseled jaw facets instead of puffy sausage tube!
+                u = math.copysign(abs(ca) ** 0.72, ca) * rw
+                w = math.copysign(abs(sa) ** 0.72, sa) * rh
+                # Slight mental cleft flat on chin center front
+                if idx == 5 and ca > 0.45:
+                    u -= 0.025 * (ca - 0.45)
+                ring.append(bm.verts.new((px + nx * u, py + ny * u, pz + w)))
+            rings.append(ring)
+
+        for r_i in range(len(rings) - 1):
+            r0, r1 = rings[r_i], rings[r_i + 1]
+            for k in range(ring_segs):
+                kn = (k + 1) % ring_segs
+                bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+        bm.faces.new(list(reversed(rings[0])))
+        bm.faces.new(rings[-1])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        mesh = bpy.data.meshes.new("SculptedMandibleMesh")
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new("SculptedMandible", mesh)
+        bpy.context.collection.objects.link(obj)
+        for p in obj.data.polygons:
+            p.use_smooth = True
+        ensure_box_uvs(obj)
+        obj.data.materials.append(mat_bone)
+        obj.parent = parent
+        return obj
+
+    add_sculpted_skull_upper()
+
+    # Sleek swept zygomatic arch bridges tucked snugly into the cheekbones
+    for sgn in (-1.0, 1.0):
+        add_box(f"ZygomaticBridge_{sgn}", (sgn * 0.85, 1.50, 1.94), (0.10, 0.68, 0.11), mat_bone, root, rot=(0.06, sgn * 0.10, -sgn * 0.08), bevel=0.032, bevel_segs=2, box_uv=True)
+
+    # Dark inner orbital & nasal recesses seated inside the carved skull sockets
+    add_box("NasalSeptum", (0.0, 2.34, 1.95), (0.042, 0.22, 0.30), mat_bone, root, rot=(-0.18, 0.0, 0.0), bevel=0.01, bevel_segs=1, box_uv=True)
+    add_cone("NoseCavity", (0.0, 2.32, 1.94), 0.19, 0.03, 0.28, mat_cavity, root, rot=(-0.22, 0.0, 0.0), verts=6)
+    add_sphere("EyeSocketL", (-0.46, 2.08, 2.20), (0.31, 0.26, 0.26), mat_cavity, root)
+    add_sphere("EyeSocketR", (0.46, 2.08, 2.20), (0.31, 0.26, 0.26), mat_cavity, root)
+
+    # Fierce curved 3-ring monster fangs emerging straight out of the sculpted bone maxilla (zero pink gum strip!)
     for i in range(10):
         t = (i - 4.5) / 4.5
-        ang = t * 0.92
-        tx = math.sin(ang) * 0.72
-        ty = 1.96 + math.cos(ang) * 0.52
-        fang_len = 0.29 if abs(i - 4.5) in (2.5, 1.5) else 0.22
-        add_cone(
+        ang = t * 0.96
+        tx = math.sin(ang) * 0.65
+        ty = 1.92 + math.cos(ang) * 0.46
+        if i in (2, 7):
+            fr, fh = 0.072, 0.31
+        elif i in (3, 4, 5, 6):
+            fr, fh = 0.064, 0.23
+        else:
+            fr, fh = 0.058, 0.19
+        add_fang(
             f"UpperFang_{i}",
-            (tx, ty, 1.42 - fang_len * 0.32),
-            0.075,
-            0.012,
-            fang_len,
-            mat_tooth,
+            (tx, ty, 1.48 - fh * 0.38),
+            fr,
+            fh,
+            -ang * 0.85,
             root,
-            rot=(math.pi, 0.0, 0.0),
-            verts=8,
+            point_up=False,
         )
 
     # --- ARTICULATED JAW PIVOT (opens dynamically with live Web Audio RMS!) ---
     jaw_pivot = add_empty("JawPivot", (0.0, 1.25, 1.28), root)
-    add_sphere("LowerMandible", (0.0, 0.68, -0.22), (0.76, 0.62, 0.28), mat_bone, jaw_pivot, box_uv=True)
-    add_box("ChinRidge", (0.0, 1.18, -0.26), (0.54, 0.22, 0.22), mat_bone, jaw_pivot, bevel=0.055, box_uv=True)
-    add_sphere("LowerGumRidge", (0.0, 0.64, -0.08), (0.68, 0.54, 0.12), mat_gum, jaw_pivot)
-    add_box("JawSideL", (-0.64, 0.32, -0.06), (0.24, 0.72, 0.30), mat_bone, jaw_pivot, bevel=0.055, box_uv=True)
-    add_box("JawSideR", (0.64, 0.32, -0.06), (0.24, 0.72, 0.30), mat_bone, jaw_pivot, bevel=0.055, box_uv=True)
+    add_sculpted_mandible(jaw_pivot)
+    add_sphere("LowerGumRidge", (0.0, 0.56, -0.14), (0.52, 0.36, 0.08), mat_gum, jaw_pivot)
     for sgn in (-1.0, 1.0):
-        add_cyl(f"JawPiston_{sgn}", (sgn * 0.76, 0.14, 0.16), 0.055, 0.36, mat_chrome, jaw_pivot, rot=(0.45, 0.0, 0.0), verts=10)
-    add_sphere("PinkTongue", (0.0, 0.56, -0.04), (0.48, 0.44, 0.16), mat_tongue, jaw_pivot)
+        add_cyl(f"JawPiston_{sgn}", (sgn * 0.72, 0.08, 0.18), 0.052, 0.38, mat_chrome, jaw_pivot, rot=(0.45, 0.0, 0.0), verts=10)
+    add_sphere("PinkTongue", (0.0, 0.56, -0.04), (0.44, 0.42, 0.14), mat_tongue, jaw_pivot)
     for i in range(8):
         t = (i - 3.5) / 3.5
-        ang = t * 0.85
-        tx = math.sin(ang) * 0.62
-        ty = 0.62 + math.cos(ang) * 0.48
-        add_cone(f"LowerFang_{i}", (tx, ty, 0.05), 0.068, 0.012, 0.22, mat_tooth, jaw_pivot, verts=8)
+        ang = t * 0.88
+        tx = math.sin(ang) * 0.56
+        ty = 0.56 + math.cos(ang) * 0.44
+        is_canine = i in (1, 6)
+        fr, fh = (0.062, 0.24) if is_canine else (0.054, 0.18)
+        add_fang(
+            f"LowerFang_{i}",
+            (tx, ty, 0.02 + fh * 0.26),
+            fr,
+            fh,
+            -ang * 0.82,
+            jaw_pivot,
+            point_up=True,
+        )
 
     # --- 4. SCULPTED WAYFARER SUNGLASSES (swept flared corners, keyhole bridge, wrap-around cant, fierce glowing eyes) ---
-    shades_root = add_empty("SunglassesRoot", (0.0, 2.58, 2.24), root)
+    shades_root = add_empty("SunglassesRoot", (0.0, 2.48, 2.22), root)
 
     def add_wayfarer_eye(side: str, sgn: float) -> None:
         # Wrap slightly around the skull's curved brow & add iconic Wayfarer pantoscopic tilt
@@ -801,47 +995,32 @@ def build_sorry_truck() -> None:
 
     # --- 5. PROGRESSIVE FACE DAMAGE NODES (toggled by SorryTruck based on health01!) ---
     dmg1 = add_empty("DamageStage1", (0.0, 0.0, 0.0), root)
-    add_box("Dmg1CheekCrackA", (-0.82, 2.34, 1.84), (0.36, 0.06, 0.045), mat_scorch, dmg1, rot=(0.0, 0.52, -0.35))
-    add_box("Dmg1CheekCrackB", (-0.72, 2.36, 1.74), (0.24, 0.05, 0.035), mat_scorch, dmg1, rot=(0.0, -0.45, -0.30))
-    add_box("Dmg1BrowScuff", (0.48, 2.46, 2.52), (0.38, 0.08, 0.08), mat_scorch, dmg1, rot=(0.2, 0.35, 0.18))
-    add_sphere("Dmg1CheekBruise", (-0.88, 2.28, 1.88), (0.18, 0.07, 0.14), mat_scorch, dmg1)
+    add_box("Dmg1CheekCrackA", (-0.66, 2.18, 1.90), (0.28, 0.05, 0.038), mat_scorch, dmg1, rot=(0.0, 0.52, -0.35))
+    add_box("Dmg1CheekCrackB", (-0.58, 2.20, 1.78), (0.20, 0.04, 0.030), mat_scorch, dmg1, rot=(0.0, -0.45, -0.30))
+    add_box("Dmg1BrowScuff", (0.42, 2.44, 2.46), (0.30, 0.06, 0.06), mat_scorch, dmg1, rot=(0.2, 0.35, 0.18))
+    add_sphere("Dmg1CheekBruise", (-0.70, 2.14, 1.94), (0.14, 0.05, 0.10), mat_scorch, dmg1)
 
     dmg2 = add_empty("DamageStage2", (0.0, 0.0, 0.0), root)
-    add_sphere("Dmg2ScorchL", (-0.64, 2.32, 1.72), (0.28, 0.09, 0.22), mat_scorch, dmg2)
-    add_sphere("Dmg2ScorchR", (0.72, 2.30, 1.90), (0.26, 0.08, 0.18), mat_scorch, dmg2)
-    add_box("Dmg2SnoutCrack", (0.18, 2.49, 1.68), (0.40, 0.05, 0.040), mat_scorch, dmg2, rot=(0.0, 0.42, 0.18))
-    add_box("Dmg2ForeheadSoot", (-0.18, 2.40, 2.66), (0.48, 0.08, 0.12), mat_scorch, dmg2, rot=(0.35, -0.25, 0.0))
-    add_box("Dmg2LensCrackA", (0.62, 2.68, 2.24), (0.76, 0.03, 0.03), mat_lens_crack, dmg2, rot=(0.0, 0.58, 0.0))
-    add_box("Dmg2LensCrackB", (0.58, 2.68, 2.24), (0.52, 0.03, 0.025), mat_lens_crack, dmg2, rot=(0.0, -0.68, 0.0))
+    add_sphere("Dmg2ScorchL", (-0.52, 2.26, 1.82), (0.20, 0.06, 0.14), mat_scorch, dmg2)
+    add_sphere("Dmg2ScorchR", (0.58, 2.22, 1.92), (0.18, 0.06, 0.13), mat_scorch, dmg2)
+    add_box("Dmg2SnoutCrack", (0.14, 2.38, 1.74), (0.30, 0.04, 0.032), mat_scorch, dmg2, rot=(0.0, 0.42, 0.18))
+    add_box("Dmg2ForeheadSoot", (-0.16, 2.36, 2.58), (0.36, 0.06, 0.09), mat_scorch, dmg2, rot=(0.35, -0.25, 0.0))
+    add_box("Dmg2LensCrackA", (0.63, 2.58, 2.22), (0.68, 0.03, 0.028), mat_lens_crack, dmg2, rot=(0.0, 0.58, -0.14))
+    add_box("Dmg2LensCrackB", (0.59, 2.58, 2.22), (0.48, 0.03, 0.024), mat_lens_crack, dmg2, rot=(0.0, -0.68, -0.14))
 
     # --- 6. FITTED PAISLEY BIKER BANDANA, FOLDED CUFF, CONFORMED SKULL-WRENCH EMBLEM & AMBER ROOF LIGHTS ---
-    bd_cx, bd_cy, bd_cz = 0.0, 1.06, 2.66
-    bd_rx, bd_ry, bd_rz = 1.33, 1.35, 0.72
+    bd_cx, bd_cy, bd_cz = 0.0, 1.24, 2.58
+    bd_rx, bd_ry, bd_rz = 1.22, 1.28, 0.68
     add_sphere("BandanaDome", (bd_cx, bd_cy, bd_cz), (bd_rx, bd_ry, bd_rz), mat_bandana, root, segs=32, rings=20, box_uv=True)
 
     # Folded lower brow headband cuff wrapping snugly above the Wayfarer brow line
-    cuff = add_torus("BandanaCuff", (bd_cx, bd_cy, bd_cz - 0.09), 1.32, 0.115, mat_bandana, root, rot=(0.08, 0.0, 0.0), maj_segs=32, min_segs=10)
-    cuff.scale = (1.01, 1.02, 1.24)
+    cuff = add_torus("BandanaCuff", (bd_cx, bd_cy, bd_cz - 0.08), 1.21, 0.105, mat_bandana, root, rot=(0.08, 0.0, 0.0), maj_segs=32, min_segs=10)
+    cuff.scale = (1.01, 1.04, 1.20)
     bpy.ops.object.select_all(action="DESELECT")
     cuff.select_set(True)
     bpy.context.view_layer.objects.active = cuff
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     ensure_box_uvs(cuff)
-
-    # Subtle fabric tension folds sweeping back toward the rear knot
-    for side, sgn in (("L", -1.0), ("R", 1.0)):
-        add_torus(
-            f"BandanaFold_{side}",
-            (sgn * 0.56, bd_cy - 0.08, bd_cz + 0.10),
-            0.98,
-            0.048,
-            mat_bandana,
-            root,
-            rot=(0.18, sgn * 0.36, 0.0),
-            maj_segs=24,
-            min_segs=8,
-        )
-        ensure_box_uvs(bpy.data.objects[f"BandanaFold_{side}"])
 
     # Curved bmesh patch conformed directly onto the front forehead curvature of BandanaDome (zero floating edge!)
     bm_em = bmesh.new()
