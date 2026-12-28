@@ -6,7 +6,12 @@ import type { ActivePowerupEntry } from '../core/PowerupManager';
 import type { JobFormDef, JobFormTier } from '../core/JobFormManager';
 import type { TruckDamageSnapshot } from '../core/TruckDamageModel';
 import type { TruckVariant } from '../entities/SorryTruck';
-import { getBroadcastLookShortLabel, type PhotoFilter } from './PhotoMode';
+import {
+  PHOTO_FILTERS,
+  getBroadcastLookShortLabel,
+  isValidPhotoFilter,
+  type PhotoFilter,
+} from './PhotoMode';
 import { localRadarCoords } from '../world/PlanetMath';
 
 export interface HudCallbacks {
@@ -19,6 +24,7 @@ export interface HudCallbacks {
   onOpenInfo?: () => void;
   onSelectTruck?: (variant: TruckVariant) => void;
   onSelectGraphics?: (quality: GraphicsQuality) => void;
+  onSelectLook?: (filter: PhotoFilter) => void;
   onCycleLook?: () => void;
   onCycleJobForm?: () => void;
 }
@@ -62,6 +68,7 @@ export class HudOverlay {
   private titleMuteBtnLabel!: HTMLElement;
   private truckChoiceBtns: HTMLButtonElement[] = [];
   private gfxChoiceBtns: HTMLButtonElement[] = [];
+  private lookChoiceBtns: HTMLButtonElement[] = [];
   private hudGfxBtn!: HTMLButtonElement;
   private hudGfxLabel!: HTMLElement;
   private hudLookBtn!: HTMLButtonElement;
@@ -203,6 +210,27 @@ export class HudOverlay {
                   <span class="gfx-pill-name">35MM LIVE</span>
                   <span class="gfx-pill-sub">Full Dusk &amp; Surf</span>
                 </button>
+              </div>
+            </div>
+            <div class="look-picker" role="radiogroup" aria-label="Render style">
+              <span class="rig-picker-label">RENDER STYLE</span>
+              <div class="look-picker-row">
+                ${PHOTO_FILTERS.map(
+                  (f, i) => `
+                <button
+                  type="button"
+                  class="look-pill${i === 0 ? ' is-selected' : ''}"
+                  id="btn-look-${f.id}"
+                  data-look="${f.id}"
+                  role="radio"
+                  aria-checked="${i === 0 ? 'true' : 'false'}"
+                  tabindex="${i === 0 ? '0' : '-1'}"
+                  title="${f.label}"
+                >
+                  <span class="look-dot look-dot-${f.id}" aria-hidden="true"></span>
+                  <span class="look-pill-name">${f.shortLabel}</span>
+                </button>`,
+                ).join('')}
               </div>
             </div>
           </div>
@@ -400,6 +428,36 @@ export class HudOverlay {
         cb.onSelectGraphics?.(quality);
       });
     }
+    this.lookChoiceBtns = Array.from(this.root.querySelectorAll<HTMLButtonElement>('.look-pill'));
+    for (let i = 0; i < this.lookChoiceBtns.length; i++) {
+      const btn = this.lookChoiceBtns[i];
+      btn.addEventListener('click', (e) => {
+        const look = btn.dataset.look;
+        if (!isValidPhotoFilter(look)) return;
+        this.setBroadcastLook(look);
+        cb.onSelectLook?.(look);
+        if (e.detail > 0) btn.blur();
+      });
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.stopPropagation();
+          return;
+        }
+        let delta = 0;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') delta = 1;
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') delta = -1;
+        if (delta === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const nextIdx = (i + delta + this.lookChoiceBtns.length) % this.lookChoiceBtns.length;
+        const targetBtn = this.lookChoiceBtns[nextIdx];
+        const targetLook = targetBtn?.dataset.look;
+        if (!isValidPhotoFilter(targetLook)) return;
+        this.setBroadcastLook(targetLook);
+        cb.onSelectLook?.(targetLook);
+        targetBtn.focus();
+      });
+    }
     this.hudGfxBtn.addEventListener('click', () => {
       const next: GraphicsQuality = this.currentGraphicsQuality === 'ultra' ? 'classic' : 'ultra';
       this.setGraphicsQuality(next);
@@ -418,6 +476,20 @@ export class HudOverlay {
   setBroadcastLook(filter: PhotoFilter): void {
     this.hudLookLabel.textContent = getBroadcastLookShortLabel(filter);
     this.hudLookBtn.classList.toggle('is-alt-look', filter !== 'dusk');
+    const focusedInside =
+      !this.titleOverlay.classList.contains('hidden') &&
+      this.lookChoiceBtns.includes(document.activeElement as HTMLButtonElement);
+    let selectedBtn: HTMLButtonElement | null = null;
+    for (const btn of this.lookChoiceBtns) {
+      const selected = btn.dataset.look === filter;
+      btn.classList.toggle('is-selected', selected);
+      btn.setAttribute('aria-checked', selected ? 'true' : 'false');
+      btn.tabIndex = selected ? 0 : -1;
+      if (selected) selectedBtn = btn;
+    }
+    if (focusedInside && selectedBtn && selectedBtn !== document.activeElement) {
+      selectedBtn.focus();
+    }
   }
 
   setJobForm(

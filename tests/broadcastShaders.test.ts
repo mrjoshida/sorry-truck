@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   PHOTO_FILTERS,
+  PHOTO_FILTER_INDEX,
   getBroadcastLookLabel,
   getBroadcastLookShortLabel,
   isValidPhotoFilter,
@@ -62,5 +63,23 @@ describe('Broadcast live look shaders', () => {
     expect(assertAscendingSmoothstepLiterals(planetSrc, 'PlanetBuilder')).toBeGreaterThan(0);
     expect(planetSrc).toContain('triSlabJoint');
     expect(planetSrc).toContain('pIsConcrete');
+  });
+
+  it('exposes all 7 unique render styles on the title screen from PHOTO_FILTERS', () => {
+    const ids = new Set<string>();
+    const indices = new Set<number>();
+    for (const f of PHOTO_FILTERS) {
+      expect(ids.has(f.id)).toBe(false);
+      expect(indices.has(f.index)).toBe(false);
+      expect(PHOTO_FILTER_INDEX[f.id]).toBe(f.index);
+      ids.add(f.id);
+      indices.add(f.index);
+    }
+    expect(PHOTO_FILTERS).toHaveLength(7);
+
+    const hudSrc = readFileSync(join(process.cwd(), 'src/ui/HudOverlay.ts'), 'utf8');
+    expect(hudSrc).toContain('PHOTO_FILTERS.map(');
+    expect(hudSrc).toContain('id="btn-look-${f.id}"');
+    expect(hudSrc).toContain('onSelectLook');
   });
 });
