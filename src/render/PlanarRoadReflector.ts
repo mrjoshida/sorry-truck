@@ -66,7 +66,7 @@ const WET_PUDDLE_SHADER = {
       float n = fbm(pCoord);
       // In Ultra mode use crisp localized rain puddles over genuinely matte dry tarmac (no uniform plastic sheen!)
       float grain = uUltra > 0.5 ? (vnoise(pCoord * 6.5) - 0.5) * 0.14 : 0.0;
-      float puddleMask = smoothstep(mix(0.42, 0.56, uUltra), mix(0.72, 0.74, uUltra), n + grain);
+      float puddleMask = smoothstep(mix(0.42, 0.50, uUltra), mix(0.72, 0.78, uUltra), n + grain);
       float dampBase = mix(0.07, 0.022, uUltra);
 
       vec2 ripple = vec2(
@@ -79,14 +79,15 @@ const WET_PUDDLE_SHADER = {
 
       vec3 viewDir = normalize(cameraPosition - vWorldPos);
       vec3 surfNorm = normalize(vWorldPos);
-      float fresnel = pow(1.0 - max(0.0, dot(viewDir, surfNorm)), mix(2.4, 3.1, uUltra));
+      float ndv = clamp(dot(viewDir, surfNorm), 0.0, 1.0);
+      float fresnel = pow(max(1e-4, 1.0 - ndv), mix(2.4, 3.0, uUltra));
       float wetness = mix(dampBase, 1.0, puddleMask);
       float maxAlpha = mix(0.48, 0.54, uUltra);
-      float alpha = clamp(edgeFade * wetness * (uOpacity * 0.68 + uOpacity * fresnel * mix(1.1, 1.48, uUltra)), 0.0, maxAlpha);
+      float alpha = clamp(edgeFade * wetness * (uOpacity * 0.68 + uOpacity * fresnel * mix(1.1, 1.62, uUltra)), 0.0, maxAlpha);
       if (alpha <= 0.008) discard;
 
-      vec3 col = mix(refl * color * 1.25, refl * mix(1.15, 1.22, uUltra), mix(0.52, 0.64, uUltra));
-      gl_FragColor = vec4(col, alpha);
+      vec3 col = mix(refl * color * 1.25, refl * mix(1.15, 1.32, uUltra), mix(0.52, 0.70, uUltra));
+      gl_FragColor = vec4(clamp(col, 0.0, 6.0), alpha);
     }
   `,
 };
@@ -160,7 +161,7 @@ export class PlanarRoadReflector {
     }
     const mat = this.mesh.material as THREE.ShaderMaterial;
     if (mat.uniforms.uUltra) mat.uniforms.uUltra.value = isUltra ? 1.0 : 0.0;
-    if (mat.uniforms.uOpacity) mat.uniforms.uOpacity.value = isUltra ? 0.34 : 0.30;
+    if (mat.uniforms.uOpacity) mat.uniforms.uOpacity.value = isUltra ? 0.42 : 0.30;
     this.hasRenderedOnce = false;
   }
 

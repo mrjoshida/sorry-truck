@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import { PLANET_RADIUS, surfaceBasis } from '../world/PlanetMath';
 
 const MAX_POLICE_POOLS = 12;
@@ -197,6 +198,7 @@ export class DuskLightPools {
   private readonly powerupMesh: THREE.Mesh;
 
   private elapsed = 0;
+  private isUltra = false;
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpFwd = new THREE.Vector3(0, 0, -1);
   private readonly tmpScale = new THREE.Vector3(1, 1, 1);
@@ -314,7 +316,7 @@ export class DuskLightPools {
       this.headlightMesh.position.copy(this.tmpPos);
       this.headlightMesh.quaternion.copy(truckBasis.quaternion);
       if (headlightsIntact) {
-        this.headlightMat.opacity = 0.46;
+        this.headlightMat.opacity = this.isUltra ? 0.64 : 0.46;
       } else {
         // Damaged headlights dim sharply and sputter/flicker erratically
         const wave = Math.sin(this.elapsed * 29.0) * Math.sin(this.elapsed * 11.3);
@@ -347,7 +349,7 @@ export class DuskLightPools {
     this.policeMesh.visible = activePolice > 0;
     if (activePolice > 0) {
       const phaseTick = Math.floor(this.elapsed * 7.5);
-      const pulse = 0.8 + 0.2 * Math.sin(this.elapsed * 22.0);
+      const pulse = (this.isUltra ? 1.12 : 0.8) + 0.2 * Math.sin(this.elapsed * 22.0);
       this.tmpScale.set(1, 1, 1);
       for (let i = 0; i < activePolice; i++) {
         const pp = policePositions[i];
@@ -371,9 +373,16 @@ export class DuskLightPools {
     }
   }
 
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.isUltra = quality === 'ultra';
+    this.headlightMat.opacity = this.isUltra ? 0.64 : 0.46;
+    this.lampMat.opacity = this.isUltra ? 0.52 : 0.36;
+    this.policeMat.opacity = this.isUltra ? 0.84 : 0.62;
+  }
+
   reset(): void {
     this.elapsed = 0;
-    this.headlightMat.opacity = 0.46;
+    this.headlightMat.opacity = this.isUltra ? 0.64 : 0.46;
     this.headlightMesh.visible = true;
     this.powerupMat.opacity = 0;
     this.powerupMesh.visible = false;

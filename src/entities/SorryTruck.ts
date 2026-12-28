@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { versionedAssetUrl } from '../core/BuildVersion';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
   PLANET_RADIUS,
@@ -82,6 +83,8 @@ export class SorryTruck {
   private stackTipR: THREE.Object3D | null = null;
   private readonly variantModels = new Map<TruckVariant, THREE.Object3D>();
   private activeVariant: TruckVariant = 'skull';
+  private graphicsQuality: GraphicsQuality = 'classic';
+  private pitViperGlbRequested = false;
 
   // Star Fox / Doom Facecam wince & impact state
   private winceTimer = 0;
@@ -207,14 +210,72 @@ export class SorryTruck {
     });
   }
 
+  private applyModelGraphicsQuality(model: THREE.Object3D): void {
+    const isUltra = this.graphicsQuality === 'ultra';
+    model.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const raw = (obj as THREE.Mesh).material;
+      for (const m of Array.isArray(raw) ? raw : [raw]) {
+        const mat = m as THREE.MeshStandardMaterial;
+        if (!mat || !mat.isMeshStandardMaterial) continue;
+        const nm = mat.name;
+        if (nm === 'TireRubber' || nm === 'MouthCavity' || nm === 'DamageScorch') continue;
+        if (isUltra) {
+          mat.envMapIntensity =
+            nm.includes('Chrome') || nm.includes('Brushed') || nm.includes('Aluminum') || nm === 'SteelRim' || nm === 'SteelRimFL' || nm === 'SteelRimFR'
+              ? 2.25
+              : nm === 'TruckBlue' || nm === 'SunglassesLens' || nm === 'AeroBlueStripe' || nm === 'AeroOrangeAccent'
+                ? 2.0
+                : 1.45;
+          if (nm === 'TruckBlue') mat.roughness = 0.16;
+          if (nm === 'Chrome' || nm === 'AeroChrome') mat.roughness = 0.08;
+        } else {
+          mat.envMapIntensity = 1.0;
+          if (nm === 'TruckBlue') mat.roughness = 0.24;
+          if (nm === 'Chrome' || nm === 'AeroChrome') mat.roughness = 0.10;
+        }
+      }
+    });
+  }
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    for (const model of this.variantModels.values()) {
+      this.applyModelGraphicsQuality(model);
+    }
+  }
+
   private ensureVariantModel(variant: TruckVariant): THREE.Object3D | undefined {
     const existing = this.variantModels.get(variant);
     if (existing) return existing;
     if (variant === 'pit-viper') {
       const pitViperModel = buildPitViperTruckModel();
       this.prepareModel(pitViperModel);
+      this.applyModelGraphicsQuality(pitViperModel);
       this.variantModels.set('pit-viper', pitViperModel);
       this.group.add(pitViperModel);
+      if (!this.pitViperGlbRequested && typeof window !== 'undefined') {
+        this.pitViperGlbRequested = true;
+        const loader = new GLTFLoader();
+        loader
+          .loadAsync(versionedAssetUrl('/assets/models/pit_viper_truck.glb'))
+          .then((gltf) => {
+            const sculpted = gltf.scene;
+            this.prepareModel(sculpted);
+            this.applyModelGraphicsQuality(sculpted);
+            const old = this.variantModels.get('pit-viper');
+            if (old) this.group.remove(old);
+            this.variantModels.set('pit-viper', sculpted);
+            sculpted.visible = this.activeVariant === 'pit-viper';
+            this.group.add(sculpted);
+            if (this.activeVariant === 'pit-viper') {
+              this.setVariant('pit-viper');
+            }
+          })
+          .catch(() => {
+            // Keep procedural fallback if GLB is unavailable
+          });
+      }
       return pitViperModel;
     }
     return undefined;
@@ -229,6 +290,7 @@ export class SorryTruck {
     const gltf = await loader.loadAsync(versionedAssetUrl('/assets/models/sorry_truck.glb'));
     const skullModel = gltf.scene;
     this.prepareModel(skullModel);
+    this.applyModelGraphicsQuality(skullModel);
     this.variantModels.set('skull', skullModel);
     this.group.add(skullModel);
 

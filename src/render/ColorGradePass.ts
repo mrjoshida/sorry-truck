@@ -9,6 +9,7 @@ const ColorGradeShader = {
     uBusted: { value: 0.0 },
     uFilterMode: { value: 0.0 },
     uUltra: { value: 0.0 },
+    uInvRes: { value: { x: 1 / 1280, y: 1 / 720 } },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -25,7 +26,16 @@ const ColorGradeShader = {
     uniform float uBusted;
     uniform float uFilterMode;
     uniform float uUltra;
+    uniform vec2 uInvRes;
     varying vec2 vUv;
+
+    float safeChannel(float x) {
+      return (x >= 0.0 && x <= 100.0) ? clamp(x, 0.0, 1.0) : 0.0;
+    }
+
+    vec3 safeRgb(vec3 c) {
+      return vec3(safeChannel(c.r), safeChannel(c.g), safeChannel(c.b));
+    }
 
     float rand(vec2 co) {
       return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
@@ -36,11 +46,11 @@ const ColorGradeShader = {
       vec2 centered = vUv - 0.5;
       float dist = length(centered);
 
-      // Clean raw mode: crisp minimal output without film grain, split-tone, or vignette
+      // Clean lens mode: crisp minimal output without film grain, split-tone, or vignette
       if (uFilterMode > 2.5) {
-        vec3 raw = clamp(texture2D(tDiffuse, sampleUv).rgb, 0.0, 1.0);
+        vec3 raw = safeRgb(texture2D(tDiffuse, sampleUv).rgb);
         raw = mix(raw, raw * raw * (3.0 - 2.0 * raw), 0.14);
-        gl_FragColor = vec4(clamp(raw, 0.0, 1.0), 1.0);
+        gl_FragColor = vec4(safeRgb(raw), 1.0);
         return;
       }
 
@@ -58,18 +68,29 @@ const ColorGradeShader = {
       vec2 caOffset = centered * dist * caStrength + vec2(isVhs * 0.0019, 0.0);
 
       vec3 col;
-      col.r = texture2D(tDiffuse, clamp(sampleUv + caOffset, 0.0, 1.0)).r;
-      col.g = texture2D(tDiffuse, clamp(sampleUv, 0.0, 1.0)).g;
-      col.b = texture2D(tDiffuse, clamp(sampleUv - caOffset, 0.0, 1.0)).b;
+      col.r = safeChannel(texture2D(tDiffuse, clamp(sampleUv + caOffset, 0.0, 1.0)).r);
+      col.g = safeChannel(texture2D(tDiffuse, clamp(sampleUv, 0.0, 1.0)).g);
+      col.b = safeChannel(texture2D(tDiffuse, clamp(sampleUv - caOffset, 0.0, 1.0)).b);
+
+      // Subtle crisp micro-contrast sharpening in 35mm Live mode
+      if (uUltra > 0.5 && isVhs < 0.5) {
+        vec3 blur = (
+          safeRgb(texture2D(tDiffuse, clamp(sampleUv + vec2(uInvRes.x, 0.0), 0.0, 1.0)).rgb) +
+          safeRgb(texture2D(tDiffuse, clamp(sampleUv - vec2(uInvRes.x, 0.0), 0.0, 1.0)).rgb) +
+          safeRgb(texture2D(tDiffuse, clamp(sampleUv + vec2(0.0, uInvRes.y), 0.0, 1.0)).rgb) +
+          safeRgb(texture2D(tDiffuse, clamp(sampleUv - vec2(0.0, uInvRes.y), 0.0, 1.0)).rgb)
+        ) * 0.25;
+        col = safeRgb(col + (col - blur) * 0.24);
+      }
 
       // Richer Kodak-2383-inspired S-curve filmic contrast (strictly clamped to [0, 1])
-      vec3 c = clamp(col, 0.0, 1.0);
+      vec3 c = safeRgb(col);
 
       if (uFilterMode > 1.5) {
         // NOIR INK: punchy graphic monochrome ink with selective vivid red & neon green pop
         float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
         float ink = smoothstep(0.08, 0.90, luma);
-        ink = mix(ink, pow(ink, 1.18), 0.5);
+        ink = mix(ink, pow(max(1e-4, ink), 1.18), 0.5);
         vec3 mono = vec3(ink * 0.97, ink * 0.98, ink * 1.02);
 
         float redDom = c.r - max(c.g, c.b);
@@ -83,7 +104,7 @@ const ColorGradeShader = {
         col += nGrain;
         float nVig = 1.0 - smoothstep(0.36, 0.92, dist) * 0.56;
         col *= nVig;
-        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+        gl_FragColor = vec4(safeRgb(col), 1.0);
         return;
       }
 
@@ -98,32 +119,32 @@ const ColorGradeShader = {
         col += vGrain;
         float vVig = 1.0 - smoothstep(0.40, 0.94, dist) * 0.44;
         col *= vVig;
-        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+        gl_FragColor = vec4(safeRgb(col), 1.0);
         return;
       }
 
-      c = mix(c, c * c * (3.0 - 2.0 * c), 0.30);
-      col = (c - 0.5) * 1.08 + 0.5;
+      c = mix(c, c * c * (3.0 - 2.0 * c), mix(0.30, 0.36, uUltra));
+      col = (c - 0.5) * mix(1.08, 1.11, uUltra) + 0.5;
 
       // Subtle saturation lift so PNW emerald, copper, and apricot stay crisp (zero grey haze)
-      float satLuma = dot(clamp(col, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(satLuma), col, 1.08);
+      float satLuma = dot(safeRgb(col), vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(satLuma), col, mix(1.08, 1.14, uUltra));
 
       // Kodak-2383 split-tone grading: cool indigo-teal shadows, warm amber highlights
-      float luma = dot(clamp(col, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
-      vec3 coolShadow = vec3(0.86, 0.93, 1.07);
-      vec3 warmHigh = vec3(1.09, 0.99, 0.90);
+      float luma = dot(safeRgb(col), vec3(0.2126, 0.7152, 0.0722));
+      vec3 coolShadow = mix(vec3(0.86, 0.93, 1.07), vec3(0.82, 0.92, 1.10), uUltra);
+      vec3 warmHigh = mix(vec3(1.09, 0.99, 0.90), vec3(1.12, 0.99, 0.87), uUltra);
       col *= mix(coolShadow, warmHigh, smoothstep(0.16, 0.84, luma));
 
       // Impact punch flash
       col += vec3(0.16, 0.09, 0.03) * uImpact * (0.45 + 0.55 * dist);
 
       // BUSTED moody bleak desaturation to ~0.42
-      float gray = dot(clamp(col, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+      float gray = dot(safeRgb(col), vec3(0.299, 0.587, 0.114));
       col = mix(col, vec3(gray) * vec3(0.92, 0.98, 1.06), uBusted * 0.58);
 
-      // Crisp subtle 35mm analog film grain (ultra uses ultra-fine clean grain so textures stay razor sharp)
-      float grainAmp = mix(0.020, 0.007, uUltra);
+      // Crisp subtle 35mm analog film grain (35mm Live uses ultra-fine clean grain so textures stay razor sharp)
+      float grainAmp = mix(0.020, 0.008, uUltra);
       float grain = (rand(vUv * 512.0 + fract(uTime * 1.37)) - 0.5) * grainAmp;
       col += grain;
 
@@ -132,7 +153,7 @@ const ColorGradeShader = {
       float vig = 1.0 - smoothstep(0.46, 0.96, dist) * vigStrength;
       col *= vig;
 
-      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+      gl_FragColor = vec4(safeRgb(col), 1.0);
     }
   `,
 };
@@ -162,5 +183,10 @@ export class ColorGradePass extends ShaderPass {
 
   setUltra(ultra: boolean): void {
     this.uniforms.uUltra.value = ultra ? 1.0 : 0.0;
+  }
+
+  setResolution(width: number, height: number): void {
+    this.uniforms.uInvRes.value.x = 1 / Math.max(1, width);
+    this.uniforms.uInvRes.value.y = 1 / Math.max(1, height);
   }
 }

@@ -1251,7 +1251,8 @@ export class TreeForest {
            #ifdef USE_INSTANCING
              leafWn = mat3(instanceMatrix) * leafWn;
            #endif
-           vLeafWorldNormal = normalize(mat3(modelMatrix) * leafWn);`,
+           vec3 leafWorldN = mat3(modelMatrix) * leafWn;
+           vLeafWorldNormal = length(leafWorldN) > 1e-5 ? normalize(leafWorldN) : vec3(0.0, 1.0, 0.0);`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -1265,17 +1266,19 @@ export class TreeForest {
         .replace(
           '#include <dithering_fragment>',
           `if (uUltra > 0.5) {
-             vec3 V = normalize(cameraPosition - vLeafWorldPos);
-             vec3 N = normalize(vLeafWorldNormal);
-             vec3 L = normalize(uSunDir);
+             vec3 vRaw = cameraPosition - vLeafWorldPos;
+             vec3 V = length(vRaw) > 1e-5 ? normalize(vRaw) : vec3(0.0, 0.0, 1.0);
+             vec3 N = length(vLeafWorldNormal) > 1e-5 ? normalize(vLeafWorldNormal) : vec3(0.0, 1.0, 0.0);
+             vec3 L = length(uSunDir) > 1e-5 ? normalize(uSunDir) : vec3(0.0, 1.0, 0.0);
+             float NdotV = clamp(dot(N, V), 0.0, 1.0);
              // Wrapped twilight sky bounce on shadowed pine faces so trees never crush to black cutouts
              float shadowSide = 1.0 - max(0.0, dot(N, L));
-             vec3 coolFill = vec3(0.055, 0.095, 0.135) * shadowSide;
+             vec3 coolFill = vec3(0.065, 0.115, 0.165) * shadowSide;
              // Golden-hour subsurface translucency + warm rim light on outer sunlit leaves
-             float backLight = pow(clamp(dot(V, -L + N * 0.42), 0.0, 1.0), 2.8);
-             float rim = pow(1.0 - max(0.0, dot(N, V)), 2.2) * clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
+             float backLight = pow(max(1e-4, clamp(dot(V, -L + N * 0.42), 0.0, 1.0)), 2.8);
+             float rim = pow(max(1e-4, 1.0 - NdotV), 2.2) * clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
              vec3 sssTint = vec3(1.0, 0.66, 0.32);
-             gl_FragColor.rgb += coolFill + gl_FragColor.rgb * sssTint * (backLight * 0.48 + rim * 0.34);
+             gl_FragColor.rgb += coolFill + clamp(gl_FragColor.rgb, 0.0, 4.0) * sssTint * (backLight * 0.52 + rim * 0.38);
            }
            #include <dithering_fragment>`,
         );

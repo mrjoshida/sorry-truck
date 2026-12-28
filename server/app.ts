@@ -133,7 +133,7 @@ export function createApp(opts: AppOptions = {}): Hono {
       return c.json({ error: 'out_of_range' }, 400);
     }
     // Anti-cheat sanity bound: reachable max score per second (x10 combo + 3x powerups + setpieces + cop wrecks)
-    const maxPlausibleScore = Math.round(survivalSec * 1_500_000 + 3_500_000);
+    const maxPlausibleScore = Math.round(survivalSec * 4_000_000 + 12_000_000);
     if (apologiesOwed > maxPlausibleScore) {
       return c.json({ error: 'implausible_score' }, 400);
     }

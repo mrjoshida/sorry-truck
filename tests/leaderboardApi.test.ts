@@ -64,6 +64,19 @@ describe('Leaderboard API (/api/leaderboard)', () => {
     });
     expect(validHighCombo.status).toBe(201);
 
+    const validBurstRun = await app.request('/api/leaderboard', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.0.0.8' },
+      body: JSON.stringify({
+        name: 'BURST',
+        apologiesOwed: 14_500_000,
+        apologiesYelled: 18,
+        maxStars: 5,
+        survivalSec: 12,
+      }),
+    });
+    expect(validBurstRun.status).toBe(201);
+
     for (const badBody of [
       { name: 'BAD', apologiesOwed: -100, apologiesYelled: 1, maxStars: 1, survivalSec: 20 },
       { name: 'HACK', apologiesOwed: 99999999, apologiesYelled: 1, maxStars: 5, survivalSec: 5 },

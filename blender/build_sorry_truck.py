@@ -344,6 +344,13 @@ def build_sorry_truck() -> None:
         roughness=0.80,
         image_path=TEX_DIR / "mudflap_im_sorrry.png",
     )
+    mat_plate = make_mat(
+        "LicensePlate",
+        (1.0, 1.0, 1.0, 1.0),
+        metallic=0.25,
+        roughness=0.35,
+        image_path=TEX_DIR / "sorry_plate.png",
+    )
     mat_headlight = make_mat(
         "Headlight",
         (1.0, 0.98, 0.90, 1.0),
@@ -395,12 +402,38 @@ def build_sorry_truck() -> None:
     add_cyl("FifthWheel", (0.0, -1.75, 0.92), 0.48, 0.14, mat_steel, root, verts=20)
     add_cyl("FifthWheelPin", (0.0, -1.75, 1.00), 0.14, 0.06, mat_chrome, root, verts=12)
 
-    # Metallic blue sleeper cab with textured panel seams
-    add_box("SleeperCab", (0.0, -0.45, 1.88), (2.28, 1.78, 2.02), mat_blue, root, bevel=0.12, box_uv=True)
-    add_box("SleeperRoofFairing", (0.0, -0.48, 2.94), (2.08, 1.50, 0.18), mat_blue, root, bevel=0.06, box_uv=True)
+    # Metallic blue sleeper cab with sculpted curved aero roof deflector, storage hatches & headache rack
+    add_box("SleeperCab", (0.0, -0.45, 1.88), (2.28, 1.78, 2.02), mat_blue, root, bevel=0.14, bevel_segs=3, box_uv=True)
+    add_box("SleeperRoofFairing", (0.0, -0.50, 2.95), (2.10, 1.54, 0.20), mat_blue, root, bevel=0.08, bevel_segs=3, box_uv=True)
+    add_box("SleeperAeroCap", (0.0, -0.62, 3.08), (1.96, 1.06, 0.18), mat_blue, root, rot=(-0.22, 0.0, 0.0), bevel=0.06, bevel_segs=2, box_uv=True)
     # Beveled cab roof wind visor (clear of BandanaDome back edge) + side rain visors
-    add_box("CabVisorTop", (0.0, -0.40, 3.12), (2.16, 0.62, 0.10), mat_blue, root, rot=(0.24, 0.0, 0.0), bevel=0.035, box_uv=True)
-    add_box("CabVisorLip", (0.0, -0.68, 3.18), (2.18, 0.08, 0.12), mat_chrome, root, bevel=0.02)
+    add_box("CabVisorTop", (0.0, -0.36, 3.16), (2.16, 0.56, 0.10), mat_blue, root, rot=(0.24, 0.0, 0.0), bevel=0.035, box_uv=True)
+    add_box("CabVisorLip", (0.0, -0.62, 3.22), (2.18, 0.08, 0.11), mat_chrome, root, bevel=0.02)
+    # Chrome rear headache rack protecting the sleeper (primary rear chase view focal detail!)
+    for rx in (-0.98, 0.98):
+        add_cyl(f"HeadachePost_{rx}", (rx, -1.43, 1.94), 0.055, 2.16, mat_chrome, root, verts=12)
+        add_box(f"CabGrabHandle_{rx}", (rx * 1.12, -1.36, 1.86), (0.045, 0.06, 0.72), mat_chrome, root, bevel=0.012)
+    add_box("HeadacheTopBar", (0.0, -1.43, 2.98), (2.06, 0.10, 0.10), mat_chrome, root, bevel=0.02)
+    add_box("HeadacheMidBar", (0.0, -1.43, 2.02), (1.96, 0.08, 0.08), mat_chrome, root, bevel=0.015)
+    add_box("HeadacheBotBar", (0.0, -1.43, 1.06), (1.96, 0.10, 0.10), mat_chrome, root, bevel=0.02)
+    for lx in (-0.72, -0.48, -0.24, 0.0, 0.24, 0.48, 0.72):
+        add_box(f"HeadacheLouver_{lx}", (lx, -1.43, 2.50), (0.032, 0.06, 0.92), mat_steel, root)
+    for lx in (-0.86, 0.86):
+        add_box(f"HeadacheLamp_{lx}", (lx, -1.49, 2.98), (0.14, 0.04, 0.07), mat_amber, root, bevel=0.01)
+    add_box("HeadacheCenterLamp", (0.0, -1.49, 2.98), (0.20, 0.04, 0.07), mat_taillight, root, bevel=0.01)
+    # Rear chassis tandem axles, differentials, air-ride bellows & chrome quarter-fenders
+    for a_idx, ry in enumerate((-1.25, -2.35), 1):
+        add_cyl(f"RearAxleTube_{a_idx}", (0.0, ry, 0.56), 0.10, 1.98, mat_steel, root, rot=(0.0, math.pi / 2, 0.0), verts=12)
+        add_sphere(f"DiffPumpkin_{a_idx}", (0.0, ry, 0.56), (0.22, 0.24, 0.22), mat_steel, root, segs=14, rings=10)
+        for sgn in (-1.0, 1.0):
+            add_cyl(f"AirBag_{a_idx}_{sgn}", (sgn * 0.62, ry + 0.26, 0.58), 0.14, 0.26, mat_tire, root, verts=12)
+    for sgn in (-1.0, 1.0):
+        add_box(f"QuarterFenderTop_{sgn}", (sgn * 1.04, -0.78, 1.18), (0.64, 0.58, 0.05), mat_chrome, root, rot=(0.24, 0.0, 0.0), bevel=0.015)
+        add_box(f"QuarterFenderDrop_{sgn}", (sgn * 1.04, -0.58, 0.90), (0.64, 0.05, 0.44), mat_chrome, root, rot=(-0.20, 0.0, 0.0), bevel=0.015)
+        add_cyl(f"FifthWheelHandle_{sgn}", (sgn * 0.64, -1.75, 0.90), 0.025, 0.42, mat_chrome, root, rot=(0.0, math.pi / 2, 0.0), verts=8)
+    for side, sgn in (("L", -1.0), ("R", 1.0)):
+        add_box(f"SideStorageHatch{side}", (sgn * 1.145, -0.96, 1.32), (0.03, 0.52, 0.46), mat_steel, root, bevel=0.015)
+        add_box(f"SideStorageTLatch{side}", (sgn * 1.165, -0.96, 1.16), (0.025, 0.10, 0.035), mat_chrome, root, bevel=0.006)
     for side, sgn in (("L", -1.0), ("R", 1.0)):
         add_box(f"VisorBracket{side}", (sgn * 0.96, -0.34, 3.04), (0.06, 0.24, 0.14), mat_chrome, root, bevel=0.015)
         add_box(f"SideRainVisor{side}", (sgn * 1.18, -0.14, 2.57), (0.10, 0.84, 0.08), mat_blue, root, rot=(0.0, sgn * 0.26, 0.0), bevel=0.02, box_uv=True)
@@ -485,17 +518,23 @@ def build_sorry_truck() -> None:
             add_box(f"TankStrapLug{side}_{idx}", (sgn * 1.43, sy, 0.72), (0.07, 0.08, 0.10), mat_chrome, root, bevel=0.012)
             add_box(f"TankHanger{side}_{idx}", (sgn * 0.78, sy, 0.68), (0.36, 0.07, 0.14), mat_steel, root, bevel=0.015)
 
-    # Twin tall chrome vertical exhaust stacks
+    # Twin tall chrome vertical exhaust stacks with curved lower elbows & mounting clamps
     for side, sx in (("L", -1.24), ("R", 1.24)):
+        sgn = -1.0 if side == "L" else 1.0
         add_cyl(f"StackPipe{side}", (sx, -0.82, 2.52), 0.11, 2.95, mat_chrome, root, verts=16)
+        add_cyl(f"StackElbow{side}", (sx - sgn * 0.18, -0.82, 1.08), 0.10, 0.42, mat_chrome, root, rot=(0.0, math.pi / 2, 0.0), verts=14)
         add_cyl(f"StackShield{side}", (sx, -0.82, 2.05), 0.158, 1.38, mat_steel, root, verts=16)
+        for cz in (1.42, 2.08, 2.68):
+            add_torus(f"StackClamp{side}_{cz}", (sx, -0.82, cz), 0.162, 0.024, mat_chrome, root, maj_segs=14, min_segs=6)
         add_cyl(f"StackTip{side}Mesh", (sx, -0.88, 4.02), 0.115, 0.28, mat_chrome, root, rot=(0.35, 0.0, 0.0), verts=16)
         add_empty(f"StackTip{side}", (sx, -0.92, 4.15), root)
 
-    # --- 2. FRONT BUMPER ("I'M SORRRY!") & REAR MUDFLAPS WITH HEAVY BRACKETS ---
+    # --- 2. FRONT BUMPER ("I'M SORRRY!") & REAR MUDFLAPS / LICENSE PLATE / TOW HOOKS ---
     add_box("FrontBumperBody", (0.0, 2.48, 0.68), (2.74, 0.38, 0.58), mat_steel, root, bevel=0.045)
     add_box("FrontBumperChromeLip", (0.0, 2.66, 0.96), (2.76, 0.08, 0.045), mat_chrome, root, bevel=0.015)
     add_box("FrontBumperChromeLow", (0.0, 2.66, 0.40), (2.76, 0.08, 0.045), mat_chrome, root, bevel=0.015)
+    for tx in (-0.98, 0.98):
+        add_torus(f"FrontTowHook_{tx}", (tx, 2.68, 0.49), 0.08, 0.026, mat_chrome, root, rot=(0.0, math.pi / 2, 0.0), maj_segs=12, min_segs=6)
     for bx in (-1.28, -0.86, 0.86, 1.28):
         add_cyl(f"BumperBolt_{bx}", (bx, 2.69, 0.96), 0.024, 0.03, mat_chrome, root, rot=(math.pi / 2, 0.0, 0.0), verts=8)
     add_textured_plane(
@@ -507,6 +546,20 @@ def build_sorry_truck() -> None:
         root,
         rot=(math.pi / 2, 0.0, math.pi),
     )
+
+    # Rear county license plate ("SORRY 04") + chrome frame + reverse pods
+    add_box("RearPlateFrame", (0.0, -3.05, 0.72), (0.56, 0.04, 0.30), mat_chrome, root, bevel=0.01)
+    add_textured_plane(
+        "RearLicensePlate",
+        (0.0, -3.076, 0.72),
+        0.50,
+        0.25,
+        mat_plate,
+        root,
+        rot=(math.pi / 2, 0.0, 0.0),
+    )
+    for tx in (-0.38, 0.38):
+        add_torus(f"RearTowShackle_{tx}", (tx, -3.06, 0.60), 0.07, 0.022, mat_steel, root, rot=(0.0, math.pi / 2, 0.0), maj_segs=10, min_segs=6)
 
     for side, sx in (("L", -0.82), ("R", 0.82)):
         sgn = -1.0 if side == "L" else 1.0
@@ -551,8 +604,9 @@ def build_sorry_truck() -> None:
     add_box("TemporalRidgeR", (1.12, 1.56, 2.36), (0.16, 0.72, 0.18), mat_bone, root, rot=(0.12, -0.18, 0.14), bevel=0.04, bevel_segs=1, box_uv=True)
     add_box("GlabellaRidge", (0.0, 2.41, 2.43), (0.24, 0.20, 0.24), mat_bone, root, rot=(0.18, 0.0, 0.0), bevel=0.05, bevel_segs=1, box_uv=True)
 
-    # Sculpted nasal arch framing deep piriform cavity
+    # Sculpted nasal arch + central bone septum divider framing deep piriform cavity
     add_box("NasalArchTop", (0.0, 2.36, 2.15), (0.24, 0.22, 0.14), mat_bone, root, rot=(-0.22, 0.0, 0.0), bevel=0.04, bevel_segs=1, box_uv=True)
+    add_box("NasalSeptum", (0.0, 2.36, 1.92), (0.045, 0.20, 0.34), mat_bone, root, rot=(-0.20, 0.0, 0.0), bevel=0.012, bevel_segs=1, box_uv=True)
     add_box("NasalWallL", (-0.21, 2.32, 1.94), (0.11, 0.20, 0.34), mat_bone, root, rot=(-0.18, 0.24, -0.15), bevel=0.03, bevel_segs=1, box_uv=True)
     add_box("NasalWallR", (0.21, 2.32, 1.94), (0.11, 0.20, 0.34), mat_bone, root, rot=(-0.18, -0.24, 0.15), bevel=0.03, bevel_segs=1, box_uv=True)
 
@@ -598,6 +652,8 @@ def build_sorry_truck() -> None:
     add_sphere("LowerGumRidge", (0.0, 0.64, -0.08), (0.68, 0.54, 0.12), mat_gum, jaw_pivot)
     add_box("JawSideL", (-0.64, 0.32, -0.06), (0.24, 0.72, 0.30), mat_bone, jaw_pivot, bevel=0.055, box_uv=True)
     add_box("JawSideR", (0.64, 0.32, -0.06), (0.24, 0.72, 0.30), mat_bone, jaw_pivot, bevel=0.055, box_uv=True)
+    for sgn in (-1.0, 1.0):
+        add_cyl(f"JawPiston_{sgn}", (sgn * 0.76, 0.14, 0.16), 0.055, 0.36, mat_chrome, jaw_pivot, rot=(0.45, 0.0, 0.0), verts=10)
     add_sphere("PinkTongue", (0.0, 0.56, -0.04), (0.48, 0.44, 0.16), mat_tongue, jaw_pivot)
     for i in range(8):
         t = (i - 3.5) / 3.5
@@ -616,6 +672,9 @@ def build_sorry_truck() -> None:
         add_box(f"FrameIn{side}", (sx + (0.45 if side == "L" else -0.45), 0.04, -0.01), (0.16, 0.17, 0.58), mat_shades, shades_root, bevel=0.03)
         arm_x = -1.20 if side == "L" else 1.20
         add_box(f"ShadesArm{side}", (arm_x, -0.84, 0.12), (0.12, 1.76, 0.16), mat_shades, shades_root, bevel=0.03)
+        add_cyl(f"ShadesHinge{side}", (arm_x, 0.02, 0.16), 0.045, 0.18, mat_chrome, shades_root, verts=10)
+        for rx in (-0.06, 0.06):
+            add_box(f"ShadesRivet{side}_{rx}", (arm_x + (-0.08 if side == "L" else 0.08) + rx * 0.1, 0.12, 0.22), (0.03, 0.03, 0.05), mat_chrome, shades_root, bevel=0.008)
         add_box(f"SunglassesLens{side}", (sx, 0.05, -0.01), (0.86, 0.08, 0.46), mat_lens, shades_root, bevel=0.015)
         add_sphere(f"GlowPupil{side}", (sx, 0.105, 0.00), (0.145, 0.035, 0.145), mat_pupil, shades_root, segs=14, rings=10)
 
@@ -948,7 +1007,22 @@ def render_lookdev_preview() -> None:
     out_close = PREVIEW_DIR / "lookdev_sorry_truck_pivot_damage.png"
     scene.render.filepath = str(out_close)
     bpy.ops.render.render(write_still=True)
-    print("Rendered lookdev previews:", out_full, out_close)
+
+    # Rear 3/4 lookdev render (player's primary chase camera view!)
+    set_group_visible("DamageStage1", False)
+    set_group_visible("DamageStage2", False)
+    set_group_visible("HeadlightsIntact", True)
+    set_group_visible("HeadlightsBroken", False)
+    cam.location = mathutils.Vector((-4.8, -7.8, 3.1))
+    target_rear = mathutils.Vector((0.0, -0.4, 1.65))
+    cam.rotation_euler = (target_rear - cam.location).to_track_quat("-Z", "Y").to_euler()
+    cam.data.lens = 36.0
+    scene.render.resolution_x = 1024
+    scene.render.resolution_y = 640
+    out_rear = PREVIEW_DIR / "lookdev_sorry_truck_rear.png"
+    scene.render.filepath = str(out_rear)
+    bpy.ops.render.render(write_still=True)
+    print("Rendered lookdev previews:", out_full, out_close, out_rear)
 
 
 def main() -> None:
