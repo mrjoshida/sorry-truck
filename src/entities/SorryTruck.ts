@@ -167,6 +167,9 @@ export class SorryTruck {
   private readonly shockwaveEchoMat: THREE.ShaderMaterial;
   private shockwaveAge = 99;
   private shockwaveRadiusScale = 1.0;
+  private shockwaveReflectorHidden = false;
+  private savedShockRingVis = false;
+  private savedShockEchoVis = false;
 
   // Spherical arcade physics state (rock-solid over poles, zero upside-down softlocks!)
   private pos = surfacePoint(0, 0, 0);
@@ -775,6 +778,7 @@ export class SorryTruck {
     this.speed = 0;
     this.altitude = 0;
     this.altVel = 0;
+    this.clearShockwaveVisual();
     this.syncTransform();
   }
 
@@ -793,7 +797,35 @@ export class SorryTruck {
     this.speed = 0;
     this.altitude = 0;
     this.altVel = 0;
+    this.clearShockwaveVisual();
     this.syncTransform();
+  }
+
+  private clearShockwaveVisual(): void {
+    this.shockwaveAge = 99;
+    this.shockwaveRadiusScale = 1.0;
+    this.shockwaveRing.visible = false;
+    this.shockwaveEcho.visible = false;
+    this.savedShockRingVis = false;
+    this.savedShockEchoVis = false;
+    this.shockwaveReflectorHidden = false;
+    this.shockwaveRingMat.uniforms.uOpacity.value = 0;
+    this.shockwaveEchoMat.uniforms.uOpacity.value = 0;
+  }
+
+  setShockwaveReflectorHidden(hidden: boolean): void {
+    if (hidden) {
+      if (this.shockwaveReflectorHidden) return;
+      this.shockwaveReflectorHidden = true;
+      this.savedShockRingVis = this.shockwaveRing.visible;
+      this.savedShockEchoVis = this.shockwaveEcho.visible;
+      this.shockwaveRing.visible = false;
+      this.shockwaveEcho.visible = false;
+    } else if (this.shockwaveReflectorHidden) {
+      this.shockwaveReflectorHidden = false;
+      this.shockwaveRing.visible = this.savedShockRingVis;
+      this.shockwaveEcho.visible = this.savedShockEchoVis;
+    }
   }
 
   reset(): void {
@@ -807,12 +839,7 @@ export class SorryTruck {
     this.bodyRoll = 0;
     this.steerVisualAngle = 0;
     this.extraSpinYawRad = 0;
-    this.shockwaveAge = 99;
-    this.shockwaveRadiusScale = 1.0;
-    this.shockwaveRing.visible = false;
-    this.shockwaveEcho.visible = false;
-    this.shockwaveRingMat.uniforms.uOpacity.value = 0;
-    this.shockwaveEchoMat.uniforms.uOpacity.value = 0;
+    this.clearShockwaveVisual();
     this.winceTimer = 0;
     this.winceSeverity = 0;
     this.backfireTimer = 0;

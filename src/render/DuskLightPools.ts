@@ -15,7 +15,9 @@ const POOL_ALT_POWERUP = 0.13;
 const COLOR_CHERRY_RED = new THREE.Color('#ff2436');
 const COLOR_COBALT_BLUE = new THREE.Color('#2c7bff');
 const COLOR_HEADLIGHT = new THREE.Color('#ffe6b0');
+const COLOR_HEADLIGHT_ULTRA = new THREE.Color('#ffebc2');
 const COLOR_SODIUM_AMBER = new THREE.Color('#ff9d3b');
+const COLOR_SODIUM_AMBER_ULTRA = new THREE.Color('#ffaa48');
 const COLOR_SODIUM_DIM = new THREE.Color('#5c3412');
 const COLOR_ARC_BLUE = new THREE.Color('#60d5ff');
 const COLOR_OFF = new THREE.Color(0x000000);
@@ -298,13 +300,14 @@ export class DuskLightPools {
     this.lampBlackoutActiveCount = 0;
     this.tmpScale.set(1, 1, 1);
 
+    const baseAmber = this.isUltra ? COLOR_SODIUM_AMBER_ULTRA : COLOR_SODIUM_AMBER;
     for (let i = 0; i < this.lampCount; i++) {
       const p = positions[i];
       if (p.lengthSq() < 1e-6) {
         this.lampPositions[i] = new THREE.Vector3(0, 0, 0);
         this.tmpMatrix.makeScale(0, 0, 0);
         this.lampMesh.setMatrixAt(i, this.tmpMatrix);
-        this.lampMesh.setColorAt(i, COLOR_SODIUM_AMBER);
+        this.lampMesh.setColorAt(i, baseAmber);
         continue;
       }
       this.tmpPos.copy(p).normalize().multiplyScalar(PLANET_RADIUS);
@@ -312,7 +315,7 @@ export class DuskLightPools {
       const basis = surfaceBasis(this.tmpPos, this.defaultFwdHint);
       this.tmpMatrix.compose(this.tmpPos, basis.quaternion, this.tmpScale);
       this.lampMesh.setMatrixAt(i, this.tmpMatrix);
-      this.lampMesh.setColorAt(i, COLOR_SODIUM_AMBER);
+      this.lampMesh.setColorAt(i, baseAmber);
     }
     this.lampMesh.instanceMatrix.needsUpdate = true;
     if (this.lampMesh.instanceColor) this.lampMesh.instanceColor.needsUpdate = true;
@@ -384,7 +387,7 @@ export class DuskLightPools {
       this.headlightMesh.position.copy(this.tmpPos);
       this.headlightMesh.quaternion.copy(truckBasis.quaternion);
       if (headlightsIntact) {
-        this.headlightMat.opacity = this.isUltra ? 0.64 : 0.46;
+        this.headlightMat.opacity = this.isUltra ? 0.68 : 0.46;
       } else {
         // Damaged headlights dim sharply and sputter/flicker erratically
         const wave = Math.sin(this.elapsed * 29.0) * Math.sin(this.elapsed * 11.3);
@@ -417,7 +420,7 @@ export class DuskLightPools {
     this.policeMesh.visible = activePolice > 0;
     if (activePolice > 0) {
       const phaseTick = Math.floor(this.elapsed * 7.5);
-      const pulse = (this.isUltra ? 1.12 : 0.8) + 0.2 * Math.sin(this.elapsed * 22.0);
+      const pulse = (this.isUltra ? 1.18 : 0.8) + 0.2 * Math.sin(this.elapsed * 22.0);
       this.tmpScale.set(1, 1, 1);
       for (let i = 0; i < activePolice; i++) {
         const pp = policePositions[i];
@@ -442,6 +445,7 @@ export class DuskLightPools {
 
     // 3. Local streetlamp blackout flicker & ballast recovery
     if (this.lampBlackoutActiveCount > 0) {
+      const baseAmber = this.isUltra ? COLOR_SODIUM_AMBER_ULTRA : COLOR_SODIUM_AMBER;
       let activeRemaining = 0;
       for (let i = 0; i < this.lampCount; i++) {
         const prevRem = this.lampBlackoutTimers[i];
@@ -451,7 +455,7 @@ export class DuskLightPools {
         if (rem <= 0) {
           this.lampBlackoutTimers[i] = 0;
           this.lampBlackoutDurations[i] = 0;
-          this.lampMesh.setColorAt(i, COLOR_SODIUM_AMBER);
+          this.lampMesh.setColorAt(i, baseAmber);
           continue;
         }
 
@@ -484,7 +488,7 @@ export class DuskLightPools {
           if (wave < -0.45 * (1 - warmup)) {
             this.tmpColor.copy(COLOR_OFF);
           } else {
-            this.tmpColor.copy(COLOR_SODIUM_DIM).lerp(COLOR_SODIUM_AMBER, 0.25 + 0.75 * warmup);
+            this.tmpColor.copy(COLOR_SODIUM_DIM).lerp(baseAmber, 0.25 + 0.75 * warmup);
           }
         }
         this.lampMesh.setColorAt(i, this.tmpColor);
@@ -497,14 +501,29 @@ export class DuskLightPools {
 
   setGraphicsQuality(quality: GraphicsQuality): void {
     this.isUltra = quality === 'ultra';
-    this.headlightMat.opacity = this.isUltra ? 0.64 : 0.46;
-    this.lampMat.opacity = this.isUltra ? 0.52 : 0.36;
-    this.policeMat.opacity = this.isUltra ? 0.84 : 0.62;
+    this.headlightMat.color.copy(this.isUltra ? COLOR_HEADLIGHT_ULTRA : COLOR_HEADLIGHT);
+    this.headlightMat.opacity = this.isUltra ? 0.68 : 0.46;
+    this.lampMat.opacity = this.isUltra ? 0.58 : 0.36;
+    this.policeMat.opacity = this.isUltra ? 0.88 : 0.62;
+    if (this.lampCount > 0) {
+      const baseAmber = this.isUltra ? COLOR_SODIUM_AMBER_ULTRA : COLOR_SODIUM_AMBER;
+      let changed = false;
+      for (let i = 0; i < this.lampCount; i++) {
+        if (this.lampBlackoutTimers[i] <= 0) {
+          this.lampMesh.setColorAt(i, baseAmber);
+          changed = true;
+        }
+      }
+      if (changed && this.lampMesh.instanceColor) {
+        this.lampMesh.instanceColor.needsUpdate = true;
+      }
+    }
   }
 
   reset(): void {
     this.elapsed = 0;
-    this.headlightMat.opacity = this.isUltra ? 0.64 : 0.46;
+    this.headlightMat.color.copy(this.isUltra ? COLOR_HEADLIGHT_ULTRA : COLOR_HEADLIGHT);
+    this.headlightMat.opacity = this.isUltra ? 0.68 : 0.46;
     this.headlightMesh.visible = true;
     this.powerupMat.opacity = 0;
     this.powerupMesh.visible = false;
@@ -515,8 +534,9 @@ export class DuskLightPools {
     this.lampBlackoutDurations.fill(0);
     this.lampBlackoutActiveCount = 0;
     if (this.lampCount > 0) {
+      const baseAmber = this.isUltra ? COLOR_SODIUM_AMBER_ULTRA : COLOR_SODIUM_AMBER;
       for (let i = 0; i < this.lampCount; i++) {
-        this.lampMesh.setColorAt(i, COLOR_SODIUM_AMBER);
+        this.lampMesh.setColorAt(i, baseAmber);
       }
       if (this.lampMesh.instanceColor) this.lampMesh.instanceColor.needsUpdate = true;
     }

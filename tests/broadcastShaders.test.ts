@@ -38,5 +38,14 @@ describe('Broadcast live look shaders', () => {
     for (const m of powMatches) {
       expect(m).toContain('max(1e-4');
     }
+
+    // Every smoothstep(a, b, ...) with numeric literal edges must satisfy a < b (no GLSL ES UB)
+    const ssMatches = frag.matchAll(/smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,/g);
+    let ssCount = 0;
+    for (const match of ssMatches) {
+      ssCount++;
+      expect(Number(match[1])).toBeLessThan(Number(match[2]));
+    }
+    expect(ssCount).toBeGreaterThan(0);
   });
 });

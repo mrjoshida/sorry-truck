@@ -46,31 +46,31 @@ function createTwilightEnvScene(): { scene: THREE.Scene; dispose: () => void } {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
-    fragmentShader: `
-      varying vec3 vDir;
-      void main() {
-        float h = vDir.y;
-        vec3 zenith = vec3(0.06, 0.12, 0.30);
-        vec3 mid = vec3(0.24, 0.44, 0.68);
-        vec3 horizon = vec3(1.55, 0.72, 0.34);
-        vec3 ground = vec3(0.09, 0.12, 0.20);
-        vec3 col = h >= 0.0
-          ? mix(mix(horizon, mid, smoothstep(0.0, 0.24, h)), zenith, smoothstep(0.18, 0.70, h))
-          : mix(horizon * 0.68, ground, smoothstep(0.0, -0.35, h));
-        // Luminous golden sunset horizon ribbon
-        vec3 sunDir = normalize(vec3(0.36, 0.24, -0.90));
-        float sunDot = max(1e-4, dot(vDir, sunDir));
-        col += vec3(3.8, 1.95, 0.88) * pow(sunDot, 12.0);
-        // Cool twilight cyan rim opposite the sun
-        float oppDot = max(1e-4, dot(vDir, -sunDir));
-        col += vec3(0.38, 0.72, 1.25) * pow(oppDot, 3.2) * 0.85;
-        // Warm overhead highway sodium strip reflections for sweeping lacquer/chrome highlights
-        float stripMask = smoothstep(0.58, 0.72, h) * smoothstep(0.92, 0.74, h);
-        float stripBand = smoothstep(0.35, 0.88, sin(atan(vDir.z, vDir.x) * 6.0));
-        col += vec3(1.9, 1.15, 0.62) * stripMask * stripBand * 0.95;
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
+      fragmentShader: `
+        varying vec3 vDir;
+        void main() {
+          float h = vDir.y;
+          vec3 zenith = vec3(0.04, 0.10, 0.28);
+          vec3 mid = vec3(0.22, 0.44, 0.72);
+          vec3 horizon = vec3(1.55, 0.72, 0.34);
+          vec3 ground = vec3(0.07, 0.10, 0.18);
+          vec3 col = h >= 0.0
+            ? mix(mix(horizon, mid, smoothstep(0.0, 0.18, h)), zenith, smoothstep(0.16, 0.68, h))
+            : mix(horizon * 0.66, ground, 1.0 - smoothstep(-0.35, 0.0, h));
+          // Luminous golden sunset horizon ribbon
+          vec3 sunDir = normalize(vec3(0.36, 0.24, -0.90));
+          float sunDot = max(1e-4, dot(vDir, sunDir));
+          col += vec3(4.1, 2.08, 0.94) * pow(sunDot, 12.0);
+          // Cool twilight cyan-violet dusk bounce opposite the sun
+          float oppDot = max(1e-4, dot(vDir, -sunDir));
+          col += vec3(0.44, 0.78, 1.35) * pow(oppDot, 3.0) * 0.92;
+          // Warm overhead highway sodium strip reflections for sweeping lacquer/chrome highlights
+          float stripMask = smoothstep(0.58, 0.72, h) * (1.0 - smoothstep(0.74, 0.92, h));
+          float stripBand = smoothstep(0.35, 0.88, sin(atan(vDir.z, vDir.x) * 6.0));
+          col += vec3(2.0, 1.2, 0.66) * stripMask * stripBand * 0.95;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
   });
   envScene.add(new THREE.Mesh(domeGeo, domeMat));
   return {
@@ -405,7 +405,7 @@ export class SceneRenderer {
             col = mix(col, cloudTint, cloudBand * 0.28);
           }
 
-          float skyDither = (skyIgn(gl_FragCoord.xy) - 0.5) * (1.5 / 255.0);
+          float skyDither = (skyIgn(gl_FragCoord.xy) - 0.5) * (0.85 / 255.0);
           col = max(col + skyDither, vec3(0.0));
           gl_FragColor = vec4(col, 1.0);
         }
@@ -460,16 +460,18 @@ export class SceneRenderer {
       }
       this.scene.environment = this.ultraEnvTex;
       if ('environmentIntensity' in this.scene) {
-        this.scene.environmentIntensity = 1.08;
+        this.scene.environmentIntensity = 0.72;
       }
-      // Lift cool twilight shadow fill so shadowed walls retain crisp architectural form
-      this.hemiLight.color.setHex(0x6c94d4);
-      this.hemiLight.groundColor.setHex(0x423026);
-      this.hemiLight.intensity = 1.02;
-      this.sunLight.intensity = 3.25;
-      this.rimLight.intensity = 1.15;
-      // Rich warm-amber PNW dusk aerial haze separating foreground from distant skyline
-      this.scene.fog = new THREE.FogExp2(0x82554e, 0.0044);
+      // Balanced cool twilight fill vs grounded dark-earth bounce (rich shadows without washing out blue rig or pines)
+      this.hemiLight.color.setHex(0x5c82bf);
+      this.hemiLight.groundColor.setHex(0x221b1f);
+      this.hemiLight.intensity = 0.82;
+      this.sunLight.color.setHex(0xff9a4c);
+      this.sunLight.intensity = 2.85;
+      this.rimLight.color.setHex(0x66c2ff);
+      this.rimLight.intensity = 0.78;
+      // Subtle slate-plum dusk aerial haze separating foreground highway from misty skyline
+      this.scene.fog = new THREE.FogExp2(0x5a4552, 0.0036);
     } else {
       this.scene.environment = this.classicEnvTex;
       if ('environmentIntensity' in this.scene) {
@@ -478,7 +480,9 @@ export class SceneRenderer {
       this.hemiLight.color.setHex(0x52749e);
       this.hemiLight.groundColor.setHex(0x1a1e2e);
       this.hemiLight.intensity = 0.72;
+      this.sunLight.color.setHex(0xff9c54);
       this.sunLight.intensity = 2.65;
+      this.rimLight.color.setHex(0x6ec5ff);
       this.rimLight.intensity = 0.0;
       this.scene.fog = new THREE.FogExp2(0x3a4a66, 0.0028);
     }
@@ -500,9 +504,9 @@ export class SceneRenderer {
     this.skyUniforms.uUltra.value = isUltra ? 1.0 : 0.0;
 
     // 4. Refined bloom & cleaner 35mm Live post-processing
-    this.bloomPass.strength = isUltra ? 0.34 : 0.34;
-    this.bloomPass.radius = isUltra ? 0.56 : 0.46;
-    this.bloomPass.threshold = isUltra ? 0.90 : 0.98;
+    this.bloomPass.strength = isUltra ? 0.28 : 0.34;
+    this.bloomPass.radius = isUltra ? 0.50 : 0.46;
+    this.bloomPass.threshold = isUltra ? 0.96 : 0.98;
     this.colorGradePass.setUltra(isUltra);
 
     // 5. Desktop SMAA anti-aliasing in Ultra only (safe non-MSAA render targets everywhere)
@@ -543,8 +547,8 @@ export class SceneRenderer {
     this.sunLight.target.updateMatrixWorld();
     this.rimLight.position
       .copy(targetPos)
-      .addScaledVector(this._up, 52)
-      .addScaledVector(this._tangent, -115);
+      .addScaledVector(this._up, 38)
+      .addScaledVector(this._tangent, -125);
     this.rimLight.target.position.copy(targetPos);
     this.rimLight.target.updateMatrixWorld();
     this.skyUniforms.uLocalUp.value.copy(this._up);

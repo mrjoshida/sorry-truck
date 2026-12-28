@@ -190,4 +190,38 @@ describe('DuskLightPools', () => {
 
     pools.dispose();
   });
+
+  it('switches cleanly between classic and ultra intensities/tints in strictly 4 draw calls', () => {
+    const pools = new DuskLightPools();
+    const lamp = surfacePoint(0.05, 0.05, 0);
+    pools.setStreetlampPositions([lamp]);
+
+    const coneMat = (pools.group.getObjectByName('Dusk_HeadlightCones') as THREE.Mesh)
+      .material as THREE.MeshBasicMaterial;
+    const policeMat = (pools.group.getObjectByName('Dusk_PoliceStrobePools') as THREE.InstancedMesh)
+      .material as THREE.MeshBasicMaterial;
+    const lampMesh = pools.group.getObjectByName('Dusk_StreetlampPools') as THREE.InstancedMesh;
+    const lampMat = lampMesh.material as THREE.MeshBasicMaterial;
+
+    pools.setGraphicsQuality('ultra');
+    expect(pools.getDrawCallCount()).toBe(4);
+    expect(coneMat.opacity).toBeCloseTo(0.68, 3);
+    expect(lampMat.opacity).toBeCloseTo(0.58, 3);
+    expect(policeMat.opacity).toBeCloseTo(0.88, 3);
+    expect(coneMat.color.getHexString()).toBe('ffebc2');
+    const cUltra = new THREE.Color();
+    lampMesh.getColorAt(0, cUltra);
+    expect(cUltra.getHexString()).toBe('ffaa48');
+
+    pools.setGraphicsQuality('classic');
+    expect(coneMat.opacity).toBeCloseTo(0.46, 3);
+    expect(lampMat.opacity).toBeCloseTo(0.36, 3);
+    expect(policeMat.opacity).toBeCloseTo(0.62, 3);
+    expect(coneMat.color.getHexString()).toBe('ffe6b0');
+    const cClassic = new THREE.Color();
+    lampMesh.getColorAt(0, cClassic);
+    expect(cClassic.getHexString()).toBe('ff9d3b');
+
+    pools.dispose();
+  });
 });

@@ -89,7 +89,7 @@ const ColorGradeShader = {
         float rotU = pix.x * 0.7071 - pix.y * 0.7071;
         float rotV = pix.x * 0.7071 + pix.y * 0.7071;
         float dotP = length(fract(vec2(rotU, rotV) / 7.0) - 0.5);
-        float shadowMask = smoothstep(0.56, 0.16, baseL);
+        float shadowMask = 1.0 - smoothstep(0.16, 0.56, baseL);
         float halftone = step(dotP, 0.34 * shadowMask);
         comicCol *= mix(1.0, 0.72, halftone * 0.55);
         // Warm newsprint cream highlights + crisp ink outlines
@@ -156,7 +156,7 @@ const ColorGradeShader = {
         float scanA = 0.85 + 0.15 * sin(crtUv.y / invSafe.y * 1.5708);
         arc *= scanA;
         arc += vec3(0.14, 0.08, 0.04) * uImpact;
-        float edgeCut = smoothstep(0.51, 0.49, abs(crtUv.x - 0.5)) * smoothstep(0.51, 0.49, abs(crtUv.y - 0.5));
+        float edgeCut = (1.0 - smoothstep(0.49, 0.51, abs(crtUv.x - 0.5))) * (1.0 - smoothstep(0.49, 0.51, abs(crtUv.y - 0.5)));
         float aVig = 1.0 - smoothstep(0.42, 0.94, dist) * 0.36;
         arc *= aVig * edgeCut;
         gl_FragColor = vec4(safeRgb(arc), 1.0);
@@ -167,7 +167,7 @@ const ColorGradeShader = {
       float isVhs = step(0.5, uFilterMode) * (1.0 - step(1.5, uFilterMode));
       if (isVhs > 0.5) {
         float barY = fract(uTime * 0.16);
-        float trackingBand = smoothstep(0.035, 0.0, abs(vUv.y - barY));
+        float trackingBand = 1.0 - smoothstep(0.0, 0.035, abs(vUv.y - barY));
         sampleUv.x += (sin(vUv.y * 160.0 + uTime * 12.0) * 0.00055) +
           trackingBand * (sin(uTime * 38.0) * 0.0052);
       }
@@ -181,7 +181,7 @@ const ColorGradeShader = {
       col.g = safeChannel(texture2D(tDiffuse, clamp(sampleUv, 0.0, 1.0)).g);
       col.b = safeChannel(texture2D(tDiffuse, clamp(sampleUv - caOffset, 0.0, 1.0)).b);
 
-      // Subtle crisp micro-contrast sharpening in 35mm Live mode
+      // Midtone-masked micro-contrast sharpening in 35mm Live mode (keeps asphalt & chrome crisp, sky silky smooth)
       if (uUltra > 0.5 && isVhs < 0.5) {
         vec3 blur = (
           safeRgb(texture2D(tDiffuse, clamp(sampleUv + vec2(uInvRes.x, 0.0), 0.0, 1.0)).rgb) +
@@ -189,7 +189,9 @@ const ColorGradeShader = {
           safeRgb(texture2D(tDiffuse, clamp(sampleUv + vec2(0.0, uInvRes.y), 0.0, 1.0)).rgb) +
           safeRgb(texture2D(tDiffuse, clamp(sampleUv - vec2(0.0, uInvRes.y), 0.0, 1.0)).rgb)
         ) * 0.25;
-        col = safeRgb(col + (col - blur) * 0.24);
+        float lumaMid = dot(safeRgb(col), vec3(0.2126, 0.7152, 0.0722));
+        float sharpMask = smoothstep(0.06, 0.22, lumaMid) * (1.0 - smoothstep(0.76, 0.94, lumaMid));
+        col = safeRgb(col + (col - blur) * (0.28 * sharpMask));
       }
 
       // Richer Kodak-2383-inspired S-curve filmic contrast (strictly clamped to [0, 1])
@@ -241,8 +243,8 @@ const ColorGradeShader = {
 
       // Kodak-2383 split-tone grading: cool indigo-teal shadows, warm amber highlights
       float luma = dot(safeRgb(col), vec3(0.2126, 0.7152, 0.0722));
-      vec3 coolShadow = mix(vec3(0.86, 0.93, 1.07), vec3(0.82, 0.92, 1.10), uUltra);
-      vec3 warmHigh = mix(vec3(1.09, 0.99, 0.90), vec3(1.12, 0.99, 0.87), uUltra);
+      vec3 coolShadow = mix(vec3(0.86, 0.93, 1.07), vec3(0.80, 0.91, 1.12), uUltra);
+      vec3 warmHigh = mix(vec3(1.09, 0.99, 0.90), vec3(1.14, 0.99, 0.85), uUltra);
       col *= mix(coolShadow, warmHigh, smoothstep(0.16, 0.84, luma));
 
       // Impact punch flash

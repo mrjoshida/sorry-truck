@@ -114,17 +114,20 @@ async function bootstrap(): Promise<void> {
   duskPools.setStreetlampPositions(worldHandle.streetlampPositions);
   const buildings = worldHandle.buildings;
   const bystanders = new BystanderCrowd(renderer.scene);
+  let truckRef: SorryTruck | null = null;
   const roadReflector = new PlanarRoadReflector(
     renderer.scene,
     renderer.isMobile,
     () => {
       bystanders.group.visible = false;
       skidMarks.mesh.visible = false;
+      truckRef?.setShockwaveReflectorHidden(true);
       worldHandle.setReflectorPass(true);
     },
     () => {
       bystanders.group.visible = true;
       skidMarks.mesh.visible = true;
+      truckRef?.setShockwaveReflectorHidden(false);
       worldHandle.setReflectorPass(false);
     },
   );
@@ -137,6 +140,7 @@ async function bootstrap(): Promise<void> {
 
   // Load bespoke Blender 5.3.1 hero truck, police SUV, SWAT van, news chopper & world props
   const truck = new SorryTruck(renderer.scene);
+  truckRef = truck;
   const rollingLogs = new RollingLogPool(renderer.scene);
   const loggingTrailer = new LoggingTrailer(renderer.scene);
   const truckDamage = new TruckDamageModel();
