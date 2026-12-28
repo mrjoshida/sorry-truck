@@ -54,6 +54,7 @@ import {
   type TruckVariant,
 } from './entities/SorryTruck';
 import { PoliceDirector, type CruiserWreckCause } from './entities/PoliceDirector';
+import { RollingLogPool, LOG_HIT_RADIUS_M } from './entities/RollingLogPool';
 import {
   CivilianTraffic,
   applyVehicleKitGraphicsQuality,
@@ -62,6 +63,8 @@ import {
 } from './entities/CivilianTraffic';
 import { NewsChopper } from './entities/NewsChopper';
 import { GameState } from './core/GameState';
+import { JobFormManager, type JobFormId } from './core/JobFormManager';
+import { TruckDamageModel, type HeadlightState, type WheelId } from './core/TruckDamageModel';
 import { BUILD_ID, VersionWatcher } from './core/BuildVersion';
 import { InputManager } from './core/InputManager';
 import { MissionDirector, type MissionEventType } from './core/MissionDirector';
@@ -146,6 +149,9 @@ async function bootstrap(): Promise<void> {
 
   // Load bespoke Blender 5.3.1 hero truck, police SUV, SWAT van, news chopper & world props
   const truck = new SorryTruck(renderer.scene);
+  const rollingLogs = new RollingLogPool(renderer.scene);
+  const truckDamage = new TruckDamageModel();
+  const jobForms = new JobFormManager();
   const police = new PoliceDirector(renderer.scene);
   const traffic = new CivilianTraffic(renderer.scene, sharedVehicleKit);
   const canopyCollapse = new CanopyCollapse(4);
@@ -173,6 +179,10 @@ async function bootstrap(): Promise<void> {
     bystanders.load(),
     worldHandle.loadWorldProps(),
   ]);
+  const rollingLogTpl = truck.getRollingLogTemplate();
+  if (rollingLogTpl) {
+    rollingLogs.setTemplate(rollingLogTpl.geometry, rollingLogTpl.material);
+  }
   // Cull distant intact props & scenic objects before Frame 0 renders!
   props.updateVisibilityOnly(truck.getPosition());
   worldHandle.updateVisibility(truck.getPosition());
@@ -204,6 +214,8 @@ async function bootstrap(): Promise<void> {
   let airborneTimer = 0;
   let activeSlowMoScale = 1.0;
   let lastDriftRoll = 0;
+  let gasPumpsExploded = 0;
+  let manualDamageOverride = false;
   // Rolling frame-time stats declared before closures & initial graphics-quality apply (prevents TDZ on ultra boot)
   const frameSamples = new Float32Array(120);
   let frameSampleIdx = 0;
@@ -336,7 +348,12 @@ async function bootstrap(): Promise<void> {
       cr.rampCooldown = 0;
     }
     skidMarks.clear();
+    rollingLogs.reset();
+    truckDamage.reset();
+    jobForms.reset();
     truck.reset();
+    hud.setJobForm(jobForms.getState().def);
+    hud.setTruckDamage(truckDamage.getSnapshot());
     police.reset();
     chopper.reset();
     juice.clear();
@@ -359,6 +376,8 @@ async function bootstrap(): Promise<void> {
     airborneTimer = 0;
     activeSlowMoScale = 1.0;
     lastDriftRoll = 0;
+    gasPumpsExploded = 0;
+    manualDamageOverride = false;
     touchControls.setVisible(true);
     audio.startRunAudio();
     // Kick off the chase with an iconic startled opening "I'm sorry!"
@@ -541,6 +560,8 @@ async function bootstrap(): Promise<void> {
     triggerHaptic(type === 'instant_repair' ? [25, 20, 45] : [35, 20, 50]);
     if (type === 'instant_repair') {
       state.repairRig(def.instantHealPct > 0 ? def.instantHealPct : 15);
+      truckDamage.startPitStopRepair(false);
+      audio.playPitStopWrench();
       particles.emitRepairBurst(pPos, pUp);
     }
     juice.spawnPopup(
@@ -655,7 +676,9 @@ async function bootstrap(): Promise<void> {
                   ? 'LIGHTHOUSE FRESNEL BLINDS SQUAD CAR!'
                   : wreck.cause === 'container'
                     ? 'WHARF CONTAINER DROPS ON CRUISER!'
-                    : 'SHERIFF CRUISER COMPLETELY TOTALED!';
+                    : wreck.cause === 'log'
+                      ? "TIMBER HAULER LOGS SPIN OUT DEPUTY!"
+                      : 'SHERIFF CRUISER COMPLETELY TOTALED!';
     newsTicker.pushEvent('cruiser', undefined, headline);
     priorityHeadlineHoldTimer = Math.max(priorityHeadlineHoldTimer, 2.6);
     chaseCam.addShake(0.95);
@@ -984,6 +1007,42 @@ async function bootstrap(): Promise<void> {
       return activeBroadcastLook;
     },
     getBystanderStats: () => bystanders.getStats(),
+    getTruckDamage: () => truckDamage.getSnapshot(),
+    setTruckDamageState: (opts: {
+      blownWheels?: WheelId[];
+      headlightL?: HeadlightState;
+      headlightR?: HeadlightState;
+      bumperCrooked01?: number;
+      stackRightBent01?: number;
+      rightLensMissing?: boolean;
+      radiatorSteam?: boolean;
+      health?: number;
+    }) => {
+      manualDamageOverride = true;
+      truckDamage.forceState(opts);
+      const dmg = truckDamage.getSnapshot();
+      hud.setTruckDamage(dmg);
+      return dmg;
+    },
+    triggerPitStopRepair: (full = true) => {
+      manualDamageOverride = false;
+      truckDamage.startPitStopRepair(full);
+      audio.playPitStopWrench();
+      return truckDamage.getSnapshot();
+    },
+    getJobFormState: () => jobForms.getState(),
+    setJobForm: (id: JobFormId) => {
+      if (jobForms.setActiveForm(id, true)) {
+        truck.setJobForm(id);
+        hud.setJobForm(jobForms.getState().def);
+      }
+      return jobForms.getState();
+    },
+    dropTestLog: () => {
+      const ok = rollingLogs.dropLog(truck.getPosition(), truck.getForward(), truck.getVelocity(), true);
+      if (ok) audio.playLogDrop();
+      return ok;
+    },
     teleportTo: (lat: number, lon: number, headingRad = 0) => {
       truck.teleportTo(lat, lon, headingRad);
       chaseCam.snapNextFrame();
@@ -1188,9 +1247,11 @@ async function bootstrap(): Promise<void> {
       powerupManager.update(dt);
       missions.update(dt);
     }
-    const scoreMult = powerupManager.getScoreMultiplier();
+    const scoreMult = powerupManager.getScoreMultiplier() * jobForms.getScoreMultiplier();
     const isInvincible = powerupManager.isInvincible();
-    const apologyRadiusScale = powerupManager.getApologyRadiusScale();
+    const apologyRadiusScale =
+      powerupManager.getApologyRadiusScale() * jobForms.getApologyRadiusMultiplier();
+    const fuelRunnerActive = jobForms.hasFuelFlameBoost();
 
     // Auto-pulse shockwave while MEGA APOLOGY!! is active
     if (!isBusted && powerupManager.consumeAutoPulse()) {
@@ -1199,7 +1260,11 @@ async function bootstrap(): Promise<void> {
       truck.triggerApologyVisual();
       audio.playShockwaveSfx();
       bystanders.scatterFrom(apPos, 32 * apologyRadiusScale);
-      const { pushed, spikeDisarmed } = police.applyApologyShockwave(apPos, 21 * apologyRadiusScale);
+      const { pushed, spikeDisarmed } = police.applyApologyShockwave(
+        apPos,
+        21 * apologyRadiusScale,
+        fuelRunnerActive,
+      );
       if (pushed > 0) {
         chaseCam.addShake(0.38);
         recordMissionEvent('apology_blast', pushed);
@@ -1225,13 +1290,28 @@ async function bootstrap(): Promise<void> {
       juice.spawnPopup(hornPos.clone().addScaledVector(hornUp, 4.0), 'HONK!!', '#facc15');
     }
 
+    // Handle KeyJ cycle unlocked Job Form rig kits
+    if (!isBusted && input.consumeJobFormCycle()) {
+      const prevForm = jobForms.getActiveForm();
+      const nextSt = jobForms.cycleUnlockedForm();
+      if (nextSt.activeForm !== prevForm) {
+        truck.setJobForm(nextSt.activeForm);
+        hud.setJobForm(nextSt.def);
+        audio.playModShopTransform();
+        const fPos = truck.getPosition();
+        const fUp = fPos.clone().normalize();
+        particles.emitSparks(fPos.clone().addScaledVector(fUp, 1.8), fUp, fUp, 14);
+        state.showBanner(`${nextSt.def.name}`);
+      }
+    }
+
     // Handle SPACE / Touch "I'M SORRRY!" button
     if (!isBusted && input.consumeApologize()) {
       const res = state.triggerApology(powerupManager.getApologyCooldownScale());
       const apPos = truck.getPosition();
       const apUp = apPos.clone().normalize();
       truck.triggerApologyVisual();
-      truck.triggerBackfire(particles);
+      truck.triggerBackfire(particles, fuelRunnerActive);
       juice.triggerBoostLines(1.0);
       audio.playApology(res.tier, true);
       if (res.politeBonus > 0) {
@@ -1256,7 +1336,11 @@ async function bootstrap(): Promise<void> {
         } else {
           bystanders.scatterFrom(apPos, 32 * apologyRadiusScale);
         }
-        const { pushed, spikeDisarmed } = police.applyApologyShockwave(apPos, 21 * apologyRadiusScale);
+        const { pushed, spikeDisarmed } = police.applyApologyShockwave(
+          apPos,
+          21 * apologyRadiusScale,
+          fuelRunnerActive,
+        );
         if (pushed > 0) {
           chaseCam.addShake(0.45);
           impactFlash = Math.max(impactFlash, 0.55);
@@ -1283,6 +1367,25 @@ async function bootstrap(): Promise<void> {
           airTime: airborneTimer,
         });
 
+    const repairEvents = truckDamage.update(dt);
+    if (repairEvents.poppedWheels.length > 0) {
+      const wp = new THREE.Vector3();
+      const curPos = truck.getPosition();
+      const curUp = curPos.clone().normalize();
+      for (const wid of repairEvents.poppedWheels) {
+        if (truck.getWheelWorldPosition(wid, wp)) {
+          particles.emitExhaustSmoke(wp, curUp, false);
+        }
+      }
+    }
+    if (repairEvents.snappedLens) {
+      state.showBanner('FRESH RUBBER & SHADES!');
+    }
+    if (!manualDamageOverride) {
+      truckDamage.syncFromHealth(snap.health / 100, isBusted);
+    }
+    const dmgSnapNow = truckDamage.getSnapshot();
+
     const { isDrifting, bareRims, landedBigAir } = truck.update(
       dt,
       drive,
@@ -1291,23 +1394,47 @@ async function bootstrap(): Promise<void> {
       snap.health / 100,
       ({ collider, buildingId, hitPos, tangentPush, impactSpeed }) => {
         let destroyed = false;
+        const boostedImpactSpeed = impactSpeed * jobForms.getBuildingImpactBoost();
         const hitDir = truck.getVelocity().lengthSq() > 4 ? truck.getVelocity() : tangentPush.clone().negate();
+        const tPosNow = truck.getPosition();
+        const tUpNow = tPosNow.clone().normalize();
+        const tFwdNow = truck.getForward();
+        const tRightNow = new THREE.Vector3().crossVectors(tFwdNow, tUpNow).normalize();
+        const hitRel = hitPos.clone().sub(tPosNow);
+        const dirRes = truckDamage.applyDirectionalImpact(
+          hitRel.dot(tRightNow),
+          hitRel.dot(tFwdNow),
+          Math.min(1, impactSpeed / 22),
+          state.getSnapshot().health / 100,
+        );
+        if (dirRes.newlyBlownWheels.length > 0) {
+          audio.playTireBlowout();
+          const wp = new THREE.Vector3();
+          for (const wid of dirRes.newlyBlownWheels) {
+            if (truck.getWheelWorldPosition(wid, wp)) {
+              particles.emitSparks(wp, tFwdNow.clone().negate(), tUpNow, 10);
+            }
+          }
+        }
+        if (dirRes.callout) {
+          state.showBanner(dirRes.callout);
+        }
         if (collider.landmarkKind === 'water_tower') {
-          destroyed = triggerWaterTowerImpact(impactSpeed, hitDir, scoreMult, isInvincible);
+          destroyed = triggerWaterTowerImpact(boostedImpactSpeed, hitDir, scoreMult, isInvincible);
         } else if (collider.landmarkKind === 'bridge_pier') {
           destroyed = triggerBridgeGantryImpact(
             collider.landmarkId ?? 0,
-            impactSpeed,
+            boostedImpactSpeed,
             hitDir,
             scoreMult,
             isInvincible,
           );
         } else if (collider.landmarkKind === 'lighthouse') {
-          destroyed = triggerLighthouseImpact(impactSpeed, hitDir, scoreMult, isInvincible);
+          destroyed = triggerLighthouseImpact(boostedImpactSpeed, hitDir, scoreMult, isInvincible);
         } else if (collider.landmarkKind === 'silo') {
           destroyed = triggerSiloImpact(
             collider.landmarkId ?? 0,
-            impactSpeed,
+            boostedImpactSpeed,
             hitDir,
             scoreMult,
             isInvincible,
@@ -1315,7 +1442,7 @@ async function bootstrap(): Promise<void> {
         } else if (collider.landmarkKind === 'billboard') {
           destroyed = triggerBillboardImpact(
             collider.landmarkId ?? 0,
-            impactSpeed,
+            boostedImpactSpeed,
             hitDir,
             scoreMult,
             isInvincible,
@@ -1323,7 +1450,7 @@ async function bootstrap(): Promise<void> {
         } else if (collider.landmarkKind === 'container_stack') {
           destroyed = triggerContainerStackImpact(
             collider.landmarkId ?? 0,
-            impactSpeed,
+            boostedImpactSpeed,
             hitDir,
             scoreMult,
             isInvincible,
@@ -1333,22 +1460,24 @@ async function bootstrap(): Promise<void> {
             buildingId,
             hitPos,
             tangentPush,
-            impactSpeed,
+            boostedImpactSpeed,
           );
           if (ev) {
             destroyed = true;
-            handleBuildingDestruction(ev, impactSpeed, scoreMult);
+            handleBuildingDestruction(ev, boostedImpactSpeed, scoreMult);
           }
         }
         if (!destroyed) {
-          chaseCam.addShake(Math.min(1.0, impactSpeed / 22));
+          chaseCam.addShake(Math.min(1.0, impactSpeed / 22) * jobForms.getBuildingRecoilScale());
           impactFlash = Math.max(impactFlash, Math.min(1.0, impactSpeed / 24));
           truck.triggerWince(Math.min(1.0, impactSpeed / 18));
           audio.playSmashSfx('building');
           triggerHaptic(28);
         }
         if (!isInvincible) {
-          const bustedNow = state.applyDamage(impactSpeed * 0.45);
+          const bustedNow = state.applyDamage(
+            impactSpeed * 0.45 * jobForms.getBuildingDamageTakenScale(),
+          );
           if (bustedNow) triggerBusted();
         }
       },
@@ -1357,6 +1486,7 @@ async function bootstrap(): Promise<void> {
         speedMultiplier: powerupManager.getSpeedMultiplier(),
         turboEspresso: powerupManager.hasTurboEspresso(),
         chromeInvincible: isInvincible,
+        damageState: dmgSnapNow,
       },
     );
 
@@ -1374,6 +1504,34 @@ async function bootstrap(): Promise<void> {
     prevBareRims = bareRims;
 
     if (!isBusted) {
+      // Drift rear tire wear + TIMBER HAULER rolling log drops!
+      const driftBlown = truckDamage.updateDriftWear(
+        dt,
+        isDrifting,
+        truck.getSpeed(),
+        state.getSnapshot().health / 100,
+      );
+      if (driftBlown.length > 0) {
+        audio.playTireBlowout();
+        const wp = new THREE.Vector3();
+        for (const wid of driftBlown) {
+          if (truck.getWheelWorldPosition(wid, wp)) {
+            particles.emitSparks(wp, truckFwd.clone().negate(), upNow, 12);
+          }
+        }
+        state.showBanner('REAR TIRE SHREDDED!');
+      }
+      if (isDrifting && jobForms.hasLogDropPerk() && truck.getSpeed() > 11.0 && truckAlt < 0.8) {
+        if (rollingLogs.dropLog(truckPos, truckFwd, truckVel)) {
+          audio.playLogDrop();
+          juice.spawnPopup(
+            truckPos.clone().addScaledVector(upNow, 3.6),
+            'LOG OUT!!',
+            '#4ade80',
+          );
+        }
+      }
+
       // Roadside glowing 3D powerups
       const pickedPowerups = powerupSystem.update(
         dt,
@@ -1428,8 +1586,11 @@ async function bootstrap(): Promise<void> {
           bay.cooldown = Math.max(0, bay.cooldown - dt);
         } else if (truckAlt < 2.2 && bay.pos.distanceToSquared(truckPos) < 5.0 * 5.0) {
           bay.cooldown = 55.0;
+          manualDamageOverride = false;
           state.repairRig(20);
+          truckDamage.startPitStopRepair(true);
           particles.emitRepairBurst(bay.pos, bay.pos.clone().normalize());
+          audio.playPitStopWrench();
           audio.playRepairChime();
           juice.spawnPopup(
             bay.pos.clone().addScaledVector(bay.pos.clone().normalize(), 3.4),
@@ -1708,6 +1869,7 @@ async function bootstrap(): Promise<void> {
         const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
         audio.playSmashSfx(ev.kind);
         if (ev.kind === 'gaspump') {
+          gasPumpsExploded += 1;
           audio.notifyMusicCollision('heavy', combo);
           particles.emitExplosion(ev.position, ev.up);
           juice.spawnPopup(
@@ -1862,6 +2024,15 @@ async function bootstrap(): Promise<void> {
 
     if (!isBusted) {
       if (policeRes.spikeStripHit) {
+        const spRes = truckDamage.applySpikeStripHit(state.getSnapshot().health / 100);
+        audio.playTireBlowout();
+        const wp = new THREE.Vector3();
+        for (const wid of spRes.newlyBlownWheels) {
+          if (truck.getWheelWorldPosition(wid, wp)) {
+            particles.emitSparks(wp, truckFwd.clone().negate(), upNow, 14);
+          }
+        }
+        if (spRes.callout) state.showBanner(spRes.callout);
         truck.triggerWince(1.0);
         chaseCam.addShake(0.95);
         impactFlash = 0.9;
@@ -1948,6 +2119,44 @@ async function bootstrap(): Promise<void> {
     }
 
     chopper.update(dt, truckPos, truckFwd, starsNow, isBusted, elapsedSec);
+
+    // Step rolling timber logs dropped by TIMBER HAULER & wreck struck cruisers!
+    rollingLogs.update(dt, (logPos) => {
+      const logWrecks = police.applyLogImpact(logPos, LOG_HIT_RADIUS_M, particles);
+      for (const wreck of logWrecks) {
+        handleCruiserWreck(wreck, scoreMult);
+      }
+      return logWrecks.length > 0;
+    });
+
+    // Evaluate activity-driven mid-run Job Form unlocks (Logging, Dozer, Tanker, Ch.04 Pirate)
+    if (!isBusted) {
+      const snapCheck = state.getSnapshot();
+      const unlockEv = jobForms.evaluateUnlocks({
+        treesFelled: snapCheck.treesFelled,
+        buildingsSmashed: snapCheck.buildingsSmashed,
+        canopyCollapsed: canopyCollapse.getState().phase === 'collapsed',
+        gasPumpsExploded,
+        chopperDazzled: chopper.isDazzled(),
+        wantedStars: snapCheck.wantedStars,
+        copsWrecked: snapCheck.copsWrecked,
+      });
+      if (unlockEv) {
+        truck.setJobForm(unlockEv.form);
+        hud.setJobForm(unlockEv.def);
+        audio.playModShopTransform();
+        particles.emitSparks(truckPos.clone().addScaledVector(upNow, 2.0), upNow, upNow, 20);
+        particles.emitExhaustSmoke(truckPos.clone().addScaledVector(upNow, 1.5), upNow, false);
+        state.showBanner(unlockEv.def.banner);
+        newsTicker.pushEvent('powerup', undefined, unlockEv.def.banner);
+        priorityHeadlineHoldTimer = 3.0;
+        juice.spawnPopup(
+          truckPos.clone().addScaledVector(upNow, 5.2),
+          `MOD SHOP: ${unlockEv.def.name}!`,
+          unlockEv.def.color,
+        );
+      }
+    }
 
     // Step Rapier3D dynamic flying debris world & lively crowd
     world.step();
@@ -2369,6 +2578,7 @@ async function bootstrap(): Promise<void> {
     );
     touchControls.setSorryCooldown(snap.shockwaveCooldown);
     hud.setMissionState(missions.getCurrentMission());
+    hud.setTruckDamage(truckDamage.getSnapshot());
     hud.setFacecamState(jawOpen, truck.isWincing(), snap, elapsedSec);
 
     if (snap.phase !== 'title' && !isPhoto) {

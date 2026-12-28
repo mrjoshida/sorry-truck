@@ -25,6 +25,7 @@ export class InputManager {
   private photoQueued = false;
   private infoQueued = false;
   private filterQueued = false;
+  private jobFormQueued = false;
   private prevGamepadA = false;
   private onAnyInteraction?: () => void;
   private onToggleMute?: () => void;
@@ -88,6 +89,11 @@ export class InputManager {
     this.filterQueued = true;
   }
 
+  queueJobFormCycle(): void {
+    this.onAnyInteraction?.();
+    this.jobFormQueued = true;
+  }
+
   getHeldKeys(): ReadonlySet<string> {
     return this.keys;
   }
@@ -145,6 +151,9 @@ export class InputManager {
       if (code === 'KeyP') this.photoQueued = true;
       if (code === 'KeyV' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
         this.filterQueued = true;
+      }
+      if (code === 'KeyJ' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        this.jobFormQueued = true;
       }
       if (
         (code === 'KeyI' || e.key === '?') &&
@@ -281,6 +290,12 @@ export class InputManager {
   consumeFilterCycle(): boolean {
     const v = this.filterQueued;
     this.filterQueued = false;
+    return v;
+  }
+
+  consumeJobFormCycle(): boolean {
+    const v = this.jobFormQueued;
+    this.jobFormQueued = false;
     return v;
   }
 

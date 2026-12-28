@@ -51,7 +51,8 @@ export type CruiserWreckCause =
   | 'gantry'
   | 'billboard'
   | 'beacon'
-  | 'container';
+  | 'container'
+  | 'log';
 
 export interface CruiserWreckEvent {
   pos: THREE.Vector3;
@@ -205,8 +206,14 @@ export class PoliceDirector {
   }
 
   /** Startles & radially shoves nearby police cruisers + disarms nearby spike strips when player slams SPACE! */
-  applyApologyShockwave(origin: THREE.Vector3, radius = 20): { pushed: number; spikeDisarmed: number } {
+  applyApologyShockwave(
+    origin: THREE.Vector3,
+    radius = 20,
+    fuelScorch = false,
+  ): { pushed: number; spikeDisarmed: number } {
     let pushed = 0;
+    const shoveSpeed = fuelScorch ? 32.0 : 24.0;
+    const stunSec = fuelScorch ? 1.45 : 0.9;
     for (const u of this.units) {
       if (u.destroyed) continue;
       const dist = u.pos.distanceTo(origin);
@@ -214,21 +221,41 @@ export class PoliceDirector {
         const up = u.pos.clone().normalize();
         const away = u.pos.clone().sub(origin);
         away.addScaledVector(up, -away.dot(up)).normalize();
-        u.vel.addScaledVector(away, 24.0);
-        u.stunTimer = 0.9;
+        u.vel.addScaledVector(away, shoveSpeed);
+        u.stunTimer = Math.max(u.stunTimer, stunSec);
         u.lastAttackerTimer = 3.5;
         pushed++;
       }
     }
     let spikeDisarmed = 0;
+    const spikeRadius = fuelScorch ? 24 : 18;
     for (let i = this.spikeStrips.length - 1; i >= 0; i--) {
-      if (this.spikeStrips[i].pos.distanceTo(origin) < 18) {
+      if (this.spikeStrips[i].pos.distanceTo(origin) < spikeRadius) {
         this.scene.remove(this.spikeStrips[i].mesh);
         this.spikeStrips.splice(i, 1);
         spikeDisarmed++;
       }
     }
     return { pushed, spikeDisarmed };
+  }
+
+  /** Rolling timber log impact: spins out & wrecks chasing cruisers struck by dropped logs. */
+  applyLogImpact(
+    logPos: THREE.Vector3,
+    radius: number,
+    particles: ParticleSystem,
+  ): CruiserWreckEvent[] {
+    const tmpRes = this.makeEmptyResult();
+    const rSq = radius * radius;
+    for (const u of this.units) {
+      if (u.destroyed) continue;
+      if (u.pos.distanceToSquared(logPos) > rSq) continue;
+      const up = u.pos.clone().normalize();
+      u.lastAttackerTimer = 3.5;
+      u.vel.addScaledVector(up, 5.0);
+      this.destroyUnit(u, 'log', up, particles, tmpRes);
+    }
+    return tmpRes.cruisersDestroyed;
   }
 
   /** Flash-flood wave from a toppled water tower: washes away outer units and wrecks close cruisers. */
@@ -850,6 +877,9 @@ export class PoliceDirector {
     } else if (cause === 'container') {
       label = u.isSwat ? 'SWAT VAN CONTAINER CRUSH!' : 'CONTAINER CRUSH!';
       dollars = u.isSwat ? 26000 : 20000;
+    } else if (cause === 'log') {
+      label = u.isSwat ? "SWAT VAN LOGGED 'EM!" : "LOGGED 'EM!";
+      dollars = u.isSwat ? 24000 : 18000;
     } else {
       label = u.isSwat ? 'SWAT VAN TOTALED!' : 'CRUISER TOTALED!';
       dollars = u.isSwat ? 28000 : 20000;

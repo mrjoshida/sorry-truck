@@ -483,23 +483,30 @@ def build_sorry_truck() -> None:
         add_cone(f"AirHorn{side}Bell", (sx, 0.72, 3.12), 0.11, 0.05, 0.20, mat_chrome, root, rot=(math.pi / 2, 0.0, 0.0), verts=14)
 
     # Blue front wheel fenders + curved wheel-arch flares flanking the skull grille
-    headlights_intact = add_empty("HeadlightsIntact", (0.0, 0.0, 0.0), root)
-    headlights_broken = add_empty("HeadlightsBroken", (0.0, 0.0, 0.0), root)
+    headlight_intact_l = add_empty("HeadlightIntactL", (0.0, 0.0, 0.0), root)
+    headlight_intact_r = add_empty("HeadlightIntactR", (0.0, 0.0, 0.0), root)
+    headlight_broken_l = add_empty("HeadlightBrokenL", (0.0, 0.0, 0.0), root)
+    headlight_broken_r = add_empty("HeadlightBrokenR", (0.0, 0.0, 0.0), root)
     for side, sx in (("L", -1.06), ("R", 1.06)):
         sgn = -1.0 if side == "L" else 1.0
+        hl_intact_grp = headlight_intact_l if side == "L" else headlight_intact_r
+        hl_broken_grp = headlight_broken_l if side == "L" else headlight_broken_r
         add_box(f"FenderF{side}", (sx, 1.48, 1.08), (0.64, 1.56, 0.72), mat_blue, root, bevel=0.11, box_uv=True)
         add_box(f"FenderFlare{side}", (sx * 1.24, 1.55, 1.18), (0.14, 1.38, 0.22), mat_steel, root, bevel=0.04)
         add_box(f"FenderTrim{side}", (sgn * 1.39, 1.48, 1.22), (0.04, 1.42, 0.04), mat_chrome, root, bevel=0.01)
         add_box(f"HeadlightBezel{side}", (sx * 1.02, 2.25, 1.05), (0.44, 0.08, 0.24), mat_chrome, root, bevel=0.02)
-        # Intact glowing warm headlight lens panes (swapped/flickered below 40% health)
-        add_box(f"Headlight{side}", (sx * 1.02, 2.29, 1.05), (0.36, 0.06, 0.18), mat_headlight, headlights_intact, bevel=0.02)
-        # Broken headlight: dead dark shattered glass + sharp crack ribs + snapped dangling chrome bezel bar
-        add_box(f"HeadlightBrokenPane{side}", (sx * 1.02, 2.285, 1.05), (0.36, 0.055, 0.18), mat_headlight_broken, headlights_broken, bevel=0.015)
-        add_box(f"HeadlightCrackA{side}", (sx * 1.02 + sgn * 0.04, 2.316, 1.06), (0.28, 0.012, 0.018), mat_chrome, headlights_broken, rot=(0.0, sgn * 0.56, 0.0))
-        add_box(f"HeadlightCrackB{side}", (sx * 1.02 - sgn * 0.05, 2.316, 1.03), (0.20, 0.012, 0.016), mat_chrome, headlights_broken, rot=(0.0, -sgn * 0.72, 0.0))
+        # Intact glowing warm headlight lens pane (toggled independently per side L/R)
+        add_box(f"Headlight{side}", (sx * 1.02, 2.29, 1.05), (0.36, 0.06, 0.18), mat_headlight, hl_intact_grp, bevel=0.02)
+        # Broken headlight: dead dark shattered glass + sharp crack ribs + snapped dangling bar joined into 1 mesh
+        bp = add_box(f"HeadlightBrokenPane{side}", (sx * 1.02, 2.285, 1.05), (0.36, 0.055, 0.18), mat_headlight_broken, hl_broken_grp, bevel=0.015)
+        ca = add_box(f"HeadlightCrackA{side}", (sx * 1.02 + sgn * 0.04, 2.316, 1.06), (0.28, 0.012, 0.018), mat_headlight_broken, hl_broken_grp, rot=(0.0, sgn * 0.56, 0.0))
+        cb = add_box(f"HeadlightCrackB{side}", (sx * 1.02 - sgn * 0.05, 2.316, 1.03), (0.20, 0.012, 0.016), mat_headlight_broken, hl_broken_grp, rot=(0.0, -sgn * 0.72, 0.0))
         tilt = 0.58 if side == "L" else -0.44
-        add_box(f"DanglingBezelTop{side}", (sx * 1.02 + sgn * 0.03, 2.33, 0.90), (0.44, 0.038, 0.040), mat_chrome, headlights_broken, rot=(0.14, tilt, 0.10 * sgn), bevel=0.008)
-        add_box(f"DanglingBezelSide{side}", (sx * 1.02 + sgn * 0.19, 2.34, 0.80), (0.040, 0.038, 0.22), mat_chrome, headlights_broken, rot=(0.16, tilt * 0.85, 0.14 * sgn), bevel=0.008)
+        dt = add_box(f"DanglingBezelTop{side}", (sx * 1.02 + sgn * 0.03, 2.33, 0.90), (0.44, 0.038, 0.040), mat_headlight_broken, hl_broken_grp, rot=(0.14, tilt, 0.10 * sgn), bevel=0.008)
+        ds = add_box(f"DanglingBezelSide{side}", (sx * 1.02 + sgn * 0.19, 2.34, 0.80), (0.040, 0.038, 0.22), mat_headlight_broken, hl_broken_grp, rot=(0.16, tilt * 0.85, 0.14 * sgn), bevel=0.008)
+        broken_joined = join_specific_objects([bp, ca, cb, dt, ds], bp, hl_broken_grp)
+        broken_joined.name = f"HeadlightBroken{side}_Mesh"
+        broken_joined.data.name = f"HeadlightBroken{side}_MeshData"
         add_box(f"TurnSignal{side}", (sx * 1.28, 2.24, 1.05), (0.10, 0.08, 0.16), mat_amber, root, bevel=0.01)
 
     # Side mirrors with twin chrome support bars
@@ -520,31 +527,41 @@ def build_sorry_truck() -> None:
             add_box(f"TankHanger{side}_{idx}", (sgn * 0.78, sy, 0.68), (0.36, 0.07, 0.14), mat_steel, root, bevel=0.015)
 
     # Twin tall chrome vertical exhaust stacks with curved lower elbows & mounting clamps
+    # Right stack pivots on StackRightPivot at the elbow so heavy side slams bend it outward cleanly!
+    stack_right_pivot = add_empty("StackRightPivot", (1.18, -0.82, 1.08), root)
     for side, sx in (("L", -1.24), ("R", 1.24)):
         sgn = -1.0 if side == "L" else 1.0
-        add_cyl(f"StackPipe{side}", (sx, -0.82, 2.52), 0.11, 2.95, mat_chrome, root, verts=16)
-        add_cyl(f"StackElbow{side}", (sx - sgn * 0.18, -0.82, 1.08), 0.10, 0.42, mat_chrome, root, rot=(0.0, math.pi / 2, 0.0), verts=14)
-        add_cyl(f"StackShield{side}", (sx, -0.82, 2.05), 0.158, 1.38, mat_steel, root, verts=16)
+        st_parent = stack_right_pivot if side == "R" else root
+        ox, oy, oz = (1.18, -0.82, 1.08) if side == "R" else (0.0, 0.0, 0.0)
+        add_cyl(f"StackPipe{side}", (sx - ox, -0.82 - oy, 2.52 - oz), 0.11, 2.95, mat_chrome, st_parent, verts=16)
+        add_cyl(f"StackElbow{side}", (sx - sgn * 0.18 - ox, -0.82 - oy, 1.08 - oz), 0.10, 0.42, mat_chrome, st_parent, rot=(0.0, math.pi / 2, 0.0), verts=14)
+        add_cyl(f"StackShield{side}", (sx - ox, -0.82 - oy, 2.05 - oz), 0.158, 1.38, mat_steel, st_parent, verts=16)
         for cz in (1.42, 2.08, 2.68):
-            add_torus(f"StackClamp{side}_{cz}", (sx, -0.82, cz), 0.162, 0.024, mat_chrome, root, maj_segs=14, min_segs=6)
-        add_cyl(f"StackTip{side}Mesh", (sx, -0.88, 4.02), 0.115, 0.28, mat_chrome, root, rot=(0.35, 0.0, 0.0), verts=16)
-        add_empty(f"StackTip{side}", (sx, -0.92, 4.15), root)
+            add_torus(f"StackClamp{side}_{cz}", (sx - ox, -0.82 - oy, cz - oz), 0.162, 0.024, mat_chrome, st_parent, maj_segs=14, min_segs=6)
+        add_cyl(f"StackTip{side}Mesh", (sx - ox, -0.88 - oy, 4.02 - oz), 0.115, 0.28, mat_chrome, st_parent, rot=(0.35, 0.0, 0.0), verts=16)
+        add_empty(f"StackTip{side}", (sx - ox, -0.92 - oy, 4.15 - oz), st_parent)
 
-    # --- 2. FRONT BUMPER ("I'M SORRRY!") & REAR MUDFLAPS / LICENSE PLATE / TOW HOOKS ---
-    add_box("FrontBumperBody", (0.0, 2.48, 0.68), (2.74, 0.38, 0.58), mat_steel, root, bevel=0.045)
-    add_box("FrontBumperChromeLip", (0.0, 2.66, 0.96), (2.76, 0.08, 0.045), mat_chrome, root, bevel=0.015)
-    add_box("FrontBumperChromeLow", (0.0, 2.66, 0.40), (2.76, 0.08, 0.045), mat_chrome, root, bevel=0.015)
+    # --- 2. FRONT BUMPER ("I'M SORRRY!") hinged at left bolt anchor (-1.05, 2.48, 0.68) so right side droops ---
+    bp_x, bp_y, bp_z = -1.05, 2.48, 0.68
+    bumper_pivot = add_empty("FrontBumperPivot", (bp_x, bp_y, bp_z), root)
+    fb_body = add_box("FrontBumperBody", (0.0 - bp_x, 2.48 - bp_y, 0.68 - bp_z), (2.74, 0.38, 0.58), mat_steel, bumper_pivot, bevel=0.045)
+    fb_lip = add_box("FrontBumperChromeLip", (0.0 - bp_x, 2.66 - bp_y, 0.96 - bp_z), (2.76, 0.08, 0.045), mat_steel, bumper_pivot, bevel=0.015)
+    fb_low = add_box("FrontBumperChromeLow", (0.0 - bp_x, 2.66 - bp_y, 0.40 - bp_z), (2.76, 0.08, 0.045), mat_steel, bumper_pivot, bevel=0.015)
+    fb_parts = [fb_body, fb_lip, fb_low]
     for tx in (-0.98, 0.98):
-        add_torus(f"FrontTowHook_{tx}", (tx, 2.68, 0.49), 0.08, 0.026, mat_chrome, root, rot=(0.0, math.pi / 2, 0.0), maj_segs=12, min_segs=6)
+        fb_parts.append(add_torus(f"FrontTowHook_{tx}", (tx - bp_x, 2.68 - bp_y, 0.49 - bp_z), 0.08, 0.026, mat_steel, bumper_pivot, rot=(0.0, math.pi / 2, 0.0), maj_segs=12, min_segs=6))
     for bx in (-1.28, -0.86, 0.86, 1.28):
-        add_cyl(f"BumperBolt_{bx}", (bx, 2.69, 0.96), 0.024, 0.03, mat_chrome, root, rot=(math.pi / 2, 0.0, 0.0), verts=8)
+        fb_parts.append(add_cyl(f"BumperBolt_{bx}", (bx - bp_x, 2.69 - bp_y, 0.96 - bp_z), 0.024, 0.03, mat_steel, bumper_pivot, rot=(math.pi / 2, 0.0, 0.0), verts=8))
+    fb_frame = join_specific_objects(fb_parts, fb_body, bumper_pivot)
+    fb_frame.name = "FrontBumper_Frame"
+    fb_frame.data.name = "FrontBumper_FrameMesh"
     add_textured_plane(
         "FrontBumperSign",
-        (0.0, 2.685, 0.68),
+        (0.0 - bp_x, 2.685 - bp_y, 0.68 - bp_z),
         2.64,
         0.52,
         mat_bumper,
-        root,
+        bumper_pivot,
         rot=(math.pi / 2, 0.0, math.pi),
     )
 
@@ -716,6 +733,7 @@ def build_sorry_truck() -> None:
     shades_y = eye_hit_r.y + 0.09
     shades_z = 2.34
     shades_root = add_empty("SunglassesRoot", (0.0, shades_y, shades_z), root)
+    right_lens_socket = add_empty("RightLensSocket", (0.0, 0.0, 0.0), shades_root)
 
     def wayfarer_contour(sgn: float, scale_x: float, scale_z: float, n_pts: int = 28) -> list[tuple[float, float]]:
         """Smooth rounded iconic Wayfarer lens contour: gently flat brow flaring outward, soft rounded D-bottom."""
@@ -802,7 +820,7 @@ def build_sorry_truck() -> None:
             p.use_smooth = True
         normalize_uv_layer_name(obj_l)
         obj_l.data.materials.append(mat_lens)
-        obj_l.parent = shades_root
+        obj_l.parent = right_lens_socket if side == "R" else shades_root
 
         # Tucked Wayfarer hinge lug + twin tiny chrome rivets + sleek tapered arm hugging temple (zero boxy ears!)
         arm_x = eye_x + sgn * 0.50
@@ -1100,26 +1118,19 @@ def build_sorry_truck() -> None:
             add_torus(f"RearLug_{side}{a_idx}", (sgn * 0.35, 0.0, 0.0), 0.22, 0.025, mat_chrome, w_grp, rot=(0.0, math.pi / 2, 0.0))
             join_children_by_material(w_grp, prefix=f"Wheel{side}{a_idx}_")
 
-    # --- 8. JOIN STATIC & SUB-RIG MESHES BY MATERIAL (<= 42 total / <= 38 visible at full health!) ---
+    # --- 8. JOIN STATIC & SUB-RIG MESHES BY MATERIAL (<= 44 total / <= 39 visible at full health!) ---
     join_children_by_material(root, prefix="Truck_")
     join_children_by_material(jaw_pivot, prefix="Jaw_")
     join_children_by_material(shades_root, prefix="Shades_")
-    join_children_by_material(
-        headlights_intact,
-        name_by_mat={"Headlight": "HeadlightsIntact_Lens"},
-    )
-    join_children_by_material(
-        headlights_broken,
-        name_by_mat={
-            "HeadlightBrokenGlass": "HeadlightsBroken_Glass",
-            "Chrome": "HeadlightsBroken_Bezel",
-        },
-    )
+    join_children_by_material(bumper_pivot, name_by_mat={"DarkSteel": "FrontBumper_Frame", "BumperImSorrry": "FrontBumperSign"})
+    join_children_by_material(stack_right_pivot, prefix="StackRight_")
+    join_children_by_material(headlight_intact_l, name_by_mat={"Headlight": "HeadlightIntactL_Lens"})
+    join_children_by_material(headlight_intact_r, name_by_mat={"Headlight": "HeadlightIntactR_Lens"})
     join_children_by_material(dmg1, prefix="Dmg1_")
     join_children_by_material(dmg2, prefix="Dmg2_")
 
     # Hide damage & broken headlight meshes in clean glTF default export (runtime toggles visibility by health01)
-    for hidden_grp in (dmg1, dmg2, headlights_broken):
+    for hidden_grp in (dmg1, dmg2, headlight_broken_l, headlight_broken_r):
         hidden_grp.hide_render = True
         for o in hidden_grp.children:
             o.hide_render = True
@@ -1318,8 +1329,11 @@ def render_lookdev_preview() -> None:
 
     set_group_visible("DamageStage1", False)
     set_group_visible("DamageStage2", False)
-    set_group_visible("HeadlightsIntact", True)
-    set_group_visible("HeadlightsBroken", False)
+    set_group_visible("HeadlightIntactL", True)
+    set_group_visible("HeadlightIntactR", True)
+    set_group_visible("HeadlightBrokenL", False)
+    set_group_visible("HeadlightBrokenR", False)
+    set_group_visible("RightLensSocket", True)
 
     mat_floor = make_mat("AsphaltFloor", (0.14, 0.15, 0.18, 1.0), metallic=0.06, roughness=0.42)
     add_box("PreviewGround", (0.0, 0.0, -0.05), (40.0, 40.0, 0.1), mat_floor)
@@ -1364,24 +1378,50 @@ def render_lookdev_preview() -> None:
             w.rotation_euler = (0.6, 0.0, 0.0)
     set_group_visible("DamageStage1", True)
     set_group_visible("DamageStage2", True)
-    set_group_visible("HeadlightsIntact", False)
-    set_group_visible("HeadlightsBroken", True)
+    set_group_visible("HeadlightIntactL", True)
+    set_group_visible("HeadlightIntactR", False)
+    set_group_visible("HeadlightBrokenL", False)
+    set_group_visible("HeadlightBrokenR", True)
+    set_group_visible("RightLensSocket", False)
+    bp_obj = bpy.data.objects.get("FrontBumperPivot")
+    if bp_obj is not None:
+        bp_obj.rotation_mode = "XYZ"
+        bp_obj.rotation_euler = (0.0, 0.16, 0.0)
+    sp_obj = bpy.data.objects.get("StackRightPivot")
+    if sp_obj is not None:
+        sp_obj.rotation_mode = "XYZ"
+        sp_obj.rotation_euler = (0.0, 0.30, 0.0)
+    for tire_n in ("TireFL", "TireFR", "WheelRL1_TireRubber", "WheelRR1_TireRubber"):
+        to = bpy.data.objects.get(tire_n)
+        if to is not None:
+            to.hide_render = True
 
-    cam.location = mathutils.Vector((3.25, 4.95, 1.48))
-    target_close = mathutils.Vector((0.2, 1.95, 1.18))
+    cam.location = mathutils.Vector((3.55, 5.45, 1.82))
+    target_close = mathutils.Vector((0.25, 1.75, 1.48))
     cam.rotation_euler = (target_close - cam.location).to_track_quat("-Z", "Y").to_euler()
     cam.data.lens = 42.0
     scene.render.resolution_x = 960
     scene.render.resolution_y = 600
-    out_close = PREVIEW_DIR / "lookdev_sorry_truck_pivot_damage.png"
+    out_close = PREVIEW_DIR / "lookdev_skull_damage.png"
     scene.render.filepath = str(out_close)
     bpy.ops.render.render(write_still=True)
 
-    # Rear 3/4 lookdev render (player's primary chase camera view!)
+    # Restore clean pose for rear/front/side shots
     set_group_visible("DamageStage1", False)
     set_group_visible("DamageStage2", False)
-    set_group_visible("HeadlightsIntact", True)
-    set_group_visible("HeadlightsBroken", False)
+    set_group_visible("HeadlightIntactL", True)
+    set_group_visible("HeadlightIntactR", True)
+    set_group_visible("HeadlightBrokenL", False)
+    set_group_visible("HeadlightBrokenR", False)
+    set_group_visible("RightLensSocket", True)
+    if bp_obj is not None:
+        bp_obj.rotation_euler = (0.0, 0.0, 0.0)
+    if sp_obj is not None:
+        sp_obj.rotation_euler = (0.0, 0.0, 0.0)
+    for tire_n in ("TireFL", "TireFR", "WheelRL1_TireRubber", "WheelRR1_TireRubber"):
+        to = bpy.data.objects.get(tire_n)
+        if to is not None:
+            to.hide_render = False
     cam.location = mathutils.Vector((-4.8, -7.8, 3.1))
     target_rear = mathutils.Vector((0.0, -0.4, 1.65))
     cam.rotation_euler = (target_rear - cam.location).to_track_quat("-Z", "Y").to_euler()

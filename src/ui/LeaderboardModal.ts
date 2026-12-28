@@ -29,6 +29,26 @@ function renderScores(listEl: HTMLElement, scores: LeaderboardScore[]): void {
     .join('');
 }
 
+function formatSubmitError(rawError?: string): string {
+  switch (rawError) {
+    case 'implausible_score':
+      return 'County clerk refused that total. Try filing a fresh run!';
+    case 'rate_limited':
+      return 'Hold your horses! Too many tickets filed this minute.';
+    case 'invalid_name':
+      return 'Sign your trucker handle before filing.';
+    case 'invalid_json':
+    case 'invalid_numbers':
+    case 'out_of_range':
+      return 'Citation form got smudged. Try submitting again.';
+    case 'store_unavailable':
+    case 'store_write_failed':
+      return 'Dispatch ledger is down right now. Try again shortly.';
+    default:
+      return rawError || 'Submission failed';
+  }
+}
+
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => {
     const map: Record<string, string> = {
@@ -217,7 +237,7 @@ export class LeaderboardModal {
         renderScores(this.bustedList, scores);
       } else {
         this.submitBtn.disabled = false;
-        this.submitStatus.textContent = `Could not submit: ${res.error}`;
+        this.submitStatus.textContent = formatSubmitError(res.error);
       }
     });
   }
