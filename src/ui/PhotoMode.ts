@@ -1,19 +1,23 @@
 import * as THREE from 'three';
 import { PLANET_RADIUS } from '../world/PlanetMath';
 
-export type PhotoFilter = 'dusk' | 'vhs' | 'noir' | 'clean';
+export type PhotoFilter = 'dusk' | 'vhs' | 'noir' | 'clean' | 'comic' | 'flir' | 'crt';
 
 export interface PhotoFilterOption {
   id: PhotoFilter;
   label: string;
+  shortLabel: string;
   index: number;
 }
 
 export const PHOTO_FILTERS: readonly PhotoFilterOption[] = [
-  { id: 'dusk', label: 'DUSK 35MM', index: 0 },
-  { id: 'vhs', label: 'CH.04 VHS', index: 1 },
-  { id: 'noir', label: 'NOIR INK', index: 2 },
-  { id: 'clean', label: 'CLEAN LENS', index: 3 },
+  { id: 'dusk', label: 'DUSK 35MM', shortLabel: 'DUSK', index: 0 },
+  { id: 'vhs', label: 'CH.04 VHS', shortLabel: 'VHS', index: 1 },
+  { id: 'noir', label: 'NOIR INK', shortLabel: 'NOIR', index: 2 },
+  { id: 'clean', label: 'CLEAN LENS', shortLabel: 'CLEAN', index: 3 },
+  { id: 'comic', label: 'COMIC INK', shortLabel: 'COMIC', index: 4 },
+  { id: 'flir', label: 'FLIR CH.04', shortLabel: 'FLIR', index: 5 },
+  { id: 'crt', label: 'ARCADE CRT', shortLabel: 'CRT', index: 6 },
 ] as const;
 
 export const PHOTO_FILTER_INDEX: Readonly<Record<PhotoFilter, number>> = {
@@ -21,7 +25,47 @@ export const PHOTO_FILTER_INDEX: Readonly<Record<PhotoFilter, number>> = {
   vhs: 1,
   noir: 2,
   clean: 3,
+  comic: 4,
+  flir: 5,
+  crt: 6,
 };
+
+export const BROADCAST_LOOK_STORAGE_KEY = 'sorry_truck_look';
+
+export function isValidPhotoFilter(value: unknown): value is PhotoFilter {
+  return typeof value === 'string' && value in PHOTO_FILTER_INDEX;
+}
+
+export function loadSavedBroadcastLook(): PhotoFilter {
+  try {
+    const raw = localStorage.getItem(BROADCAST_LOOK_STORAGE_KEY);
+    return isValidPhotoFilter(raw) ? raw : 'dusk';
+  } catch {
+    return 'dusk';
+  }
+}
+
+export function saveBroadcastLook(filter: PhotoFilter): void {
+  try {
+    localStorage.setItem(BROADCAST_LOOK_STORAGE_KEY, filter);
+  } catch {
+    // Ignore storage quota or privacy errors
+  }
+}
+
+export function nextBroadcastLook(current: PhotoFilter): PhotoFilter {
+  const idx = PHOTO_FILTERS.findIndex((f) => f.id === current);
+  const next = (idx + 1) % PHOTO_FILTERS.length;
+  return PHOTO_FILTERS[next]?.id ?? 'dusk';
+}
+
+export function getBroadcastLookShortLabel(filter: PhotoFilter): string {
+  return PHOTO_FILTERS.find((f) => f.id === filter)?.shortLabel ?? 'DUSK';
+}
+
+export function getBroadcastLookLabel(filter: PhotoFilter): string {
+  return PHOTO_FILTERS.find((f) => f.id === filter)?.label ?? 'DUSK 35MM';
+}
 
 export const PHOTO_PITCH_MIN = -0.25;
 export const PHOTO_PITCH_MAX = 1.15;
@@ -483,13 +527,15 @@ const PHOTO_MODE_CSS = `
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 #${PHOTO_BAR_ID} .photo-filter-group {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 4px;
 }
 
@@ -499,11 +545,11 @@ const PHOTO_MODE_CSS = `
   background: #ffffff;
   color: var(--ink, #111317);
   border-radius: 4px;
-  padding: 6px 9px;
+  padding: 5px 7px;
   font-family: inherit;
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;

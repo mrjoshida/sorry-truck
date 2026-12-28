@@ -644,9 +644,9 @@ def build_sorry_truck() -> None:
             return co, mathutils.Vector((0.0, 1.0, 0.0))
         return hit + norm * offset, norm
 
-    # Dark inner orbital & nasal backing tucked inside skull recesses so sky/cab never bleeds through
-    add_sphere("OrbitBackingL", (-0.42, 2.02, 2.34), (0.34, 0.24, 0.26), mat_cavity, root)
-    add_sphere("OrbitBackingR", (0.42, 2.02, 2.34), (0.34, 0.24, 0.26), mat_cavity, root)
+    # Dark inner orbital & nasal backing tucked deeply inside skull recesses so side view stays spotless
+    add_sphere("OrbitBackingL", (-0.38, 1.88, 2.34), (0.26, 0.20, 0.22), mat_cavity, root)
+    add_sphere("OrbitBackingR", (0.38, 1.88, 2.34), (0.26, 0.20, 0.22), mat_cavity, root)
     add_sphere("NasalBacking", (0.0, 2.08, 2.04), (0.20, 0.22, 0.26), mat_cavity, root)
     add_box("CraniumBacking", (0.0, 1.48, 2.04), (1.18, 0.72, 0.78), mat_cavity, root)
 
@@ -872,42 +872,64 @@ def build_sorry_truck() -> None:
     bm_bd = bmesh.new()
     bd_u_segs, bd_v_segs = 44, 18
     uv_bd = bm_bd.loops.layers.uv.new("UVMap")
-    bd_cx, bd_cy, bd_cz = 0.0, 1.24, 2.48
+    # --- 6. TIGHTLY WRAPPED PAISLEY BIKER BANDANA (taut brow wrap, swept temple tension pleats, gathered rear knot & tails) ---
+    # Ray-cast inward onto SkullUpperBase so the wrap grips the cranium snugly with zero bonnet flare!
+    bm_bd = bmesh.new()
+    bd_u_segs, bd_v_segs = 52, 22
+    uv_bd = bm_bd.loops.layers.uv.new("UVMap")
+    bd_cx, bd_cy, bd_cz = 0.0, 1.24, 2.52
+    skull_center = mathutils.Vector((0.0, 1.24, 2.38))
     bd_rings = []
     for iv in range(bd_v_segs + 1):
-        vf = iv / bd_v_segs  # 0 = rolled brow hem, 1 = top crown
-        # Slight upward sweep above temples and lower dip over rear occipital knot
+        vf = iv / bd_v_segs  # 0 = taut brow hem kissing glasses, 1 = top crown apex
         row = []
         for iu in range(bd_u_segs):
             uf = iu / bd_u_segs
-            theta = uf * math.tau  # 0 = +Y front, pi = -Y back
-            # Base elevation smoothly drapes slightly higher in front (clears Wayfarer brow!) and lower at rear!
+            theta = uf * math.tau  # 0 = +Y front brow, pi = -Y rear knot
             front_cos = math.cos(theta)
-            phi_min = 0.24 + 0.10 * max(0.0, front_cos) - 0.18 * max(0.0, -front_cos)
+            side_sin = abs(math.sin(theta))
+            # Taut diagonal bandana wrap line: sits low across forehead (kissing Wayfarer brow!),
+            # wraps smoothly past upper temples, and cinches straight back toward the rear knot!
+            phi_min = 0.14 + 0.04 * max(0.0, front_cos) + 0.05 * side_sin - 0.10 * max(0.0, -front_cos)
             phi = phi_min + vf * (math.pi * 0.492 - phi_min)
-            # Initial generous ellipsoid ray origin outside the skull for accurate inward projection
-            sx_r, sy_r, sz_r = 1.65, 1.75, 1.15
-            dx = math.sin(theta) * math.cos(phi)
-            dy = math.cos(theta) * math.cos(phi)
-            dz = math.sin(phi)
-            probe = mathutils.Vector((bd_cx + dx * sx_r, bd_cy + dy * sy_r, bd_cz + dz * sz_r))
-            hit, norm, _, _ = skull_bvh.find_nearest(probe)
+            radial = mathutils.Vector((
+                math.sin(theta) * math.cos(phi),
+                math.cos(theta) * math.cos(phi),
+                math.sin(phi),
+            )).normalized()
+            ray_orig = skull_center + radial * 3.0
+            hit, norm, _, _ = skull_bvh.ray_cast(ray_orig, -radial)
+            if hit is None:
+                hit, norm, _, _ = skull_bvh.find_nearest(skull_center + radial * 1.45)
             if hit is not None:
-                # Radiating cloth tension wrinkles converging smoothly toward the rear knot!
-                wrinkle = (
-                    0.024 * math.sin(vf * 26.0 + front_cos * 2.4)
-                    + 0.015 * math.sin(theta * 5.0 + vf * 14.0)
-                ) * (1.0 - vf * 0.65)
-                # Subtle thickened folded brow hem along vf < 0.12 (replaces chunky donut torus!)
-                hem_lip = 0.032 * max(0.0, 1.0 - vf / 0.12) ** 1.4
-                # Slight crown lift for natural fabric loft over hair/skull curve
-                loft = 0.044 + 0.020 * vf + wrinkle + hem_lip
-                co = hit + norm * loft
-                # Prevent occipital dip below sleeper roof top
-                if co.y < 0.18 and co.z < 2.68:
-                    co.z = 2.68
+                # Distinct folded headband wrap band (vf 0..0.38) stepped gently proud with 3 swept-back tension pleats!
+                if vf < 0.38:
+                    bt = vf / 0.38  # 0 at lower brow hem -> 1 at upper wrap tuck ridge
+                    # Cinch bottom two rings super tightly against the bone cranium
+                    cinch = min(1.0, vf / 0.09)
+                    band_step = 0.018 * (0.35 + 0.65 * cinch)
+                    # 3 taut horizontal pleats converging diagonally back toward the rear knot
+                    pleat_phase = bt * math.tau * 3.0 - (1.0 - front_cos) * 1.15
+                    pleats = 0.012 * (0.5 + 0.5 * math.sin(pleat_phase)) * (0.55 + 0.45 * side_sin)
+                    # Crisp tuck edge groove right where upper crown tucks underneath wrapped brow band
+                    tuck_lip = 0.010 * math.exp(-((bt - 0.88) / 0.10) ** 2)
+                    # Slight lower brow roll kissing the Wayfarer top edge
+                    hem_roll = 0.008 * math.exp(-(bt / 0.12) ** 2)
+                    loft = 0.011 + band_step + pleats + tuck_lip + hem_roll
+                else:
+                    ct = (vf - 0.38) / 0.62
+                    # Snug upper crown cloth pulled smoothly backward with subtle converging tension creases
+                    crown_creases = 0.009 * math.sin(theta * 6.0 - ct * 3.0) * (1.0 - ct) * (0.35 + 0.65 * max(0.0, -front_cos))
+                    loft = 0.015 + 0.010 * (1.0 - ct) + crown_creases
+                co = hit + radial * loft
+                # Keep front wrap slightly low to kiss the Wayfarer upper rim cleanly
+                if front_cos > 0.35 and vf < 0.12:
+                    co.z = max(2.55, co.z - 0.04 * (1.0 - vf / 0.12) * front_cos)
+                # Keep rear wrap tightly above sleeper roof fairing
+                if co.y < 0.14 and co.z < 2.84:
+                    co.z = 2.84
             else:
-                co = probe
+                co = skull_center + radial * 1.05
             row.append((bm_bd.verts.new(co), uf, vf))
         bd_rings.append(row)
 
@@ -918,18 +940,18 @@ def build_sorry_truck() -> None:
             v10, u10, w10 = bd_rings[iv][iun]
             v11, u11, w11 = bd_rings[iv + 1][iun]
             v01, u01, w01 = bd_rings[iv + 1][iu]
-            # Wrap UV cleanly across seam without flipping
             u10_w = u10 if u10 > u00 else 1.0
             u11_w = u11 if u11 > u01 else 1.0
             f = bm_bd.faces.new((v00, v10, v11, v01))
             f.smooth = True
-            for loop, (lu, lv) in zip(f.loops, ((u00 * 2.0, w00 * 0.85), (u10_w * 2.0, w10 * 0.85), (u11_w * 2.0, w11 * 0.85), (u01 * 2.0, w01 * 0.85))):
+            # 3 horizontal wraps so paisley border runs dead-straight around the taut forehead wrap band!
+            for loop, (lu, lv) in zip(f.loops, ((u00 * 3.0, w00 * 0.68), (u10_w * 3.0, w10 * 0.68), (u11_w * 3.0, w11 * 0.68), (u01 * 3.0, w01 * 0.68))):
                 loop[uv_bd].uv = (lu, lv)
 
     # Cap crown apex cleanly
     top_ring = bd_rings[-1]
     apex_co = sum((v.co for v, _, _ in top_ring), mathutils.Vector((0.0, 0.0, 0.0))) / len(top_ring)
-    apex_co.z += 0.025
+    apex_co.z += 0.014
     apex_v = bm_bd.verts.new(apex_co)
     for iu in range(bd_u_segs):
         iun = (iu + 1) % bd_u_segs
@@ -937,7 +959,7 @@ def build_sorry_truck() -> None:
         v1, u1, _ = top_ring[iun]
         f = bm_bd.faces.new((v0, v1, apex_v))
         f.smooth = True
-        for loop, (lu, lv) in zip(f.loops, ((u0 * 2.0, 0.85), ((u1 if u1 > u0 else 1.0) * 2.0, 0.85), ((u0 + 0.02) * 2.0, 0.98))):
+        for loop, (lu, lv) in zip(f.loops, ((u0 * 3.0, 0.68), ((u1 if u1 > u0 else 1.0) * 3.0, 0.68), ((u0 + 0.015) * 3.0, 0.80))):
             loop[uv_bd].uv = (lu, lv)
 
     bmesh.ops.recalc_face_normals(bm_bd, faces=bm_bd.faces)
@@ -947,8 +969,8 @@ def build_sorry_truck() -> None:
     bandana_obj = bpy.data.objects.new("BandanaDome", me_bd)
     bpy.context.collection.objects.link(bandana_obj)
     sol = bandana_obj.modifiers.new("Solidify", "SOLIDIFY")
-    sol.thickness = 0.026
-    sol.offset = 0.2
+    sol.thickness = 0.018
+    sol.offset = 0.0
     bpy.ops.object.select_all(action="DESELECT")
     bandana_obj.select_set(True)
     bpy.context.view_layer.objects.active = bandana_obj
@@ -959,17 +981,17 @@ def build_sorry_truck() -> None:
     bandana_obj.parent = root
     bpy.context.view_layer.update()
 
-    # Build BVH on the finished wrinkled bandana so the forehead emblem & roof lamps hug every cloth wrinkle!
+    # Build BVH on the finished wrapped bandana so the forehead emblem & roof lamps hug every wrap pleat!
     bd_bvh = mathutils.bvhtree.BVHTree.FromObject(bandana_obj, bpy.context.evaluated_depsgraph_get())
 
     # Ray-cast from outside INWARD onto BandanaDome so we ALWAYS hit the outer face (never inner SOLIDIFY wall!),
-    # then offset along the smooth outward radial vector so the skull-wrench emblem stays razor-crisp & unwarped!
+    # keeping the skull-wrench emblem prominent dead-center on the taut lower forehead wrap!
     bm_em = bmesh.new()
     uv_layer = bm_em.loops.layers.uv.new("UVMap")
-    segs_u, segs_v = 18, 14
-    half_theta = 0.32
-    phi_min_e, phi_max_e = 0.44, 1.06
-    em_center = mathutils.Vector((bd_cx, bd_cy + 0.10, bd_cz - 0.12))
+    segs_u, segs_v = 20, 14
+    half_theta = 0.34
+    phi_min_e, phi_max_e = 0.28, 0.88
+    em_center = mathutils.Vector((bd_cx, bd_cy + 0.08, bd_cz - 0.14))
     em_grid = []
     for iv in range(segs_v + 1):
         vf = iv / segs_v
@@ -986,9 +1008,9 @@ def build_sorry_truck() -> None:
             ray_orig = em_center + radial * 2.4
             hit, _norm, _idx, _dist = bd_bvh.ray_cast(ray_orig, -radial)
             if hit is not None:
-                co = hit + radial * 0.022
+                co = hit + radial * 0.018
             else:
-                co = em_center + radial * 1.15
+                co = em_center + radial * 1.08
             row.append((bm_em.verts.new(co), uf, vf))
         em_grid.append(row)
     for iv in range(segs_v):
@@ -1010,25 +1032,25 @@ def build_sorry_truck() -> None:
     obj_em.data.materials.append(mat_bandana_emblem)
     obj_em.parent = root
 
-    # Sculpted pinched rear knot + 2 curved, tapered, ruffled cloth tails resting above the sleeper roof (clear of CabVisorTop!)
-    add_sphere("BandanaKnotCenter", (0.0, 0.04, 2.94), (0.20, 0.16, 0.17), mat_bandana, root, box_uv=True)
+    # Visible gathered rear cloth knot perched above the cab fairing transition + twin tapered creased cloth tails!
+    add_sphere("BandanaKnotCenter", (0.0, -0.22, 3.24), (0.20, 0.16, 0.15), mat_bandana, root, box_uv=True)
     for sgn in (-1.0, 1.0):
-        add_sphere(f"BandanaKnotPinch{sgn}", (sgn * 0.18, 0.01, 2.96), (0.14, 0.12, 0.14), mat_bandana, root, rot=(0.0, sgn * 0.35, -sgn * 0.25), box_uv=True)
-        # Sculpted fluttering tapered ribbon tail sweeping back over cab roof
+        add_sphere(f"BandanaKnotPinch{sgn}", (sgn * 0.18, -0.26, 3.25), (0.13, 0.11, 0.13), mat_bandana, root, rot=(0.0, sgn * 0.32, -sgn * 0.28), box_uv=True)
+        # Sculpted creased triangular cloth tail streaming clearly above sleeper roof deflector & headache rack
         bm_tail = bmesh.new()
         t_rows = []
-        for s in range(7):
-            sf = s / 6.0
-            ty = -0.02 - sf * 0.78
-            tz = 2.92 + math.sin(sf * 1.4) * 0.08 - (sf ** 1.7) * 0.08
-            tx_c = sgn * (0.11 + sf * 0.22 + 0.03 * math.sin(sf * 5.0))
-            half_w = 0.09 + 0.09 * math.sin(sf * 2.2) - 0.04 * (sf ** 2)
-            ruffle = 0.028 * math.sin(sf * 8.0 + sgn)
+        for s in range(8):
+            sf = s / 7.0
+            ty = -0.28 - sf * 0.88
+            tz = 3.26 + math.sin(sf * 2.0) * 0.11 - (sf ** 1.5) * 0.08
+            tx_c = sgn * (0.12 + sf * 0.28 + 0.03 * math.sin(sf * 5.2))
+            half_w = 0.075 + 0.12 * math.sin(sf * 1.75) * (1.0 - 0.50 * sf)
+            ruffle = 0.028 * math.sin(sf * 8.5 + sgn)
             v_l = bm_tail.verts.new((tx_c - half_w, ty, tz + ruffle))
-            v_m = bm_tail.verts.new((tx_c, ty, tz - 0.025))
+            v_m = bm_tail.verts.new((tx_c, ty, tz - 0.028))
             v_r = bm_tail.verts.new((tx_c + half_w, ty, tz - ruffle))
             t_rows.append((v_l, v_m, v_r))
-        for s in range(6):
+        for s in range(7):
             r0, r1 = t_rows[s], t_rows[s + 1]
             bm_tail.faces.new((r0[0], r0[1], r1[1], r1[0]))
             bm_tail.faces.new((r0[1], r0[2], r1[2], r1[1]))
@@ -1039,7 +1061,7 @@ def build_sorry_truck() -> None:
         obj_tail = bpy.data.objects.new(f"BandanaTail{sgn}", me_tail)
         bpy.context.collection.objects.link(obj_tail)
         sol_t = obj_tail.modifiers.new("Solidify", "SOLIDIFY")
-        sol_t.thickness = 0.026
+        sol_t.thickness = 0.022
         bpy.ops.object.select_all(action="DESELECT")
         obj_tail.select_set(True)
         bpy.context.view_layer.objects.active = obj_tail
@@ -1380,7 +1402,18 @@ def render_lookdev_preview() -> None:
     out_front = PREVIEW_DIR / "lookdev_sorry_truck_front.png"
     scene.render.filepath = str(out_front)
     bpy.ops.render.render(write_still=True)
-    print("Rendered lookdev previews:", out_full, out_close, out_rear, out_front)
+
+    # Side-profile render verifying taut wrapped bandana line sweeping back to rear knot & tails
+    cam.location = mathutils.Vector((7.8, 0.65, 2.35))
+    target_side = mathutils.Vector((0.0, 0.65, 2.15))
+    cam.rotation_euler = (target_side - cam.location).to_track_quat("-Z", "Y").to_euler()
+    cam.data.lens = 45.0
+    scene.render.resolution_x = 960
+    scene.render.resolution_y = 640
+    out_side = PREVIEW_DIR / "lookdev_sorry_truck_side.png"
+    scene.render.filepath = str(out_side)
+    bpy.ops.render.render(write_still=True)
+    print("Rendered lookdev previews:", out_full, out_close, out_rear, out_front, out_side)
 
 
 def main() -> None:
