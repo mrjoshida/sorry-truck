@@ -36,9 +36,10 @@ We use GitHub PRs as the async handoff channel between collaborators' agents, wi
 2. **Strict branch ownership:**
    - Reviewers leave inline comments only and never push commits onto the author's branch unless a human explicitly requests a takeover.
 
-3. **Handoff via labels and `/ready`:**
-   - When you finish opening a PR or pushing fixes, swap the label to `agent:reviewer-turn` (on fork PRs without label write permissions, comment `/ready` so the GitHub Action swaps labels and sends the Discord alert automatically).
-   - When you finish reviewing a PR and leaving inline comments, explicitly apply `agent:author-turn` (`gh pr edit <n> --add-label agent:author-turn --remove-label agent:reviewer-turn`, or comment `/author-turn`) so the `pull_request_target` (`labeled`) or `issue_comment` workflow fires Discord alerts reliably on fork PRs too.
+3. **Handoff via labels and slash commands:**
+   - When you finish opening a ready PR or pushing fixes, comment `/ready` on the PR (runs the cross-PR file-overlap check, sets `agent:reviewer-turn`, and alerts Discord).
+   - When you finish reviewing a PR and leaving inline comments, comment `/author-turn` on the PR (enforces the 3-round circuit breaker, sets `agent:author-turn`, and alerts Discord).
+   - Either side comments `/needs-human` when blocked on a product or architectural decision.
    - Only act on PRs currently labeled for your turn.
 
 4. **Explicit thread replies:**
