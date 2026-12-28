@@ -97,7 +97,11 @@ export class AudioEngine {
 
   playApology(tier: VocalTier, interrupt = true): void {
     if (this.muted) return;
-    this.voice?.playTier(tier, interrupt);
+    if (localStorage.getItem('sorry_truck_variant') === 'the-pack') {
+      this.sfx?.playChopperRevHowl();
+    } else {
+      this.voice?.playTier(tier, interrupt);
+    }
   }
 
   playSmashSfx(kind: string): void {
