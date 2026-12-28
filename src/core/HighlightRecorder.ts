@@ -70,9 +70,9 @@ export const HIGHLIGHT_POST_PEAK_FRAMES = 10;
 export const HIGHLIGHT_MIN_CLIP_FRAMES = 8;
 
 const EVENT_WEIGHTS: Record<HighlightEventKind, number> = {
+  trailer_shatter: 155,
   chopper_swat: 140,
   trailer_whip: 130,
-  trailer_shatter: 125,
   landmark: 120,
   demolition: 95,
   rooftop_shear: 90,
@@ -127,6 +127,12 @@ function cloneKeyframe(kf: HighlightKeyframe): HighlightKeyframe {
           pos: [kf.trailer.pos[0], kf.trailer.pos[1], kf.trailer.pos[2]],
           forward: [kf.trailer.forward[0], kf.trailer.forward[1], kf.trailer.forward[2]],
           wheelSpin: kf.trailer.wheelSpin,
+          wreckRoll: kf.trailer.wreckRoll,
+          wreckPitch: kf.trailer.wreckPitch,
+          wreckScale: kf.trailer.wreckScale,
+          loadVisible: kf.trailer.loadVisible,
+          wreckProgress01: kf.trailer.wreckProgress01,
+          wreckSideSign: kf.trailer.wreckSideSign,
         }
       : undefined,
   };
@@ -199,7 +205,7 @@ export class HighlightRecorder {
       this.pendingEventLabel = label;
     }
     if (w >= 45) {
-      this.postPeakCountdown = HIGHLIGHT_POST_PEAK_FRAMES;
+      this.postPeakCountdown = kind === 'trailer_shatter' ? 13 : HIGHLIGHT_POST_PEAK_FRAMES;
     }
   }
 
@@ -315,6 +321,12 @@ export class HighlightRecorder {
             pos: [input.trailer.pos[0], input.trailer.pos[1], input.trailer.pos[2]],
             forward: [input.trailer.forward[0], input.trailer.forward[1], input.trailer.forward[2]],
             wheelSpin: input.trailer.wheelSpin,
+            wreckRoll: input.trailer.wreckRoll,
+            wreckPitch: input.trailer.wreckPitch,
+            wreckScale: input.trailer.wreckScale,
+            loadVisible: input.trailer.loadVisible,
+            wreckProgress01: input.trailer.wreckProgress01,
+            wreckSideSign: input.trailer.wreckSideSign,
           }
         : undefined,
     };

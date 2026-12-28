@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { PoliceDirector } from '../src/entities/PoliceDirector';
-import { LoggingTrailer, TRAILER_HIT_IFRAME_SEC } from '../src/entities/LoggingTrailer';
+import {
+  LoggingTrailer,
+  TRAILER_DETACH_DURATION_SEC,
+  TRAILER_HIT_IFRAME_SEC,
+} from '../src/entities/LoggingTrailer';
 import type { ParticleSystem } from '../src/render/ParticleSystem';
 import type { BuildingCollider } from '../src/world/BuildingArchitect';
 import { PLANET_RADIUS } from '../src/world/PlanetMath';
@@ -355,6 +359,61 @@ describe('PoliceDirector physical collisions & destruction', () => {
     expect(trailer.getHealth()).toBe(76);
     expect(trailer.applyDamage(76, true)).toBe(true);
     expect(trailer.getHealth()).toBe(0);
+
+    // 5. Multi-beat physical detach wreck animation runs cleanly, tumbles, retires, and resets on re-hitch
+    const startPos = centerPos.clone();
+    trailer.triggerDetachWreck(new THREE.Vector3(0, 0, 22));
+    expect(trailer.isAttached()).toBe(false);
+    expect(trailer.isWreckAnimating()).toBe(true);
+    expect(trailer.group.visible).toBe(true);
+
+    trailer.updateWreck(0.05);
+    trailer.updateWreck(0.05);
+    trailer.updateWreck(0.05);
+    trailer.updateWreck(0.05);
+    const midPos = trailer.group.position.clone();
+    expect(midPos.distanceTo(startPos)).toBeGreaterThan(0.5);
+    expect(Math.abs(trailer.group.rotation.z) + Math.abs(trailer.group.rotation.x)).toBeGreaterThan(0.05);
+    const midPose = trailer.captureReplayPose();
+    expect(midPose.visible).toBe(true);
+    expect(midPose.wreckRoll).not.toBe(0);
+    expect(midPose.wreckProgress01).toBeGreaterThan(0);
+    expect(midPose.wreckSideSign).toBe(1);
+
+    // applyReplayPose restores sub-mesh breakaway during wreck frames and resets on intact frames
+    const saved = trailer.saveVisualPose();
+    trailer.applyReplayPose(midPose);
+    const loadMesh = trailer.group.getObjectByName('Trailer_TimberLoad')!;
+    const axleRear = trailer.group.getObjectByName('Trailer_AxleRear')!;
+    expect(loadMesh.position.y).toBeGreaterThan(0.1);
+    expect(axleRear.position.z).toBeGreaterThan(1.75);
+    trailer.applyReplayPose({
+      visible: true,
+      pos: [centerPos.x, centerPos.y, centerPos.z],
+      forward: [fwd.x, fwd.y, fwd.z],
+      wheelSpin: 0,
+    });
+    expect(loadMesh.position.y).toBe(0);
+    expect(axleRear.position.z).toBe(1.75);
+    trailer.restoreVisualPose(saved);
+
+    // Advance past full duration: carcass cleanly hides and resets child transforms
+    for (let i = 0; i < Math.ceil(TRAILER_DETACH_DURATION_SEC / 0.05) + 2; i++) {
+      trailer.updateWreck(0.05);
+    }
+    expect(trailer.isWreckAnimating()).toBe(false);
+    expect(trailer.group.visible).toBe(false);
+    expect(trailer.group.scale.x).toBe(1);
+
+    // Mid-wreck re-hitch cancels wreck cleanly and restores 100 HP
+    trailer.setAttached(true, centerPos, fwd, 0);
+    trailer.triggerDetachWreck(new THREE.Vector3(0, 0, 18));
+    trailer.updateWreck(0.05);
+    trailer.setAttached(true, centerPos, fwd, 0);
+    expect(trailer.isAttached()).toBe(true);
+    expect(trailer.isWreckAnimating()).toBe(false);
+    expect(trailer.getHealth()).toBe(100);
+    expect(trailer.group.scale.x).toBe(1);
     trailer.dispose();
   });
 
