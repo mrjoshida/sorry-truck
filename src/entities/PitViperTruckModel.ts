@@ -752,13 +752,30 @@ export function buildPitViperTruckModel(): THREE.Group {
     }
 
     // Rear tall chrome exhaust stacks (StackTipL/R for smoke & backfire flames!)
-    rootBatch.add(new THREE.CylinderGeometry(0.11, 0.11, 2.75, 16), matChrome, [sgn * 1.24, 2.42, 0.92]);
-    rootBatch.add(new THREE.CylinderGeometry(0.155, 0.155, 1.28, 16), matDarkSteel, [sgn * 1.24, 1.98, 0.92]);
-    rootBatch.add(new THREE.CylinderGeometry(0.115, 0.115, 0.26, 16), matChrome, [sgn * 1.24, 3.84, 0.98], [-0.32, 0, 0]);
-    const tip = new THREE.Object3D();
-    tip.name = `StackTip${side}`;
-    tip.position.set(sgn * 1.24, 3.96, 1.02);
-    root.add(tip);
+    // Right stack lives inside StackRightPivot so granular damage bends it cleanly.
+    const stackHost = side === 'R' ? new THREE.Group() : null;
+    if (stackHost) {
+      stackHost.name = 'StackRightPivot';
+      stackHost.position.set(sgn * 1.24, 1.05, 0.92);
+      root.add(stackHost);
+      const rStackBatch = new GeometryBatcher();
+      rStackBatch.add(new THREE.CylinderGeometry(0.11, 0.11, 2.75, 16), matChrome, [0, 1.37, 0]);
+      rStackBatch.add(new THREE.CylinderGeometry(0.155, 0.155, 1.28, 16), matDarkSteel, [0, 0.93, 0]);
+      rStackBatch.add(new THREE.CylinderGeometry(0.115, 0.115, 0.26, 16), matChrome, [0, 2.79, 0.06], [-0.32, 0, 0]);
+      rStackBatch.flush(stackHost, 'StackR');
+      const tip = new THREE.Object3D();
+      tip.name = 'StackTipR';
+      tip.position.set(0, 2.91, 0.10);
+      stackHost.add(tip);
+    } else {
+      rootBatch.add(new THREE.CylinderGeometry(0.11, 0.11, 2.75, 16), matChrome, [sgn * 1.24, 2.42, 0.92]);
+      rootBatch.add(new THREE.CylinderGeometry(0.155, 0.155, 1.28, 16), matDarkSteel, [sgn * 1.24, 1.98, 0.92]);
+      rootBatch.add(new THREE.CylinderGeometry(0.115, 0.115, 0.26, 16), matChrome, [sgn * 1.24, 3.84, 0.98], [-0.32, 0, 0]);
+      const tip = new THREE.Object3D();
+      tip.name = 'StackTipL';
+      tip.position.set(sgn * 1.24, 3.96, 1.02);
+      root.add(tip);
+    }
   }
 
   // =========================================================================
@@ -847,28 +864,32 @@ export function buildPitViperTruckModel(): THREE.Group {
   headlightsBroken.visible = false;
   root.add(headlightsBroken);
 
-  const headlightsIntactBatch = new GeometryBatcher();
-  const headlightsBrokenBatch = new GeometryBatcher();
+  const hlGeo = new THREE.BoxGeometry(0.32, 0.16, 0.08);
+  const frontBumperPivot = new THREE.Group();
+  frontBumperPivot.name = 'FrontBumperPivot';
+  frontBumperPivot.position.set(0, 0.52, -2.48);
+  root.add(frontBumperPivot);
 
   // Sleek horizontal aero fender wings over the front wheels
-  for (const sgn of [-1, 1]) {
+  for (const [side, sgn] of [
+    ['L', -1],
+    ['R', 1],
+  ] as const) {
     rootBatch.add(new THREE.BoxGeometry(0.76, 0.22, 1.42), matBrushedPlain, [sgn * 1.16, 1.06, -1.48], [0.06, 0, sgn * -0.14]);
     rootBatch.add(new THREE.BoxGeometry(0.70, 0.08, 0.42), matChrome, [sgn * 1.20, 0.94, -2.14], [0.22, 0, sgn * -0.12]);
-    // Twin amber/orange marker lamps + headlights recessed into bumper ends
+    // Twin amber/orange marker lamps + independent L/R headlights recessed into bumper ends
     rootBatch.add(new THREE.BoxGeometry(0.24, 0.14, 0.08), matAmber, [sgn * 1.16, 0.50, -2.68]);
-    headlightsIntactBatch.add(new THREE.BoxGeometry(0.32, 0.16, 0.08), matHeadlight, [sgn * 0.84, 0.52, -2.69]);
-    headlightsBrokenBatch.add(new THREE.BoxGeometry(0.32, 0.16, 0.08), matHeadlightBroken, [sgn * 0.84, 0.52, -2.69]);
+    addMesh(`HeadlightIntact${side}`, hlGeo, matHeadlight, headlightsIntact, [sgn * 0.84, 0.52, -2.69]);
+    addMesh(`HeadlightBroken${side}`, hlGeo, matHeadlightBroken, headlightsBroken, [sgn * 0.84, 0.52, -2.69]);
   }
-  headlightsIntactBatch.flush(headlightsIntact, 'HeadlightsIntact');
-  headlightsBrokenBatch.flush(headlightsBroken, 'HeadlightsBroken');
 
-  // Wide low chrome front bumper + GLOWING NEON PINK "I'm sorry" SIGN!
-  rootBatch.add(new THREE.BoxGeometry(2.76, 0.46, 0.36), matChrome, [0, 0.52, -2.48]);
-  rootBatch.add(new THREE.BoxGeometry(2.80, 0.05, 0.40), matBrushedPlain, [0, 0.76, -2.48]);
-  rootBatch.add(new THREE.BoxGeometry(2.80, 0.05, 0.40), matDarkSteel, [0, 0.28, -2.48]);
-
-  // Glowing neon pink cursive "I'm sorry" front plate (facing -Z)
-  rootBatch.add(new THREE.PlaneGeometry(1.76, 0.44), matNeonBumper, [0, 0.52, -2.675], [0, Math.PI, 0]);
+  // Wide low chrome front bumper + GLOWING NEON PINK "I'm sorry" SIGN inside FrontBumperPivot!
+  const bumperBatch = new GeometryBatcher();
+  bumperBatch.add(new THREE.BoxGeometry(2.76, 0.46, 0.36), matChrome, [0, 0, 0]);
+  bumperBatch.add(new THREE.BoxGeometry(2.80, 0.05, 0.40), matChrome, [0, 0.24, 0]);
+  bumperBatch.add(new THREE.BoxGeometry(2.80, 0.05, 0.40), matDarkSteel, [0, -0.24, 0]);
+  bumperBatch.add(new THREE.PlaneGeometry(1.76, 0.44), matNeonBumper, [0, 0, -0.195], [0, Math.PI, 0]);
+  bumperBatch.flush(frontBumperPivot, 'FrontBumper');
 
   // Rear chrome bumper, taillights, & neon-pink "I'm sorry" mudflaps
   rootBatch.add(new THREE.BoxGeometry(2.18, 0.28, 0.20), matChrome, [0, 0.68, 2.98]);

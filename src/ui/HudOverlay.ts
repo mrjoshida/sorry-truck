@@ -69,7 +69,7 @@ export class HudOverlay {
   private jobBadgeNameEl!: HTMLElement;
   private jobBadgePerkEl!: HTMLElement;
   private wheelPipEls: HTMLElement[] = [];
-  private prevJobFormId = 'stock';
+  private prevJobFormId = '';
   private prevWheelKey = '';
   private prevBlownCount = 0;
   private currentGraphicsQuality: GraphicsQuality = 'classic';
@@ -417,9 +417,12 @@ export class HudOverlay {
   setJobForm(def: JobFormDef): void {
     if (def.id === this.prevJobFormId) return;
     this.prevJobFormId = def.id;
-    const active = def.id !== 'stock';
-    this.jobBadgeEl.classList.toggle('hidden', !active);
-    if (active) {
+    this.jobBadgeEl.classList.remove('hidden');
+    if (def.id === 'stock') {
+      this.jobBadgeEl.style.setProperty('--job-color', '#4ade80');
+      this.jobBadgeNameEl.textContent = 'RIG KITS';
+      this.jobBadgePerkEl.textContent = '3 TREES: TIMBER';
+    } else {
       this.jobBadgeEl.style.setProperty('--job-color', def.color);
       this.jobBadgeNameEl.textContent = `${def.shortBadge} [J]`;
       this.jobBadgePerkEl.textContent = def.perkSummary;

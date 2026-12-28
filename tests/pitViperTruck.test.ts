@@ -65,6 +65,12 @@ describe('PitViperTruckModel & TruckVariant contract', () => {
       'WheelPivotFR',
       'HeadlightsIntact',
       'HeadlightsBroken',
+      'HeadlightIntactL',
+      'HeadlightIntactR',
+      'HeadlightBrokenL',
+      'HeadlightBrokenR',
+      'FrontBumperPivot',
+      'StackRightPivot',
       'StackTipL',
       'StackTipR',
     ]) {
