@@ -22,6 +22,10 @@ export class ChaseCamera {
     this.shakeIntensity = Math.min(1.5, Math.max(this.shakeIntensity, amount));
   }
 
+  snapNextFrame(): void {
+    this.initialized = false;
+  }
+
   resetBusted(): void {
     this.bustedElapsed = 0;
   }

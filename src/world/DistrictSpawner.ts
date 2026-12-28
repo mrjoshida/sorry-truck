@@ -166,6 +166,7 @@ export interface WorldUpdateHandle {
   updateAnimatedProps: (timeSec: number) => void;
   updateVisibility: (truckPos: THREE.Vector3) => void;
   setReflectorPass: (inReflector: boolean) => void;
+  setGraphicsQuality: (quality: 'classic' | 'ultra') => void;
 }
 
 function makeSignTexture(
@@ -2502,6 +2503,11 @@ export function populateSmallEarth(
       for (const obj of reflectHiddenMeshes) {
         obj.visible = vis;
       }
+    },
+    setGraphicsQuality: (quality: 'classic' | 'ultra') => {
+      // In Ultra mode, the sky dome renders volumetric FBM clouds + zenith stars,
+      // so hide the low-poly orbiting polygon cloud puffs for a clean photographic sky.
+      cloudRing.visible = quality !== 'ultra';
     },
   };
 }

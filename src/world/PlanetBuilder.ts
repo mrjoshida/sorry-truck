@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import { PLANET_RADIUS } from './PlanetMath';
 import {
   ROAD_EQUATORIAL_HALF_WIDTH,
@@ -90,8 +91,11 @@ function unitFromLatLon(lat: number, lon: number): [number, number, number] {
 
 // 3D coastal harbor bay nestled smoothly south of the suspension bridge & coastal loop
 // (shore radius ~21m stays clear of the meandering Coastal Switchback shoulder!)
-const HARBOR_CENTER = unitFromLatLon(-0.62, -1.04);
-const HARBOR_COS_WATER = Math.cos(0.19);
+export const HARBOR_LAT = -0.62;
+export const HARBOR_LON = -1.04;
+export const HARBOR_WATER_ANGLE = 0.19;
+const HARBOR_CENTER = unitFromLatLon(HARBOR_LAT, HARBOR_LON);
+const HARBOR_COS_WATER = Math.cos(HARBOR_WATER_ANGLE);
 const HARBOR_COS_FOAM_OUTER = Math.cos(0.172);
 const HARBOR_COS_SHORE = Math.cos(0.232);
 
@@ -189,6 +193,9 @@ export function buildSmallEarth(
   const { colorTex, roughTex, bumpTex } = createSmallEarthTextures();
 
   const geo = new THREE.SphereGeometry(PLANET_RADIUS, 112, 72);
+  const ultraUniforms = {
+    uUltra: { value: 0.0 },
+  };
   const mat = new THREE.MeshStandardMaterial({
     map: colorTex,
     roughnessMap: roughTex,
@@ -197,6 +204,109 @@ export function buildSmallEarth(
     roughness: 0.88,
     metalness: 0.16,
   });
+
+  // World-space triplanar micro-detail shader (active only when uUltra > 0.5)
+  // Eliminates blurry 3px/m equirectangular closeups on asphalt roads, grass meadows, and sand!
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uUltra = ultraUniforms.uUltra;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vPlanetWorldPos;
+         varying vec3 vPlanetWorldNormal;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         vec4 pWp = modelMatrix * vec4(transformed, 1.0);
+         vPlanetWorldPos = pWp.xyz;
+         vPlanetWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uUltra;
+         varying vec3 vPlanetWorldPos;
+         varying vec3 vPlanetWorldNormal;
+         float pHash(vec2 p) {
+           p = fract(p * vec2(127.1, 311.7));
+           p += dot(p, p + 34.5);
+           return fract(p.x * p.y);
+         }
+         float pNoise(vec2 p) {
+           vec2 i = floor(p);
+           vec2 f = fract(p);
+           f = f * f * (3.0 - 2.0 * f);
+           return mix(
+             mix(pHash(i), pHash(i + vec2(1.0, 0.0)), f.x),
+             mix(pHash(i + vec2(0.0, 1.0)), pHash(i + vec2(1.0, 1.0)), f.x),
+             f.y
+           );
+         }
+         float triDetail(vec3 wp, vec3 wn, float scale) {
+           vec3 blend = abs(wn);
+           blend = pow(blend, vec3(4.0));
+           blend /= max(0.0001, blend.x + blend.y + blend.z);
+           float nx = pNoise(wp.yz * scale);
+           float ny = pNoise(wp.xz * scale);
+           float nz = pNoise(wp.xy * scale);
+           return nx * blend.x + ny * blend.y + nz * blend.z;
+         }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+         if (uUltra > 0.5) {
+           float dCoarse = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.55);
+           float dMed = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 2.4);
+           float dFine = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 9.5);
+           vec3 baseC = diffuseColor.rgb;
+           float maxC = max(baseC.r, max(baseC.g, baseC.b));
+           float minC = min(baseC.r, min(baseC.g, baseC.b));
+           float chroma = maxC - minC;
+           float luma = dot(baseC, vec3(0.299, 0.587, 0.114));
+           // Detect asphalt (dark neutral) vs grass/foliage ground (greenish) vs concrete/sand
+           float isAsphalt = (1.0 - smoothstep(0.03, 0.085, chroma)) * (1.0 - smoothstep(0.16, 0.34, luma));
+           float isGrass = smoothstep(0.015, 0.06, baseC.g - max(baseC.r, baseC.b) * 0.88);
+           // Crisp asphalt aggregate pebble grit + subtle weathered tar variation
+           float asphaltGrit = ((dFine - 0.5) * 0.16 + (dMed - 0.5) * 0.12) * isAsphalt;
+           // Lush organic macro meadow patches (moss / olive / warm ochre) without noisy moire
+           float grassDetail = ((dFine - 0.5) * 0.07 + (dMed - 0.5) * 0.12 + (dCoarse - 0.5) * 0.22) * isGrass;
+           // General concrete/sand fine grain
+           float otherGrain = ((dFine - 0.5) * 0.08 + (dMed - 0.5) * 0.08) * (1.0 - max(isAsphalt, isGrass));
+           float micro = 1.0 + asphaltGrit + grassDetail + otherGrain;
+           diffuseColor.rgb = clamp(diffuseColor.rgb * micro, 0.0, 1.0);
+           // Subtle warm-ochre / deep-moss tonal breakup on grass hills
+           vec3 meadowTint = mix(vec3(0.92, 0.98, 0.90), vec3(1.06, 0.98, 0.86), dCoarse);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * meadowTint, isGrass * 0.55);
+           // Deepen damp asphalt slightly so yellow markings & headlights pop with cinema contrast
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.86, isAsphalt * 0.60);
+         }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         if (uUltra > 0.5) {
+           vec3 baseR = diffuseColor.rgb;
+           float maxR = max(baseR.r, max(baseR.g, baseR.b));
+           float minR = min(baseR.r, min(baseR.g, baseR.b));
+           float lumaR = dot(baseR, vec3(0.299, 0.587, 0.114));
+           float isAsphaltR = (1.0 - smoothstep(0.03, 0.085, maxR - minR)) * (1.0 - smoothstep(0.16, 0.34, lumaR));
+           float isGrassR = smoothstep(0.015, 0.06, baseR.g - max(baseR.r, baseR.b) * 0.88);
+           // Irregular rain puddles on matte asphalt (dry tarmac 0.86 vs localized glossy puddles 0.14)
+           float pPatch = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.32) * 0.68
+                        + triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.95) * 0.32;
+           float puddle = smoothstep(0.56, 0.72, pPatch);
+           float asphaltRough = mix(0.86, 0.14, puddle);
+           roughnessFactor = mix(roughnessFactor, asphaltRough, isAsphaltR);
+           // Push grass to truly matte velvety turf (0.95) — zero glittery sandpaper specular!
+           roughnessFactor = mix(roughnessFactor, 0.95, isGrassR);
+         }`,
+      );
+  };
+  mat.userData.ultraUniforms = ultraUniforms;
 
   const planetMesh = new THREE.Mesh(geo, mat);
   planetMesh.receiveShadow = true;
@@ -212,6 +322,37 @@ export function buildSmallEarth(
   world.createCollider(colDesc, body);
 
   return planetMesh;
+}
+
+/** Boosts terrain texture anisotropy & bump crispness in ULTRA graphics mode. */
+export function applyPlanetGraphicsQuality(
+  planetMesh: THREE.Mesh,
+  quality: GraphicsQuality,
+  maxAnisotropy = 8,
+): void {
+  const mat = planetMesh.material as THREE.MeshStandardMaterial;
+  const isUltra = quality === 'ultra';
+  const aniso = isUltra ? Math.max(4, maxAnisotropy) : 4;
+  if (mat.map) {
+    mat.map.anisotropy = aniso;
+    mat.map.needsUpdate = true;
+  }
+  if (mat.roughnessMap) {
+    mat.roughnessMap.anisotropy = aniso;
+    mat.roughnessMap.needsUpdate = true;
+  }
+  if (mat.bumpMap) {
+    mat.bumpMap.anisotropy = aniso;
+    mat.bumpMap.needsUpdate = true;
+  }
+  mat.bumpScale = isUltra ? 0.14 : 0.26;
+  mat.roughness = isUltra ? 0.90 : 0.88;
+  mat.metalness = isUltra ? 0.06 : 0.16;
+  const ultraUniforms = mat.userData.ultraUniforms as { uUltra: { value: number } } | undefined;
+  if (ultraUniforms) {
+    ultraUniforms.uUltra.value = isUltra ? 1.0 : 0.0;
+  }
+  mat.needsUpdate = true;
 }
 
 /**
