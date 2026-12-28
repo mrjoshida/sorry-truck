@@ -1461,7 +1461,13 @@ async function bootstrap(): Promise<void> {
         }
         state.showBanner('REAR TIRE SHREDDED!');
       }
-      if (isDrifting && jobForms.hasLogDropPerk() && truck.getSpeed() > 11.0 && truckAlt < 0.8) {
+      if (
+        isDrifting &&
+        jobForms.hasLogDropPerk() &&
+        !loggingTrailer.isAttached() &&
+        truck.getSpeed() > 11.0 &&
+        truckAlt < 0.8
+      ) {
         if (rollingLogs.dropLog(truckPos, truckFwd, truckVel)) {
           audio.playLogDrop();
           juice.spawnPopup(

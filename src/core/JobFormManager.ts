@@ -241,10 +241,14 @@ export class JobFormManager {
         const hadT1 = this.unlocked.has(c.id);
         this.unlocked.add(c.id);
         this.tier2Unlocked.add(c.id);
-        newest = { id: c.id, tier: 2, isTier2Upgrade: hadT1 };
+        if (!newest || 2 >= newest.tier) {
+          newest = { id: c.id, tier: 2, isTier2Upgrade: hadT1 };
+        }
       } else if (c.t1 && !this.unlocked.has(c.id)) {
         this.unlocked.add(c.id);
-        newest = { id: c.id, tier: 1, isTier2Upgrade: false };
+        if (!newest || 1 >= newest.tier) {
+          newest = { id: c.id, tier: 1, isTier2Upgrade: false };
+        }
       }
     }
 

@@ -199,7 +199,7 @@ export function stepTrailerHitch(
     truckFwdAtHitch,
   );
 
-  // Signed jackknife angle in hitch tangent plane: + = tail swung right / nose angled left
+  // Signed jackknife angle in hitch tangent plane: + = nose angled right / tail swung left
   const fwdDot = clamp(dot3(blendedFwd, truckFwdAtHitch), -1, 1);
   const rightDot = dot3(blendedFwd, truckRightAtHitch);
   let angle = Math.atan2(rightDot, fwdDot);
@@ -215,7 +215,8 @@ export function stepTrailerHitch(
   // Soft spring restoring toward zero jackknife angle (stronger past SOFT_JACKKNIFE_RAD)
   const overSoft = Math.max(0, Math.abs(angle) - SOFT_JACKKNIFE_RAD);
   const springK = 3.2 + overSoft * 12.0;
-  let angVel = state.angularVelRad + (driftTorque - angle * springK) * dt;
+  const prevAngVel = Number.isFinite(state.angularVelRad) ? state.angularVelRad : 0;
+  let angVel = prevAngVel + (driftTorque - angle * springK) * dt;
   const damp = isDrifting ? 2.4 : 4.2;
   angVel *= Math.exp(-damp * dt);
   angle += angVel * dt;

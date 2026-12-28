@@ -133,6 +133,7 @@ export function registerDebugBridge(deps: DebugBridgeDeps): void {
     triggerPitStopRepair: (full = true) => {
       deps.setManualDamageOverride(false);
       deps.truckDamage.startPitStopRepair(full);
+      if (deps.loggingTrailer.isAttached()) deps.loggingTrailer.repairFull();
       deps.audio.playPitStopWrench();
       return deps.truckDamage.getSnapshot();
     },

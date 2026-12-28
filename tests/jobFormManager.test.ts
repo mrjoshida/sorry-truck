@@ -240,4 +240,15 @@ describe('JobFormManager', () => {
     expect(freshT2?.form).toBe('logging');
     expect(freshT2?.tier).toBe(2);
   });
+
+  it('prefers simultaneous Tier-2 unlock over a later Tier-1 unlock in the same tick', () => {
+    const mgr = new JobFormManager();
+    const ev = mgr.evaluateUnlocks({ ...baseStats, treesFelled: 20, buildingsSmashed: 2 });
+    expect(ev?.form).toBe('logging');
+    expect(ev?.tier).toBe(2);
+    expect(ev?.autoEquipped).toBe(true);
+    expect(mgr.getActiveForm()).toBe('logging');
+    expect(mgr.hasLoggingTrailer()).toBe(true);
+    expect(mgr.getState().unlockedForms).toContain('dozer');
+  });
 });

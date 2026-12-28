@@ -390,12 +390,20 @@ export class SorryTruck {
               : nm === 'TruckBlue' || nm === 'SunglassesLens' || nm === 'AeroBlueStripe' || nm === 'AeroOrangeAccent'
                 ? 2.0
                 : 1.45;
-          if (nm === 'TruckBlue') mat.roughness = 0.16;
-          if (nm === 'Chrome' || nm === 'AeroChrome') mat.roughness = 0.08;
+          const nextRough = nm === 'TruckBlue' ? 0.16 : nm === 'Chrome' || nm === 'AeroChrome' ? 0.08 : null;
+          if (nextRough !== null) {
+            const orig = this.flannelMatOriginals.get(mat);
+            if (this.flannelApplied && orig) orig.roughness = nextRough;
+            else mat.roughness = nextRough;
+          }
         } else {
           mat.envMapIntensity = 1.0;
-          if (nm === 'TruckBlue') mat.roughness = 0.24;
-          if (nm === 'Chrome' || nm === 'AeroChrome') mat.roughness = 0.10;
+          const nextRough = nm === 'TruckBlue' ? 0.24 : nm === 'Chrome' || nm === 'AeroChrome' ? 0.10 : null;
+          if (nextRough !== null) {
+            const orig = this.flannelMatOriginals.get(mat);
+            if (this.flannelApplied && orig) orig.roughness = nextRough;
+            else mat.roughness = nextRough;
+          }
         }
       }
     });

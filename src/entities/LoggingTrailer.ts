@@ -328,7 +328,7 @@ export class LoggingTrailer {
   }
 
   applyDamage(amount: number): boolean {
-    if (!this.attached || amount <= 0) return false;
+    if (!this.attached || !Number.isFinite(amount) || amount <= 0) return false;
     this.hp = Math.max(0, this.hp - amount);
     this.hitFlashTimer = 0.22;
     const mat = this.chassisMesh.material as THREE.MeshStandardMaterial;
