@@ -413,6 +413,11 @@ body {
   color: #aef4ff;
 }
 
+.hud-pill-look.is-alt-look {
+  border-color: #facc15;
+  color: #fef08a;
+}
+
 .rig-card-text {
   display: flex;
   flex-direction: column;
@@ -2266,7 +2271,8 @@ dialog::backdrop {
     display: none;
   }
 
-  .hud-pill-gfx {
+  .hud-pill-gfx,
+  .hud-pill-look {
     display: none;
   }
 
@@ -2469,7 +2475,8 @@ dialog::backdrop {
     font-size: 0.72rem;
   }
 
-  .hud-pill-gfx {
+  .hud-pill-gfx,
+  .hud-pill-look {
     display: none;
   }
 

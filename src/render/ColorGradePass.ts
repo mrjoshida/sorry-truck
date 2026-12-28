@@ -46,11 +46,115 @@ const ColorGradeShader = {
       vec2 centered = vUv - 0.5;
       float dist = length(centered);
 
-      // Clean lens mode: crisp minimal output without film grain, split-tone, or vignette
-      if (uFilterMode > 2.5) {
+      // Clean lens mode (3): crisp minimal output without film grain, split-tone, or vignette
+      if (uFilterMode > 2.5 && uFilterMode < 3.5) {
         vec3 raw = safeRgb(texture2D(tDiffuse, sampleUv).rgb);
         raw = mix(raw, raw * raw * (3.0 - 2.0 * raw), 0.14);
         gl_FragColor = vec4(safeRgb(raw), 1.0);
+        return;
+      }
+
+      // COMIC INK mode (4): 3x3 Sobel ink outlines + posterized bands + Ben-Day shadow halftones
+      if (uFilterMode > 3.5 && uFilterMode < 4.5) {
+        vec2 ox = vec2(uInvRes.x, 0.0);
+        vec2 oy = vec2(0.0, uInvRes.y);
+        vec3 lw = vec3(0.2126, 0.7152, 0.0722);
+        float tl = dot(safeRgb(texture2D(tDiffuse, clamp(sampleUv - ox + oy, 0.0, 1.0)).rgb), lw);
+        float tc = dot(safeRgb(texture2D(tDiffuse, clamp(sampleUv + oy, 0.0, 1.0)).rgb), lw);
+        float tr = dot(safeRgb(texture2D(tDiffuse, clamp(sampleUv + ox + oy, 0.0, 1.0)).rgb), lw);
+        float ml = dot(safeRgb(texture2D(tDiffuse, clamp(sampleUv - ox, 0.0, 1.0)).rgb), lw);
+        float mr = dot(safeRgb(texture2D(tDiffuse, clamp(sampleUv + ox, 0.0, 1.0)).rgb), lw);
+        float bl = dot(safeRgb(texture2D(tDiffuse, clamp(sampleUv - ox - oy, 0.0, 1.0)).rgb), lw);
+        float bc = dot(safeRgb(texture2D(tDiffuse, clamp(sampleUv - oy, 0.0, 1.0)).rgb), lw);
+        float br = dot(safeRgb(texture2D(tDiffuse, clamp(sampleUv + ox - oy, 0.0, 1.0)).rgb), lw);
+        float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
+        float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+        float edge = smoothstep(0.16, 0.42, sqrt(gx * gx + gy * gy));
+
+        vec3 base = safeRgb(texture2D(tDiffuse, sampleUv).rgb);
+        float baseL = dot(base, lw);
+        // Gentle cel posterization while keeping vivid red & neon green colors crisp
+        vec3 band = floor(base * 5.0 + 0.35) / 5.0;
+        vec3 comicCol = mix(base, band, 0.48);
+        float comLum = dot(comicCol, lw);
+        comicCol = mix(vec3(comLum), comicCol, 1.32);
+        // Diagonal Ben-Day halftone dots in mid-shadows
+        vec2 invSafe = max(uInvRes, vec2(1e-5));
+        vec2 pix = sampleUv / invSafe;
+        float rotU = pix.x * 0.7071 - pix.y * 0.7071;
+        float rotV = pix.x * 0.7071 + pix.y * 0.7071;
+        float dotP = length(fract(vec2(rotU, rotV) / 7.0) - 0.5);
+        float shadowMask = smoothstep(0.56, 0.16, baseL);
+        float halftone = step(dotP, 0.34 * shadowMask);
+        comicCol *= mix(1.0, 0.72, halftone * 0.55);
+        // Warm newsprint cream highlights + crisp ink outlines
+        comicCol *= vec3(1.03, 1.01, 0.96);
+        comicCol = mix(comicCol, vec3(0.05, 0.05, 0.07), edge * 0.92);
+        comicCol += vec3(0.14, 0.08, 0.02) * uImpact;
+        gl_FragColor = vec4(safeRgb(comicCol), 1.0);
+        return;
+      }
+
+      // FLIR CH.04 mode (5): helicopter thermal infrared false-color palette + subtle reticle corners
+      if (uFilterMode > 4.5 && uFilterMode < 5.5) {
+        vec3 rawF = safeRgb(texture2D(tDiffuse, sampleUv).rgb);
+        float lumF = dot(rawF, vec3(0.2126, 0.7152, 0.0722));
+        // Boost emissives (skull eyes, flames, headlights, strobes) as white-hot thermal signatures
+        float heat = clamp(lumF * 1.18 + max(rawF.r, rawF.g) * 0.25 + uImpact * 0.18, 0.0, 1.0);
+        heat = pow(max(1e-4, heat), 0.92);
+        vec3 c0 = vec3(0.03, 0.04, 0.18);
+        vec3 c1 = vec3(0.26, 0.06, 0.44);
+        vec3 c2 = vec3(0.84, 0.18, 0.22);
+        vec3 c3 = vec3(1.00, 0.68, 0.10);
+        vec3 c4 = vec3(1.00, 0.99, 0.92);
+        vec3 therm = heat < 0.25
+          ? mix(c0, c1, heat / 0.25)
+          : heat < 0.52
+            ? mix(c1, c2, (heat - 0.25) / 0.27)
+            : heat < 0.78
+              ? mix(c2, c3, (heat - 0.52) / 0.26)
+              : mix(c3, c4, (heat - 0.78) / 0.22);
+        // Subtle sensor noise & soft horizontal scan drift
+        float flirNoise = (rand(sampleUv * 420.0 + fract(uTime * 3.1)) - 0.5) * 0.045;
+        therm += flirNoise;
+        therm *= 0.93 + 0.07 * sin(vUv.y * 540.0 + uTime * 8.0);
+        // Minimal centered crosshair corner brackets
+        vec2 ac = abs(vUv - 0.5);
+        float boxX = step(0.11, ac.x) * step(ac.x, 0.145) * step(ac.y, 0.09) * step(0.084, ac.y);
+        float boxY = step(0.065, ac.y) * step(ac.y, 0.09) * step(ac.x, 0.145) * step(0.139, ac.x);
+        float reticle = clamp(boxX + boxY, 0.0, 1.0);
+        therm = mix(therm, vec3(0.95, 1.0, 0.95), reticle * 0.65);
+        float fVig = 1.0 - smoothstep(0.42, 0.96, dist) * 0.42;
+        therm *= fVig;
+        gl_FragColor = vec4(safeRgb(therm), 1.0);
+        return;
+      }
+
+      // ARCADE CRT mode (6): vibrant phosphor RGB aperture grille + crisp scanlines
+      if (uFilterMode > 5.5) {
+        vec2 crtUv = sampleUv;
+        vec2 off = crtUv - 0.5;
+        crtUv = 0.5 + off * (1.0 + dot(off, off) * 0.09);
+        vec3 arc = safeRgb(texture2D(tDiffuse, clamp(crtUv, 0.0, 1.0)).rgb);
+        // Punchy 90s arcade contrast & saturation lift
+        arc = mix(arc, arc * arc * (3.0 - 2.0 * arc), 0.28);
+        float aLum = dot(arc, vec3(0.2126, 0.7152, 0.0722));
+        arc = mix(vec3(aLum), arc, 1.28);
+        vec2 invSafe = max(uInvRes, vec2(1e-5));
+        float pxX = mod(floor(crtUv.x / invSafe.x), 3.0);
+        vec3 grille = pxX < 1.0
+          ? vec3(1.10, 0.94, 0.94)
+          : pxX < 2.0
+            ? vec3(0.94, 1.10, 0.94)
+            : vec3(0.94, 0.94, 1.10);
+        arc *= grille;
+        float scanA = 0.85 + 0.15 * sin(crtUv.y / invSafe.y * 1.5708);
+        arc *= scanA;
+        arc += vec3(0.14, 0.08, 0.04) * uImpact;
+        float edgeCut = smoothstep(0.51, 0.49, abs(crtUv.x - 0.5)) * smoothstep(0.51, 0.49, abs(crtUv.y - 0.5));
+        float aVig = 1.0 - smoothstep(0.42, 0.94, dist) * 0.36;
+        arc *= aVig * edgeCut;
+        gl_FragColor = vec4(safeRgb(arc), 1.0);
         return;
       }
 

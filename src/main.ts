@@ -70,7 +70,16 @@ import { StuntTracker, triggerHaptic } from './core/StuntTracker';
 import { AudioEngine } from './audio/AudioEngine';
 import { HudOverlay } from './ui/HudOverlay';
 import { NewsTicker } from './ui/NewsTicker';
-import { PhotoMode, filterToIndex, type PhotoFilter } from './ui/PhotoMode';
+import {
+  PhotoMode,
+  filterToIndex,
+  getBroadcastLookLabel,
+  isValidPhotoFilter,
+  loadSavedBroadcastLook,
+  nextBroadcastLook,
+  saveBroadcastLook,
+  type PhotoFilter,
+} from './ui/PhotoMode';
 import { TouchControls } from './ui/TouchControls';
 import { LeaderboardModal } from './ui/LeaderboardModal';
 import { saveCitationPostcard } from './ui/TicketPostcard';
@@ -161,6 +170,7 @@ async function bootstrap(): Promise<void> {
     truck.load(world, RAPIER, loadSavedTruckVariant()),
     police.load(),
     chopper.load(),
+    bystanders.load(),
     worldHandle.loadWorldProps(),
   ]);
   // Cull distant intact props & scenic objects before Frame 0 renders!
@@ -388,6 +398,17 @@ async function bootstrap(): Promise<void> {
       ),
   );
 
+  let activeBroadcastLook: PhotoFilter = loadSavedBroadcastLook();
+  const applyBroadcastLook = (look: PhotoFilter, announce = false): void => {
+    activeBroadcastLook = look;
+    saveBroadcastLook(look);
+    hud.setBroadcastLook(look);
+    renderer.setFilterMode(filterToIndex(look));
+    if (announce && state.getSnapshot().phase === 'playing') {
+      state.showBanner(`LOOK: ${getBroadcastLookLabel(look)}`);
+    }
+  };
+
   const hud = new HudOverlay(hudRoot, {
     onStart: () => void startNewRun(),
     onOpenLeaderboard: () => void modal.openLeaderboard(),
@@ -414,8 +435,13 @@ async function bootstrap(): Promise<void> {
     onSelectGraphics: (quality: GraphicsQuality) => {
       applyGraphicsQuality(quality);
     },
+    onCycleLook: () => {
+      applyBroadcastLook(nextBroadcastLook(activeBroadcastLook), true);
+    },
   });
   hud.setSelectedTruck(truck.getVariant());
+  hud.setBroadcastLook(activeBroadcastLook);
+  renderer.setFilterMode(filterToIndex(activeBroadcastLook));
 
   let activeGraphicsQuality: GraphicsQuality = loadSavedGraphicsQuality();
   let appliedGraphicsQuality: GraphicsQuality = 'classic';
@@ -471,7 +497,7 @@ async function bootstrap(): Promise<void> {
         juice.clear();
         audio.updateChopperAudio(false, 999);
       } else {
-        renderer.setFilterMode(0);
+        renderer.setFilterMode(filterToIndex(activeBroadcastLook));
       }
     },
     onFilterChange: (filter) => {
@@ -952,6 +978,12 @@ async function bootstrap(): Promise<void> {
       if (q === 'classic' || q === 'ultra') applyGraphicsQuality(q);
       return activeGraphicsQuality;
     },
+    getBroadcastLook: () => activeBroadcastLook,
+    setBroadcastLook: (look: string) => {
+      if (isValidPhotoFilter(look)) applyBroadcastLook(look, false);
+      return activeBroadcastLook;
+    },
+    getBystanderStats: () => bystanders.getStats(),
     teleportTo: (lat: number, lon: number, headingRad = 0) => {
       truck.teleportTo(lat, lon, headingRad);
       chaseCam.snapNextFrame();
@@ -1213,7 +1245,17 @@ async function bootstrap(): Promise<void> {
       }
       if (res.shockwaveFired) {
         audio.playShockwaveSfx();
-        bystanders.scatterFrom(apPos, 32 * apologyRadiusScale);
+        const witnesses = bystanders.reactToApology(apPos, 32 * apologyRadiusScale);
+        if (witnesses > 0) {
+          const witnessBonus = state.registerBonus(witnesses * 500, 'POLITE WITNESS');
+          juice.spawnPopup(
+            apPos.clone().addScaledVector(apUp, 5.4),
+            `+$${witnessBonus.toLocaleString()} POLITE WITNESS!`,
+            '#a3e635',
+          );
+        } else {
+          bystanders.scatterFrom(apPos, 32 * apologyRadiusScale);
+        }
         const { pushed, spikeDisarmed } = police.applyApologyShockwave(apPos, 21 * apologyRadiusScale);
         if (pushed > 0) {
           chaseCam.addShake(0.45);
@@ -1911,7 +1953,7 @@ async function bootstrap(): Promise<void> {
     world.step();
     particles.updateSleet(dt, truckPos, truckPos.clone().normalize(), truckFwd);
     particles.update(dt, window.innerHeight * renderer.renderer.getPixelRatio());
-    bystanders.update(dt, truckPos, elapsedSec);
+    bystanders.update(dt, truckPos, elapsedSec, truck.getVelocity());
     worldHandle.updateAnimatedProps(elapsedSec);
     impactFlash = Math.max(0, impactFlash - dt * 2.8);
     bustedBlend += ((isBusted ? 1 : 0) - bustedBlend) * (1 - Math.exp(-3.0 * dt));
@@ -1955,8 +1997,23 @@ async function bootstrap(): Promise<void> {
     if (input.consumeInfoToggle() && !photoMode.isActive() && state.getSnapshot().phase !== 'busted') {
       modal.toggleInfo();
     }
+    if (input.consumeFilterCycle() && !modal.isAnyOpen()) {
+      const next = nextBroadcastLook(activeBroadcastLook);
+      if (photoMode.isActive()) {
+        photoMode.setFilter(next);
+        activeBroadcastLook = next;
+        saveBroadcastLook(next);
+        hud.setBroadcastLook(next);
+      } else {
+        applyBroadcastLook(next, true);
+      }
+    }
     if (input.consumePhotoToggle() && !modal.isAnyOpen() && state.getSnapshot().phase !== 'title') {
-      photoMode.toggle();
+      if (!photoMode.isActive()) {
+        photoMode.setActive(true, activeBroadcastLook);
+      } else {
+        photoMode.setActive(false);
+      }
     }
     const isPhoto = photoMode.isActive();
     const isModalPaused =
@@ -2261,7 +2318,7 @@ async function bootstrap(): Promise<void> {
       Math.min(1, truck.getSpeed() / 34),
       impactFlash,
       bustedBlend,
-      isPhoto ? photoMode.getFilterModeIndex() : 0,
+      isPhoto ? photoMode.getFilterModeIndex() : filterToIndex(activeBroadcastLook),
     );
     if (isPhoto) {
       photoMode.applyCamera(renderer.camera, truckPos, truckFwd, dt, input.getHeldKeys());

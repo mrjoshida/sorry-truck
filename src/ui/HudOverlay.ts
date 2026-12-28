@@ -4,6 +4,7 @@ import type { GraphicsQuality } from '../core/GraphicsQuality';
 import type { MissionState } from '../core/MissionDirector';
 import type { ActivePowerupEntry } from '../core/PowerupManager';
 import type { TruckVariant } from '../entities/SorryTruck';
+import { getBroadcastLookShortLabel, type PhotoFilter } from './PhotoMode';
 import { localRadarCoords } from '../world/PlanetMath';
 
 export interface HudCallbacks {
@@ -16,6 +17,7 @@ export interface HudCallbacks {
   onOpenInfo?: () => void;
   onSelectTruck?: (variant: TruckVariant) => void;
   onSelectGraphics?: (quality: GraphicsQuality) => void;
+  onCycleLook?: () => void;
 }
 
 const SPEAKER_ON_SVG =
@@ -59,6 +61,8 @@ export class HudOverlay {
   private gfxChoiceBtns: HTMLButtonElement[] = [];
   private hudGfxBtn!: HTMLButtonElement;
   private hudGfxLabel!: HTMLElement;
+  private hudLookBtn!: HTMLButtonElement;
+  private hudLookLabel!: HTMLElement;
   private currentGraphicsQuality: GraphicsQuality = 'classic';
   private muteHandler: () => void = () => {};
   private camLabelEl!: HTMLElement;
@@ -199,7 +203,7 @@ export class HudOverlay {
           </div>
         </div>
 
-        <div class="controls-whisper">WASD &middot; SHIFT &middot; SPACE &middot; H &middot; C &middot; P &middot; M &middot; ?</div>
+        <div class="controls-whisper">WASD &middot; SHIFT &middot; SPACE &middot; H &middot; C &middot; V &middot; P &middot; M &middot; ?</div>
       </section>
 
       <div class="active-hud hidden" id="active-hud">
@@ -207,6 +211,7 @@ export class HudOverlay {
           <button type="button" class="hud-pill-btn" id="btn-hud-lb">WANTED</button>
           <button type="button" class="hud-pill-btn" id="btn-hud-cam">CAM: <strong id="hud-cam-label">CHASE</strong></button>
           <button type="button" class="hud-pill-btn hud-pill-gfx" id="btn-hud-gfx" title="Switch Broadcast Feed (Tape / 35mm)">FEED: <strong id="hud-gfx-label">TAPE</strong></button>
+          <button type="button" class="hud-pill-btn hud-pill-look" id="btn-hud-look" title="Cycle Broadcast Look (V)">LOOK: <strong id="hud-look-label">DUSK</strong></button>
           <button type="button" class="hud-pill-btn hud-pill-photo" id="btn-hud-photo" aria-label="Toggle photo mode">PHOTO</button>
           <button
             type="button"
@@ -318,6 +323,8 @@ export class HudOverlay {
     this.camLabelEl = this.root.querySelector('#hud-cam-label')!;
     this.hudGfxBtn = this.root.querySelector('#btn-hud-gfx')!;
     this.hudGfxLabel = this.root.querySelector('#hud-gfx-label')!;
+    this.hudLookBtn = this.root.querySelector('#btn-hud-look')!;
+    this.hudLookLabel = this.root.querySelector('#hud-look-label')!;
     this.speedEl = this.root.querySelector('#hud-speed')!;
     this.radarCanvas = this.root.querySelector('#globe-radar')!;
     this.radarCtx = this.radarCanvas.getContext('2d')!;
@@ -380,6 +387,14 @@ export class HudOverlay {
       this.setGraphicsQuality(next);
       cb.onSelectGraphics?.(next);
     });
+    this.hudLookBtn.addEventListener('click', () => {
+      cb.onCycleLook?.();
+    });
+  }
+
+  setBroadcastLook(filter: PhotoFilter): void {
+    this.hudLookLabel.textContent = getBroadcastLookShortLabel(filter);
+    this.hudLookBtn.classList.toggle('is-alt-look', filter !== 'dusk');
   }
 
   setSelectedTruck(variant: TruckVariant): void {
