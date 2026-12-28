@@ -178,16 +178,10 @@ export class SceneRenderer {
     this.addSkyBackdrop();
     this.focusShadowsOn(new THREE.Vector3(110, 0, 0), true);
 
-    // Post-processing: 4x MSAA WebGL2 RenderTarget -> Half-res Expressive Bloom -> ACES Output -> ColorGrade
+    // Post-processing: Classic lightweight RenderTarget (Ultra upgrades desktop to 4x MSAA)
     const halfW = Math.max(1, Math.floor(window.innerWidth * 0.5));
     const halfH = Math.max(1, Math.floor(window.innerHeight * 0.5));
-    const rtW = Math.max(1, Math.floor(window.innerWidth * initDpr));
-    const rtH = Math.max(1, Math.floor(window.innerHeight * initDpr));
-    const msaaRT = new THREE.WebGLRenderTarget(rtW, rtH, {
-      samples: this.isMobile ? 0 : 4,
-      type: THREE.HalfFloatType,
-    });
-    this.composer = new EffectComposer(this.renderer, msaaRT);
+    this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(initDpr);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
@@ -434,7 +428,21 @@ export class SceneRenderer {
     this.bloomPass.threshold = isUltra ? 0.94 : 0.98;
     this.colorGradePass.setUltra(isUltra);
 
-    // 5. Higher DPR cap for crisp Ultra rendering
+    // 5. Desktop 4x MSAA in Ultra only (Classic stays lightweight at samples = 0)
+    const targetSamples = !this.isMobile && isUltra ? 4 : 0;
+    if (this.composer.renderTarget1.samples !== targetSamples) {
+      const w = window.innerWidth;
+      const h = Math.max(1, window.innerHeight);
+      const dpr = computeCappedPixelRatio(w, h, this.isMobile, quality);
+      const rt = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(w * dpr)),
+        Math.max(1, Math.floor(h * dpr)),
+        { samples: targetSamples, type: THREE.HalfFloatType },
+      );
+      this.composer.reset(rt);
+    }
+
+    // 6. Higher DPR cap for crisp Ultra rendering
     this.handleResize();
   }
 
