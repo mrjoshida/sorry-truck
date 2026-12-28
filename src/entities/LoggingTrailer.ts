@@ -355,6 +355,9 @@ export class LoggingTrailer {
           this.hp = TRAILER_MAX_HP;
           this.hitFlashTimer = 0;
           this.damageIframeTimer = 0;
+          const mat = this.chassisMesh.material as THREE.MeshStandardMaterial;
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 0;
         }
         this.wreckActive = false;
         this.wreckTimer = 0;
@@ -794,7 +797,6 @@ export class LoggingTrailer {
     this.group.quaternion.copy(saved.quat);
     this.group.scale.copy(saved.scale);
     this.axleFront.rotation.x = saved.wheelRotX;
-    this.axleRear.rotation.x = saved.wheelRotX;
     this.loadMesh.visible = saved.loadVisible;
     this.loadMesh.position.copy(saved.loadPos);
     this.loadMesh.rotation.copy(saved.loadRot);

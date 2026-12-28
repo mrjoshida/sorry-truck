@@ -205,7 +205,8 @@ export class HighlightRecorder {
       this.pendingEventLabel = label;
     }
     if (w >= 45) {
-      this.postPeakCountdown = kind === 'trailer_shatter' ? 13 : HIGHLIGHT_POST_PEAK_FRAMES;
+      const nextCountdown = kind === 'trailer_shatter' ? 13 : HIGHLIGHT_POST_PEAK_FRAMES;
+      this.postPeakCountdown = Math.max(this.postPeakCountdown, nextCountdown);
     }
   }
 

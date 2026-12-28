@@ -414,6 +414,9 @@ describe('PoliceDirector physical collisions & destruction', () => {
     expect(trailer.isWreckAnimating()).toBe(false);
     expect(trailer.getHealth()).toBe(100);
     expect(trailer.group.scale.x).toBe(1);
+    const chassisMat = (trailer.group.getObjectByName('Trailer_Chassis') as THREE.Mesh)
+      .material as THREE.MeshStandardMaterial;
+    expect(chassisMat.emissiveIntensity).toBe(0);
     trailer.dispose();
   });
 
