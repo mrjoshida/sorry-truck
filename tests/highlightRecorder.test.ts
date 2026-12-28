@@ -223,4 +223,93 @@ describe('HighlightRecorder', () => {
     expect(clip.frames.length).toBe(1);
     expect(clip.frames[0].impactFlash).toBeCloseTo(0.92, 5);
   });
+
+  it('prefers a swinging Timber Boss logging rig clip over a routine Big Air ramp jump', () => {
+    const rec = new HighlightRecorder();
+    let t = 0;
+    const step = (
+      alt: number,
+      trailerWhip01: number,
+      trailerVisible: boolean,
+    ) => {
+      t += HIGHLIGHT_SAMPLE_INTERVAL_SEC + 0.0005;
+      rec.sample(HIGHLIGHT_SAMPLE_INTERVAL_SEC + 0.0005, {
+        timeSec: t,
+        combo: 2,
+        dollarsOwed: 120000,
+        nearbyPoliceCount: 2,
+        trailerWhip01,
+        truck: makeTruckPose({
+          altitude: alt,
+          jobForm: trailerVisible ? 'logging' : 'stock',
+          jobTier: trailerVisible ? 2 : 1,
+        }),
+        police: [],
+        chopper: { active: false, pos: [0, 0, 0], quat: [0, 0, 0, 1], swatted: false },
+        trailer: trailerVisible
+          ? { visible: true, pos: [0, 110, -6], forward: [0, 0, 1], wheelSpin: t * 5 }
+          : undefined,
+      });
+    };
+
+    // Routine 1.5s Big Air ramp jump + landing slam + stunt
+    for (let i = 0; i < 18; i++) step(3.8, 0, false);
+    rec.recordEvent('big_air', 'BIG AIR!!');
+    rec.recordEvent('stunt', 'BARREL SPIN!!');
+    rec.recordEvent('air_slam', 'AIR SLAM!!');
+    for (let i = 0; i < 10; i++) step(0, 0, false);
+
+    // Quiet gap
+    for (let i = 0; i < 20; i++) step(0, 0, false);
+
+    // Swinging Timber Boss trailer whipping hard & shedding a log
+    for (let i = 0; i < 18; i++) step(0, 0.65, true);
+    rec.recordEvent('timber_log_drop', 'TIMBER WHIP!!');
+    for (let i = 0; i < 10; i++) step(0, 0.55, true);
+
+    const clip = rec.getBestClip();
+    expect(clip.label).toBe('TIMBER WHIP!!');
+    expect(clip.frames.some((f) => f.trailer?.visible)).toBe(true);
+  });
+
+  it('prevents idle or empty trailer drifting from drowning out chopper swat and clamps NaN whip', () => {
+    const rec = new HighlightRecorder();
+    let t = 0;
+    const step = (whip: number, trailerVisible: boolean, alt = 0) => {
+      t += HIGHLIGHT_SAMPLE_INTERVAL_SEC + 0.0005;
+      rec.sample(HIGHLIGHT_SAMPLE_INTERVAL_SEC + 0.0005, {
+        timeSec: t,
+        combo: 0,
+        dollarsOwed: 50000,
+        nearbyPoliceCount: 0,
+        trailerWhip01: whip,
+        truck: makeTruckPose({ altitude: alt, jawOpen: 0 }),
+        police: [],
+        chopper: { active: true, pos: [0, 120, 4], quat: [0, 0, 0, 1], swatted: alt > 0 },
+        trailer: trailerVisible
+          ? { visible: true, pos: [0, 110, -6], forward: [0, 0, 1], wheelSpin: t * 5 }
+          : undefined,
+      });
+    };
+
+    // NaN whip must not poison window score
+    step(Number.NaN, true);
+    expect(Number.isFinite(rec.getBestClip().score)).toBe(true);
+
+    // 28 frames of empty moderate drifting with trailer (no wrecks, no log drops)
+    for (let i = 0; i < 28; i++) step(0.5, true);
+    const driftOnlyScore = rec.getBestClip().score;
+    expect(driftOnlyScore).toBeLessThanOrEqual(150);
+
+    // Quiet gap, then a real chopper swat + air slam must decisively win
+    for (let i = 0; i < 20; i++) step(0, false);
+    for (let i = 0; i < 12; i++) step(0, false, 4.0);
+    rec.recordEvent('chopper_swat', 'CHOPPER SWAT!!');
+    rec.recordEvent('air_slam', 'AIR SLAM!!');
+    for (let i = 0; i < 12; i++) step(0, false, 0);
+
+    const clip = rec.getBestClip();
+    expect(clip.label).toBe('CHOPPER SWAT!!');
+    expect(clip.score).toBeGreaterThan(driftOnlyScore);
+  });
 });

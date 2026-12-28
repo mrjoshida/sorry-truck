@@ -20,6 +20,7 @@ export interface HudCallbacks {
   onSelectTruck?: (variant: TruckVariant) => void;
   onSelectGraphics?: (quality: GraphicsQuality) => void;
   onCycleLook?: () => void;
+  onCycleJobForm?: () => void;
 }
 
 const SPEAKER_ON_SVG =
@@ -65,7 +66,7 @@ export class HudOverlay {
   private hudGfxLabel!: HTMLElement;
   private hudLookBtn!: HTMLButtonElement;
   private hudLookLabel!: HTMLElement;
-  private jobBadgeEl!: HTMLElement;
+  private jobBadgeEl!: HTMLButtonElement;
   private jobBadgeNameEl!: HTMLElement;
   private jobBadgePerkEl!: HTMLElement;
   private wheelPipEls: HTMLElement[] = [];
@@ -275,10 +276,10 @@ export class HudOverlay {
             </div>
             <div class="health-bar"><div class="health-fill" id="hud-health-fill"></div></div>
           </div>
-          <div class="job-form-badge hidden" id="hud-job-badge" aria-live="polite">
+          <button type="button" class="job-form-badge hidden" id="hud-job-badge" aria-live="polite" disabled>
             <span class="job-form-name" id="hud-job-name"></span>
             <span class="job-form-perk" id="hud-job-perk"></span>
-          </div>
+          </button>
           <div class="powerup-tray hidden" id="powerup-tray" aria-live="polite"></div>
         </div>
 
@@ -407,6 +408,11 @@ export class HudOverlay {
     this.hudLookBtn.addEventListener('click', () => {
       cb.onCycleLook?.();
     });
+    this.jobBadgeEl.addEventListener('click', () => {
+      if (this.jobBadgeEl.disabled) return;
+      cb.onCycleJobForm?.();
+      this.jobBadgeEl.blur();
+    });
   }
 
   setBroadcastLook(filter: PhotoFilter): void {
@@ -414,17 +420,26 @@ export class HudOverlay {
     this.hudLookBtn.classList.toggle('is-alt-look', filter !== 'dusk');
   }
 
-  setJobForm(def: JobFormDef, tier: JobFormTier = 1, progressHint?: string): void {
+  setJobForm(
+    def: JobFormDef,
+    tier: JobFormTier = 1,
+    progressHint?: string,
+    unlockedCount = 1,
+  ): void {
     const subText =
       progressHint ??
       (def.id === 'stock' ? '3 TREES: TIMBER' : def.perkSummary);
-    const key = `${def.id}:${tier}:${def.shortBadge}:${subText}`;
+    const clickable = unlockedCount > 1;
+    const key = `${def.id}:${tier}:${def.shortBadge}:${subText}:${clickable ? '1' : '0'}`;
     if (key === this.prevJobFormKey) return;
     this.prevJobFormKey = key;
     this.jobBadgeEl.classList.remove('hidden');
+    this.jobBadgeEl.classList.toggle('is-clickable', clickable);
+    this.jobBadgeEl.disabled = !clickable;
+    this.jobBadgeEl.title = clickable ? 'Switch unlocked rig kit (J)' : '';
     if (def.id === 'stock') {
       this.jobBadgeEl.style.setProperty('--job-color', '#4ade80');
-      this.jobBadgeNameEl.textContent = 'RIG KITS';
+      this.jobBadgeNameEl.textContent = clickable ? 'RIG KITS [J]' : 'RIG KITS';
       this.jobBadgePerkEl.textContent = subText;
     } else {
       this.jobBadgeEl.style.setProperty('--job-color', def.color);

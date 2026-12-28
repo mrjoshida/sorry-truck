@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { PoliceDirector } from '../src/entities/PoliceDirector';
+import { LoggingTrailer, TRAILER_HIT_IFRAME_SEC } from '../src/entities/LoggingTrailer';
 import type { ParticleSystem } from '../src/render/ParticleSystem';
 import type { BuildingCollider } from '../src/world/BuildingArchitect';
 import { PLANET_RADIUS } from '../src/world/PlanetMath';
@@ -280,20 +281,20 @@ describe('PoliceDirector physical collisions & destruction', () => {
     const tailPos = new THREE.Vector3(0, PLANET_RADIUS, 3.2).normalize().multiplyScalar(PLANET_RADIUS);
     const particles = makeParticles();
 
-    // 1. Active drift whip wrecks cruiser with zero trailer damage
+    // 1. Active drift whip (even at lower 0.18 threshold) wrecks cruiser with zero trailer damage
     const whipHitPos = new THREE.Vector3(0, PLANET_RADIUS, 5.5).normalize().multiplyScalar(PLANET_RADIUS);
     const { director: whipDir } = makeDirectorWithUnit(whipHitPos, new THREE.Vector3(0, 0, -25));
-    const whipRes = whipDir.resolveTrailerContact(centerPos, tailPos, 0.6, false, particles);
+    const whipRes = whipDir.resolveTrailerContact(centerPos, tailPos, 0.18, false, particles);
     expect(whipRes.wrecked.length).toBe(1);
     expect(whipRes.wrecked[0].cause).toBe('trailer');
     expect(whipRes.trailerDamage).toBe(0);
 
-    // 2. Straight driving bounces cruiser, deals 16 damage, separates position, and honors cooldown
+    // 2. Straight driving bounces cruiser, deals 12 damage, separates position, and honors cooldown
     const bumpPos = new THREE.Vector3(0, PLANET_RADIUS, 5.2).normalize().multiplyScalar(PLANET_RADIUS);
     const { director: bumpDir, internal: bumpInt } = makeDirectorWithUnit(bumpPos, new THREE.Vector3(0, 0, -25));
     const first = bumpDir.resolveTrailerContact(centerPos, tailPos, 0.0, false, particles);
     expect(first.wrecked.length).toBe(0);
-    expect(first.trailerDamage).toBe(16);
+    expect(first.trailerDamage).toBe(12);
     expect(first.copsBounced).toBe(1);
     expect((bumpInt.units[0].vel as THREE.Vector3).z).toBeGreaterThan(10);
     expect((bumpInt.units[0].pos as THREE.Vector3).distanceTo(tailPos)).toBeGreaterThan(4.2);
@@ -303,6 +304,58 @@ describe('PoliceDirector physical collisions & destruction', () => {
     const second = bumpDir.resolveTrailerContact(centerPos, tailPos, 0.0, false, particles);
     expect(second.trailerDamage).toBe(0);
     expect(second.copsBounced).toBe(0);
+
+    // 3. Multi-cop pileup caps single-tick trailer damage at 20 while bouncing all contacting units
+    const { director: pileDir, scene: pileScene, internal: pileInt } = makeDirectorWithUnit(
+      bumpPos,
+      new THREE.Vector3(0, 0, -25),
+    );
+    const extraMesh = new THREE.Group();
+    pileScene.add(extraMesh);
+    pileInt.units.push({
+      mesh: extraMesh,
+      pos: bumpPos.clone(),
+      forward: new THREE.Vector3(0, 0, -1),
+      vel: new THREE.Vector3(0, 0, -25),
+      flankSide: 1,
+      stunTimer: 0,
+      ramCooldown: 0,
+      trailerHitCooldown: 0,
+      nearMissCooldown: 10,
+      isSwat: true,
+      hp: 165,
+      destroyed: false,
+      wreckTimer: 0,
+      wreckSpinVel: 0,
+      wreckRoll: 0,
+      wreckPitch: 0,
+      wreckSmokeTimer: 0,
+      lastAttackerTimer: 0,
+      redMat: null,
+      blueMat: null,
+      clonedMats: [],
+      strobePhase: 0,
+    });
+    const pileRes = pileDir.resolveTrailerContact(centerPos, tailPos, 0.0, false, particles);
+    expect(pileRes.copsBounced).toBe(2);
+    expect(pileRes.trailerDamage).toBe(20);
+
+    // 4. LoggingTrailer global damage i-frame blocks rapid multi-hit melting, bypassed only explicitly
+    const trScene = new THREE.Scene();
+    const trailer = new LoggingTrailer(trScene);
+    const fwd = new THREE.Vector3(0, 0, -1);
+    const zeroVel = new THREE.Vector3();
+    trailer.setAttached(true, centerPos, fwd, 0);
+    expect(trailer.applyDamage(12)).toBe(false);
+    expect(trailer.getHealth()).toBe(88);
+    expect(trailer.applyDamage(12)).toBe(false);
+    expect(trailer.getHealth()).toBe(88);
+    trailer.update(TRAILER_HIT_IFRAME_SEC + 0.05, centerPos, fwd, zeroVel, 0, false, 0);
+    expect(trailer.applyDamage(12)).toBe(false);
+    expect(trailer.getHealth()).toBe(76);
+    expect(trailer.applyDamage(76, true)).toBe(true);
+    expect(trailer.getHealth()).toBe(0);
+    trailer.dispose();
   });
 
   it('reverses charging 5-star cruisers on apology shockwave, pops close-range units, and blasts around secondary trailer origin', () => {
