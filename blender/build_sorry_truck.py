@@ -10,6 +10,7 @@ import math
 import os
 import tempfile
 from pathlib import Path
+import bmesh
 import bpy
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -301,11 +302,11 @@ def build_sorry_truck() -> None:
     mat_shades = make_mat("NeonGreenFrame", (0.20, 0.98, 0.06, 1.0), metallic=0.14, roughness=0.18)
     mat_lens = make_mat(
         "SunglassesLens",
-        (0.005, 0.032, 0.010, 1.0),
-        metallic=0.35,
-        roughness=0.06,
-        emission=(0.02, 0.34, 0.03, 1.0),
-        emission_strength=0.90,
+        (0.004, 0.026, 0.012, 1.0),
+        metallic=0.45,
+        roughness=0.04,
+        emission=(0.02, 0.30, 0.05, 1.0),
+        emission_strength=0.82,
     )
     mat_pupil = make_mat(
         "GlowingEyePupil",
@@ -662,21 +663,141 @@ def build_sorry_truck() -> None:
         ty = 0.62 + math.cos(ang) * 0.48
         add_cone(f"LowerFang_{i}", (tx, ty, 0.05), 0.068, 0.012, 0.22, mat_tooth, jaw_pivot, verts=8)
 
-    # --- 4. OVERSIZED NEON-GREEN WAYFARER SUNGLASSES (cleared forward of brow ridges, sealed frame corners!) ---
+    # --- 4. SCULPTED WAYFARER SUNGLASSES (swept flared corners, keyhole bridge, wrap-around cant, fierce glowing eyes) ---
     shades_root = add_empty("SunglassesRoot", (0.0, 2.58, 2.24), root)
-    add_box("ShadesBrowBar", (0.0, 0.04, 0.23), (2.48, 0.18, 0.16), mat_shades, shades_root, bevel=0.035)
-    add_box("ShadesBridge", (0.0, 0.05, 0.06), (0.36, 0.16, 0.18), mat_shades, shades_root, bevel=0.03)
-    for side, sx in (("L", -0.62), ("R", 0.62)):
-        add_box(f"FrameBot{side}", (sx, 0.04, -0.24), (1.12, 0.18, 0.15), mat_shades, shades_root, bevel=0.03)
-        add_box(f"FrameOut{side}", (sx + (-0.49 if side == "L" else 0.49), 0.03, -0.01), (0.18, 0.18, 0.62), mat_shades, shades_root, bevel=0.03)
-        add_box(f"FrameIn{side}", (sx + (0.45 if side == "L" else -0.45), 0.04, -0.01), (0.16, 0.17, 0.58), mat_shades, shades_root, bevel=0.03)
-        arm_x = -1.20 if side == "L" else 1.20
-        add_box(f"ShadesArm{side}", (arm_x, -0.84, 0.12), (0.12, 1.76, 0.16), mat_shades, shades_root, bevel=0.03)
-        add_cyl(f"ShadesHinge{side}", (arm_x, 0.02, 0.16), 0.045, 0.18, mat_chrome, shades_root, verts=10)
-        for rx in (-0.06, 0.06):
-            add_box(f"ShadesRivet{side}_{rx}", (arm_x + (-0.08 if side == "L" else 0.08) + rx * 0.1, 0.12, 0.22), (0.03, 0.03, 0.05), mat_chrome, shades_root, bevel=0.008)
-        add_box(f"SunglassesLens{side}", (sx, 0.05, -0.01), (0.86, 0.08, 0.46), mat_lens, shades_root, bevel=0.015)
-        add_sphere(f"GlowPupil{side}", (sx, 0.105, 0.00), (0.145, 0.035, 0.145), mat_pupil, shades_root, segs=14, rings=10)
+
+    def add_wayfarer_eye(side: str, sgn: float) -> None:
+        # Wrap slightly around the skull's curved brow & add iconic Wayfarer pantoscopic tilt
+        eye_x = sgn * 0.63
+        eye_y = -0.01
+        wrap_yaw = -sgn * 0.14
+        lens_rot = (0.06, 0.0, wrap_yaw)
+
+        # Build crisp trapezoidal Wayfarer rim perimeter (tapered bottom, flared upper outer corner)
+        # Coordinates in local eye frame centered near (eye_x, eye_y, 0.0)
+        bm_frame = bmesh.new()
+        outer_pts = [
+            (-sgn * 0.44, 0.28),   # inner top
+            (sgn * 0.56, 0.34),    # flared outer top wing corner
+            (sgn * 0.46, -0.25),   # tapered outer bottom
+            (-sgn * 0.40, -0.27),  # tapered inner bottom
+        ]
+        inner_pts = [
+            (-sgn * 0.33, 0.18),   # inner top opening
+            (sgn * 0.41, 0.22),    # outer top opening
+            (sgn * 0.34, -0.17),   # outer bottom opening
+            (-sgn * 0.31, -0.18),  # inner bottom opening
+        ]
+        depth_f = 0.095
+        depth_b = -0.095
+        f_out = [bm_frame.verts.new((px, depth_f, pz)) for px, pz in outer_pts]
+        b_out = [bm_frame.verts.new((px, depth_b, pz)) for px, pz in outer_pts]
+        f_in = [bm_frame.verts.new((px, depth_f, pz)) for px, pz in inner_pts]
+        b_in = [bm_frame.verts.new((px, depth_b, pz)) for px, pz in inner_pts]
+        for k in range(4):
+            kn = (k + 1) % 4
+            if sgn > 0:
+                bm_frame.faces.new((f_out[k], f_out[kn], f_in[kn], f_in[k]))
+                bm_frame.faces.new((b_in[k], b_in[kn], b_out[kn], b_out[k]))
+                bm_frame.faces.new((b_out[k], b_out[kn], f_out[kn], f_out[k]))
+                bm_frame.faces.new((f_in[k], f_in[kn], b_in[kn], b_in[k]))
+            else:
+                bm_frame.faces.new((f_in[k], f_in[kn], f_out[kn], f_out[k]))
+                bm_frame.faces.new((b_out[k], b_out[kn], b_in[kn], b_in[k]))
+                bm_frame.faces.new((f_out[k], f_out[kn], b_out[kn], b_out[k]))
+                bm_frame.faces.new((b_in[k], b_in[kn], f_in[kn], f_in[k]))
+        bmesh.ops.recalc_face_normals(bm_frame, faces=bm_frame.faces)
+        mesh_f = bpy.data.meshes.new(f"WayfarerRim{side}Mesh")
+        bm_frame.to_mesh(mesh_f)
+        bm_frame.free()
+        obj_f = bpy.data.objects.new(f"WayfarerRim{side}", mesh_f)
+        bpy.context.collection.objects.link(obj_f)
+        obj_f.location = (eye_x, eye_y, 0.0)
+        obj_f.rotation_euler = lens_rot
+        bev = obj_f.modifiers.new("Bevel", "BEVEL")
+        bev.width = 0.022
+        bev.segments = 2
+        bpy.ops.object.select_all(action="DESELECT")
+        obj_f.select_set(True)
+        bpy.context.view_layer.objects.active = obj_f
+        bpy.ops.object.modifier_apply(modifier=bev.name)
+        for p in obj_f.data.polygons:
+            p.use_smooth = True
+        normalize_uv_layer_name(obj_f)
+        obj_f.data.materials.append(mat_shades)
+        obj_f.parent = shades_root
+
+        # Iconic flared outer Wayfarer temple wing + recessed dark emerald trapezoidal lens
+        add_box(f"ShadesWing{side}", (eye_x + sgn * 0.56, eye_y - 0.05, 0.25), (0.20, 0.18, 0.16), mat_shades, shades_root, rot=(0.06, 0.0, wrap_yaw), bevel=0.028)
+        bm_lens = bmesh.new()
+        l_pts = [
+            (-sgn * 0.35, 0.20),
+            (sgn * 0.43, 0.24),
+            (sgn * 0.36, -0.19),
+            (-sgn * 0.33, -0.20),
+        ]
+        lf = [bm_lens.verts.new((px, 0.062, pz)) for px, pz in l_pts]
+        lb = [bm_lens.verts.new((px, -0.025, pz)) for px, pz in l_pts]
+        if sgn > 0:
+            bm_lens.faces.new(lf)
+            bm_lens.faces.new(list(reversed(lb)))
+            for k in range(4):
+                kn = (k + 1) % 4
+                bm_lens.faces.new((lf[k], lf[kn], lb[kn], lb[k]))
+        else:
+            bm_lens.faces.new(list(reversed(lf)))
+            bm_lens.faces.new(lb)
+            for k in range(4):
+                kn = (k + 1) % 4
+                bm_lens.faces.new((lb[k], lb[kn], lf[kn], lf[k]))
+        bmesh.ops.recalc_face_normals(bm_lens, faces=bm_lens.faces)
+        mesh_l = bpy.data.meshes.new(f"SunglassesLens{side}Mesh")
+        bm_lens.to_mesh(mesh_l)
+        bm_lens.free()
+        obj_l = bpy.data.objects.new(f"SunglassesLens{side}", mesh_l)
+        bpy.context.collection.objects.link(obj_l)
+        obj_l.location = (eye_x, eye_y, 0.0)
+        obj_l.rotation_euler = lens_rot
+        normalize_uv_layer_name(obj_l)
+        obj_l.data.materials.append(mat_lens)
+        obj_l.parent = shades_root
+
+        # Sleek tapered Wayfarer temple arm + chrome hinge barrel + twin horizontal front rivets
+        arm_x = eye_x + sgn * 0.62
+        add_box(f"ShadesArm{side}", (arm_x, -0.82, 0.19), (0.095, 1.56, 0.15), mat_shades, shades_root, rot=(-0.05, 0.0, -sgn * 0.04), bevel=0.022)
+        add_box(f"ShadesArmTip{side}", (arm_x - sgn * 0.04, -1.60, 0.12), (0.085, 0.24, 0.12), mat_shades, shades_root, rot=(-0.42, 0.0, -sgn * 0.08), bevel=0.02)
+        add_cyl(f"ShadesHinge{side}", (arm_x - sgn * 0.03, -0.02, 0.24), 0.042, 0.17, mat_chrome, shades_root, verts=10)
+        # Classic twin horizontal Wayfarer corner rivets on flared brow wing
+        for rx_off in (-0.045, 0.045):
+            add_cyl(
+                f"ShadesRivet{side}_{rx_off}",
+                (eye_x + sgn * 0.56 + rx_off, eye_y + 0.046, 0.275),
+                0.022,
+                0.025,
+                mat_chrome,
+                shades_root,
+                rot=(math.pi / 2, 0.0, wrap_yaw),
+                verts=8,
+            )
+
+        # Fierce slanted stylized glowing eye almond/wedge behind the emerald tint (replaces flat white dots)
+        add_sphere(
+            f"GlowPupil{side}",
+            (eye_x + sgn * 0.01, eye_y + 0.088, 0.02),
+            (0.19, 0.024, 0.085),
+            mat_pupil,
+            shades_root,
+            rot=(0.06, -sgn * 0.24, wrap_yaw),
+            segs=16,
+            rings=10,
+        )
+
+    # Sculpted curved keyhole nose bridge linking both canted Wayfarer rims
+    add_box("ShadesBridgeTop", (0.0, 0.04, 0.18), (0.48, 0.15, 0.12), mat_shades, shades_root, bevel=0.028)
+    add_box("ShadesBridgeArchL", (-0.19, 0.03, 0.09), (0.14, 0.14, 0.16), mat_shades, shades_root, rot=(0.0, -0.28, 0.0), bevel=0.024)
+    add_box("ShadesBridgeArchR", (0.19, 0.03, 0.09), (0.14, 0.14, 0.16), mat_shades, shades_root, rot=(0.0, 0.28, 0.0), bevel=0.024)
+    add_wayfarer_eye("L", -1.0)
+    add_wayfarer_eye("R", 1.0)
 
     # --- 5. PROGRESSIVE FACE DAMAGE NODES (toggled by SorryTruck based on health01!) ---
     dmg1 = add_empty("DamageStage1", (0.0, 0.0, 0.0), root)
@@ -693,22 +814,88 @@ def build_sorry_truck() -> None:
     add_box("Dmg2LensCrackA", (0.62, 2.68, 2.24), (0.76, 0.03, 0.03), mat_lens_crack, dmg2, rot=(0.0, 0.58, 0.0))
     add_box("Dmg2LensCrackB", (0.58, 2.68, 2.24), (0.52, 0.03, 0.025), mat_lens_crack, dmg2, rot=(0.0, -0.68, 0.0))
 
-    # --- 6. BLACK GORILLA-SKULL BANDANA & AMBER ROOF LIGHTS ---
-    add_sphere("BandanaDome", (0.0, 1.08, 2.74), (1.36, 1.38, 0.78), mat_bandana, root, segs=26, rings=16, box_uv=True)
-    add_textured_plane(
-        "BandanaEmblemPlane",
-        (0.0, 2.28, 3.24),
-        0.74,
-        0.60,
-        mat_bandana_emblem,
-        root,
-        rot=(math.pi / 2 - 0.78, 0.0, math.pi),
-    )
-    add_sphere("BandanaKnot", (0.0, -0.26, 2.94), (0.28, 0.24, 0.22), mat_bandana, root, box_uv=True)
-    add_cone("BandanaTailL", (-0.18, -0.45, 2.55), 0.14, 0.04, 0.78, mat_bandana, root, rot=(0.35, -0.22, 0.0))
-    add_cone("BandanaTailR", (0.18, -0.45, 2.55), 0.14, 0.04, 0.78, mat_bandana, root, rot=(0.35, 0.22, 0.0))
+    # --- 6. FITTED PAISLEY BIKER BANDANA, FOLDED CUFF, CONFORMED SKULL-WRENCH EMBLEM & AMBER ROOF LIGHTS ---
+    bd_cx, bd_cy, bd_cz = 0.0, 1.06, 2.66
+    bd_rx, bd_ry, bd_rz = 1.33, 1.35, 0.72
+    add_sphere("BandanaDome", (bd_cx, bd_cy, bd_cz), (bd_rx, bd_ry, bd_rz), mat_bandana, root, segs=32, rings=20, box_uv=True)
+
+    # Folded lower brow headband cuff wrapping snugly above the Wayfarer brow line
+    cuff = add_torus("BandanaCuff", (bd_cx, bd_cy, bd_cz - 0.09), 1.32, 0.115, mat_bandana, root, rot=(0.08, 0.0, 0.0), maj_segs=32, min_segs=10)
+    cuff.scale = (1.01, 1.02, 1.24)
+    bpy.ops.object.select_all(action="DESELECT")
+    cuff.select_set(True)
+    bpy.context.view_layer.objects.active = cuff
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    ensure_box_uvs(cuff)
+
+    # Subtle fabric tension folds sweeping back toward the rear knot
+    for side, sgn in (("L", -1.0), ("R", 1.0)):
+        add_torus(
+            f"BandanaFold_{side}",
+            (sgn * 0.56, bd_cy - 0.08, bd_cz + 0.10),
+            0.98,
+            0.048,
+            mat_bandana,
+            root,
+            rot=(0.18, sgn * 0.36, 0.0),
+            maj_segs=24,
+            min_segs=8,
+        )
+        ensure_box_uvs(bpy.data.objects[f"BandanaFold_{side}"])
+
+    # Curved bmesh patch conformed directly onto the front forehead curvature of BandanaDome (zero floating edge!)
+    bm_em = bmesh.new()
+    uv_layer = bm_em.loops.layers.uv.new("UVMap")
+    segs_u, segs_v = 12, 10
+    half_theta = 0.42
+    phi_min, phi_max = 0.30, 1.04
+    em_off = 0.026
+    grid = []
+    for iv in range(segs_v + 1):
+        v = iv / segs_v
+        phi = phi_min + v * (phi_max - phi_min)
+        row = []
+        for iu in range(segs_u + 1):
+            u = iu / segs_u
+            # u=0 on viewer's left (+X), u=1 on viewer's right (-X) facing +Y front
+            theta = half_theta - u * (2.0 * half_theta)
+            px = bd_cx + (bd_rx + em_off) * math.sin(theta) * math.cos(phi)
+            py = bd_cy + (bd_ry + em_off) * math.cos(theta) * math.cos(phi)
+            pz = bd_cz + (bd_rz + em_off) * math.sin(phi)
+            row.append((bm_em.verts.new((px, py, pz)), u, v))
+        grid.append(row)
+    for iv in range(segs_v):
+        for iu in range(segs_u):
+            v00, u00, w00 = grid[iv][iu]
+            v10, u10, w10 = grid[iv][iu + 1]
+            v11, u11, w11 = grid[iv + 1][iu + 1]
+            v01, u01, w01 = grid[iv + 1][iu]
+            f = bm_em.faces.new((v00, v10, v11, v01))
+            f.smooth = True
+            for loop, (lu, lv) in zip(f.loops, ((u00, w00), (u10, w10), (u11, w11), (u01, w01))):
+                loop[uv_layer].uv = (lu, lv)
+    mesh_em = bpy.data.meshes.new("BandanaEmblemPatchMesh")
+    bm_em.to_mesh(mesh_em)
+    bm_em.free()
+    obj_em = bpy.data.objects.new("BandanaEmblemPatch", mesh_em)
+    bpy.context.collection.objects.link(obj_em)
+    obj_em.data.materials.append(mat_bandana_emblem)
+    obj_em.parent = root
+
+    # Fuller pinched multi-lobe rear knot & tapered cloth ribbon tails (clear of CabVisorTop)
+    add_sphere("BandanaKnotCenter", (0.0, -0.27, 2.86), (0.24, 0.22, 0.20), mat_bandana, root, box_uv=True)
+    add_sphere("BandanaKnotL", (-0.19, -0.32, 2.87), (0.16, 0.14, 0.15), mat_bandana, root, rot=(0.0, 0.35, 0.22), box_uv=True)
+    add_sphere("BandanaKnotR", (0.19, -0.32, 2.87), (0.16, 0.14, 0.15), mat_bandana, root, rot=(0.0, -0.35, -0.22), box_uv=True)
+    add_box("BandanaTailL", (-0.21, -0.50, 2.50), (0.24, 0.06, 0.72), mat_bandana, root, rot=(0.44, -0.22, -0.18), bevel=0.025, box_uv=True)
+    add_box("BandanaTailR", (0.21, -0.50, 2.50), (0.24, 0.06, 0.72), mat_bandana, root, rot=(0.44, 0.22, 0.18), bevel=0.025, box_uv=True)
+
+    # Flush-mounted amber clearance lamps curving cleanly across the reshaped bandanna crown
     for i, ax in enumerate((-0.72, -0.36, 0.0, 0.36, 0.72)):
-        add_box(f"AmberRoof_{i}", (ax, 1.65, 3.42), (0.14, 0.12, 0.10), mat_amber, root, bevel=0.02)
+        ay = 1.62
+        nx = ax / bd_rx
+        ny = (ay - bd_cy) / bd_ry
+        dome_z = bd_cz + bd_rz * math.sqrt(max(0.05, 1.0 - nx * nx - ny * ny))
+        add_box(f"AmberRoof_{i}", (ax, ay, dome_z + 0.02), (0.14, 0.12, 0.10), mat_amber, root, bevel=0.02)
 
     # --- 7. WHEELS (Front steering pivots WheelPivotFL/FR wrapping X-rolling WheelFL/FR + 4 rear wheels!) ---
     for side, sx in (("FL", -1.16), ("FR", 1.16)):

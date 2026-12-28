@@ -194,6 +194,17 @@ async function bootstrap(): Promise<void> {
   let airborneTimer = 0;
   let activeSlowMoScale = 1.0;
   let lastDriftRoll = 0;
+  // Rolling frame-time stats declared before closures & initial graphics-quality apply (prevents TDZ on ultra boot)
+  const frameSamples = new Float32Array(120);
+  let frameSampleIdx = 0;
+  let frameSampleCount = 0;
+  let frameIndex = 0;
+  let qualityGraceFrames = 0;
+  let prevPhaseForFacecam = 'title';
+  let lastMainDrawCalls = 0;
+  let lastFacecamDrawCalls = 0;
+  let lastTotalDrawCalls = 0;
+  let lastTriangles = 0;
   const isTouchDevice =
     window.matchMedia('(pointer: coarse)').matches ||
     'ontouchstart' in window ||
@@ -432,9 +443,6 @@ async function bootstrap(): Promise<void> {
     harborWater.setGraphicsQuality(quality);
   };
   hud.setGraphicsQuality(activeGraphicsQuality);
-  if (activeGraphicsQuality !== 'classic') {
-    applyGraphicsQuality(activeGraphicsQuality);
-  }
   const handleToggleMute = (): boolean => {
     const muted = audio.toggleMute();
     hud.setMuted(muted);
@@ -478,6 +486,10 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  if (activeGraphicsQuality !== 'classic') {
+    applyGraphicsQuality(activeGraphicsQuality);
+  }
+
   const recordMissionEvent = (eventType: MissionEventType, amount = 1) => {
     const mc = missions.recordEvent(eventType, amount);
     if (!mc) return;
@@ -494,18 +506,6 @@ async function bootstrap(): Promise<void> {
       '#facc15',
     );
   };
-
-  // Rolling frame-time stats for automated soak/performance audits
-  const frameSamples = new Float32Array(120);
-  let frameSampleIdx = 0;
-  let frameSampleCount = 0;
-  let frameIndex = 0;
-  let qualityGraceFrames = 0;
-  let prevPhaseForFacecam = 'title';
-  let lastMainDrawCalls = 0;
-  let lastFacecamDrawCalls = 0;
-  let lastTotalDrawCalls = 0;
-  let lastTriangles = 0;
 
   const activatePowerup = (type: PowerupType) => {
     const def = powerupManager.activate(type);
