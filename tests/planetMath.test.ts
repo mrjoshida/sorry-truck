@@ -5,9 +5,14 @@ import {
   greatCircleDistance,
   localRadarCoords,
   parallelTransportForward,
+  parallelTransportForwardInto,
   surfaceBasis,
   surfacePoint,
+  surfaceTransformMatrix,
   tangentSteer,
+  writeSurfacePoint,
+  writeSurfaceQuaternion,
+  writeSurfaceTransform,
 } from '../src/world/PlanetMath';
 
 describe('PlanetMath (Small Earth R=110m)', () => {
@@ -76,5 +81,30 @@ describe('PlanetMath (Small Earth R=110m)', () => {
     expect(pt).not.toBeNull();
     expect(pt!.x).toBeCloseTo(0, 1);
     expect(pt!.y).toBeGreaterThan(0.4);
+  });
+
+  it('zero-allocation helpers match allocating PlanetMath helpers including in-place transport', () => {
+    const outPos = new THREE.Vector3();
+    const outQuat = new THREE.Quaternion();
+    const expectedPos = surfacePoint(0.28, -1.14, 1.5);
+    writeSurfacePoint(0.28, -1.14, 1.5, outPos);
+    expect(outPos.distanceTo(expectedPos)).toBeLessThan(1e-6);
+
+    const up = outPos.clone().normalize();
+    const fwdInPlace = new THREE.Vector3(0.4, 0.9, -0.2);
+    const expectedFwd = parallelTransportForward(fwdInPlace, up);
+    parallelTransportForwardInto(fwdInPlace, up, fwdInPlace);
+    expect(fwdInPlace.distanceTo(expectedFwd)).toBeLessThan(1e-6);
+
+    const basis = surfaceBasis(outPos, fwdInPlace);
+    writeSurfaceQuaternion(outPos, fwdInPlace, outQuat);
+    expect(Math.abs(outQuat.dot(basis.quaternion))).toBeCloseTo(1, 5);
+
+    const m = surfaceTransformMatrix(0.18, 0.72, 0.65, 0.4);
+    const mPos = new THREE.Vector3().setFromMatrixPosition(m);
+    const mQuat = new THREE.Quaternion().setFromRotationMatrix(m);
+    writeSurfaceTransform(0.18, 0.72, 0.65, 0.4, outPos, outQuat);
+    expect(outPos.distanceTo(mPos)).toBeLessThan(1e-5);
+    expect(Math.abs(outQuat.dot(mQuat))).toBeCloseTo(1, 5);
   });
 });

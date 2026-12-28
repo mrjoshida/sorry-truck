@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { versionedAssetUrl } from '../core/BuildVersion';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { PLANET_RADIUS, parallelTransportForward, surfaceBasis, surfacePoint, surfaceTransformMatrix } from '../world/PlanetMath';
+import { PLANET_RADIUS, parallelTransportForwardInto, writeSurfaceQuaternion, writeSurfaceTransform } from '../world/PlanetMath';
 import { getScenicBeltwayNormals, getScenicBeltwayPoint } from '../world/RoadNetwork';
 import type { ParticleSystem } from '../render/ParticleSystem';
 
@@ -640,11 +640,11 @@ export class CivilianTraffic {
   private readonly _up = new THREE.Vector3();
   private readonly _away = new THREE.Vector3();
   private readonly _sparkPos = new THREE.Vector3();
-  private readonly _mat = new THREE.Matrix4();
   private readonly _scenicP0 = new THREE.Vector3();
   private readonly _scenicP1 = new THREE.Vector3();
   private readonly _scenicFwd = new THREE.Vector3();
   private readonly _scenicRight = new THREE.Vector3();
+  private readonly _hits: TrafficHit[] = [];
 
   constructor(scene: THREE.Scene, sharedKit?: SharedVehicleKit) {
     this.kit = sharedKit ?? createSharedVehicleKit();
@@ -749,7 +749,8 @@ export class CivilianTraffic {
     truckVel: THREE.Vector3,
     particles: ParticleSystem,
   ): TrafficHit[] {
-    const hits: TrafficHit[] = [];
+    const hits = this._hits;
+    hits.length = 0;
     const truckSpeed = truckVel.length();
 
     for (const c of this.cars) {
@@ -857,10 +858,8 @@ export class CivilianTraffic {
       const lat = c.offset;
       const lon = c.angle;
       const heading = c.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-      this._mat.copy(surfaceTransformMatrix(lat, lon, heading, 0));
-      c.pos.copy(surfacePoint(lat, lon, 0));
-      c.mesh.position.setFromMatrixPosition(this._mat);
-      c.mesh.quaternion.setFromRotationMatrix(this._mat);
+      writeSurfaceTransform(lat, lon, heading, 0, c.pos, c.mesh.quaternion);
+      c.mesh.position.copy(c.pos);
       return;
     }
 
@@ -884,10 +883,9 @@ export class CivilianTraffic {
       .normalize()
       .multiplyScalar(PLANET_RADIUS);
 
-    const up = this._up.copy(c.pos).normalize();
-    const fwd = parallelTransportForward(this._scenicFwd, up);
-    const basis = surfaceBasis(c.pos, fwd);
+    this._up.copy(c.pos).normalize();
+    parallelTransportForwardInto(this._scenicFwd, this._up, this._scenicFwd);
     c.mesh.position.copy(c.pos);
-    c.mesh.quaternion.copy(basis.quaternion);
+    writeSurfaceQuaternion(c.pos, this._scenicFwd, c.mesh.quaternion);
   }
 }

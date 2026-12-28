@@ -2,7 +2,12 @@ import { SMALL_EARTH_CIRCUMFERENCE_M, type GameSnapshot } from '../core/GameStat
 import { evaluateRunBadges } from '../core/Achievements';
 import { fetchLeaderboard, submitScore, type LeaderboardScore } from '../api/leaderboardClient';
 import { canNativeShareTicket, type TicketSaveResult } from './TicketPostcard';
-import { shareOrSaveHighlightGif } from '../render/HighlightGifExporter';
+import {
+  canNativeShareHighlightGif,
+  shareOrSaveHighlightGif,
+} from '../render/HighlightGifExporter';
+
+export type ReplayUiState = 'idle' | 'loading' | 'ready' | 'unavailable';
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -124,6 +129,8 @@ export class LeaderboardModal {
   private replayGifUrl: string | null = null;
   private replayGifBlob: Blob | null = null;
   private replayGifLabel = 'HIGHWAY MAYHEM';
+  private replayState: ReplayUiState = 'idle';
+  private saveGifResetTimer: number | null = null;
   private lastSnapshot: GameSnapshot | null = null;
   private lastBestScore = 0;
   private lastIsNewPb = false;
@@ -151,26 +158,38 @@ export class LeaderboardModal {
     const defaultSaveLabel = canNativeShareTicket() ? 'SHARE TICKET' : 'SAVE TICKET';
     this.saveTicketBtn.textContent = defaultSaveLabel;
     if (this.saveGifBtn) {
-      const defaultGifLabel = canNativeShareTicket() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
-      this.saveGifBtn.textContent = defaultGifLabel;
+      const getDefaultGifLabel = () =>
+        canNativeShareHighlightGif() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
+      this.saveGifBtn.textContent = getDefaultGifLabel();
       this.saveGifBtn.addEventListener('click', async () => {
         if (!this.replayGifBlob || !this.saveGifBtn) return;
+        const activeBlob = this.replayGifBlob;
+        const defaultGifLabel = getDefaultGifLabel();
+        if (this.saveGifResetTimer !== null) {
+          window.clearTimeout(this.saveGifResetTimer);
+          this.saveGifResetTimer = null;
+        }
         this.saveGifBtn.disabled = true;
-        this.saveGifBtn.textContent = canNativeShareTicket() ? 'SHARING...' : 'SAVING...';
-        const res = await shareOrSaveHighlightGif(this.replayGifBlob, this.replayGifLabel);
+        this.saveGifBtn.textContent = canNativeShareHighlightGif() ? 'SHARING...' : 'SAVING...';
+        const res = await shareOrSaveHighlightGif(activeBlob, this.replayGifLabel);
+        if (!this.saveGifBtn || this.replayGifBlob !== activeBlob) return;
+        if (res === 'cancelled') {
+          this.saveGifBtn.textContent = defaultGifLabel;
+          this.saveGifBtn.disabled = !this.replayGifBlob;
+          return;
+        }
         this.saveGifBtn.textContent =
           res === 'shared'
             ? 'SHARED!'
             : res === 'saved'
               ? 'SAVED!'
-              : res === 'cancelled'
-                ? defaultGifLabel
-                : 'RETRY';
-        window.setTimeout(() => {
+              : 'SAVE FAILED · RETRY';
+        this.saveGifResetTimer = window.setTimeout(() => {
+          this.saveGifResetTimer = null;
           if (!this.saveGifBtn) return;
-          this.saveGifBtn.textContent = defaultGifLabel;
+          this.saveGifBtn.textContent = getDefaultGifLabel();
           this.saveGifBtn.disabled = !this.replayGifBlob;
-        }, 1400);
+        }, res === 'failed' ? 1800 : 1400);
       });
     }
 
@@ -358,7 +377,15 @@ export class LeaderboardModal {
     return this.infoDialog.open;
   }
 
+  private clearSaveGifTimer(): void {
+    if (this.saveGifResetTimer !== null) {
+      window.clearTimeout(this.saveGifResetTimer);
+      this.saveGifResetTimer = null;
+    }
+  }
+
   private revokeReplayUrl(): void {
+    this.clearSaveGifTimer();
     if (this.replayGifUrl) {
       URL.revokeObjectURL(this.replayGifUrl);
       this.replayGifUrl = null;
@@ -366,8 +393,13 @@ export class LeaderboardModal {
     this.replayGifBlob = null;
   }
 
+  getReplayState(): ReplayUiState {
+    return this.replayState;
+  }
+
   setReplayLoading(): void {
     this.revokeReplayUrl();
+    this.replayState = 'loading';
     if (this.replayGifEl) {
       this.replayGifEl.removeAttribute('src');
       this.replayGifEl.classList.add('hidden');
@@ -380,12 +412,20 @@ export class LeaderboardModal {
       this.replayLabelEl.textContent = 'PROCESSING TAPE...';
     }
     if (this.saveGifBtn) {
+      this.saveGifBtn.textContent = canNativeShareHighlightGif() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
       this.saveGifBtn.disabled = true;
     }
   }
 
+  setReplayProgress(doneFrames: number, totalFrames: number): void {
+    if (this.replayState !== 'loading' || !this.replayLoadingEl || totalFrames <= 0) return;
+    const pct = Math.max(0, Math.min(100, Math.round((doneFrames / totalFrames) * 100)));
+    this.replayLoadingEl.textContent = `DEVELOPING REPLAY... ${pct}%`;
+  }
+
   setReplayGif(blob: Blob, label: string): void {
     this.revokeReplayUrl();
+    this.replayState = 'ready';
     this.replayGifBlob = blob;
     this.replayGifLabel = label || 'HIGHWAY MAYHEM';
     const url = URL.createObjectURL(blob);
@@ -402,12 +442,13 @@ export class LeaderboardModal {
     }
     if (this.saveGifBtn) {
       this.saveGifBtn.disabled = false;
-      this.saveGifBtn.textContent = canNativeShareTicket() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
+      this.saveGifBtn.textContent = canNativeShareHighlightGif() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
     }
   }
 
   setReplayUnavailable(message = 'NO TAPE CAPTURED'): void {
     this.revokeReplayUrl();
+    this.replayState = 'unavailable';
     if (this.replayGifEl) {
       this.replayGifEl.removeAttribute('src');
       this.replayGifEl.classList.add('hidden');
@@ -420,17 +461,28 @@ export class LeaderboardModal {
       this.replayLabelEl.textContent = 'NO SIGNAL';
     }
     if (this.saveGifBtn) {
+      this.saveGifBtn.textContent = canNativeShareHighlightGif() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
       this.saveGifBtn.disabled = true;
     }
   }
 
   clearReplay(): void {
     this.revokeReplayUrl();
+    this.replayState = 'idle';
+    this.replayGifLabel = 'HIGHWAY MAYHEM';
     if (this.replayGifEl) {
       this.replayGifEl.removeAttribute('src');
       this.replayGifEl.classList.add('hidden');
     }
+    if (this.replayLoadingEl) {
+      this.replayLoadingEl.textContent = 'DEVELOPING REPLAY...';
+      this.replayLoadingEl.classList.remove('hidden');
+    }
+    if (this.replayLabelEl) {
+      this.replayLabelEl.textContent = 'HIGHWAY MAYHEM';
+    }
     if (this.saveGifBtn) {
+      this.saveGifBtn.textContent = canNativeShareHighlightGif() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
       this.saveGifBtn.disabled = true;
     }
   }

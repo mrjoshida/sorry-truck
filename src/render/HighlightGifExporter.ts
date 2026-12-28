@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { GIFEncoder, applyPalette, quantize } from 'gifenc';
+import { GIFEncoder, applyPalette, quantize, type GIFEncoderInstance } from 'gifenc';
 import type { HighlightClip } from '../core/HighlightRecorder';
-import { parallelTransportForward } from '../world/PlanetMath';
+import { parallelTransportForwardInto } from '../world/PlanetMath';
 import type { SorryTruck } from '../entities/SorryTruck';
 import type { PoliceDirector } from '../entities/PoliceDirector';
 import type { NewsChopper } from '../entities/NewsChopper';
@@ -11,12 +11,22 @@ export const REPLAY_GIF_HEIGHT = 216;
 export const REPLAY_GIF_DELAY_MS = 85;
 const REPLAY_MAX_COLORS = 128;
 const REPLAY_BASE_FOV = 48;
+const GIF_PIXEL_COUNT = REPLAY_GIF_WIDTH * REPLAY_GIF_HEIGHT;
+const GIF_RGBA_BYTES = GIF_PIXEL_COUNT * 4;
+const GIF_INITIAL_CAPACITY = 256 * 1024;
+const DOWNLOAD_REVOKE_DELAY_MS = 15_000;
 
 export interface DitherSkipRect {
   x: number;
   y: number;
   w: number;
   h: number;
+}
+
+interface HudSprite {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
 }
 
 // Precomputed 4x4 ordered Bayer threshold matrix normalized to [-0.5, +0.5).
@@ -26,6 +36,62 @@ const BAYER_4X4_NORM = new Float32Array([
   3, 11, 1, 9,
   15, 7, 13, 5,
 ].map((v) => (v + 0.5) / 16 - 0.5));
+
+// Precomputed sRGB LUT for converting UnsignedByteType linear render-target readback pixels.
+const LINEAR_TO_SRGB_LUT = new Uint8Array(256);
+for (let i = 0; i < 256; i++) {
+  const lin = Math.min(1, (i / 255) * 1.12);
+  LINEAR_TO_SRGB_LUT[i] = Math.round(Math.pow(lin, 1 / 2.2) * 255);
+}
+
+// Precomputed radial vignette alpha (matches Canvas radialGradient toward rgba(5,8,14,0.42)).
+const VIGNETTE_ALPHA = new Float32Array(GIF_PIXEL_COUNT);
+// Precomputed normalized premultiplied screen-blend weights for the warm radial impact flash.
+const FLASH_WEIGHTS = new Float32Array(GIF_PIXEL_COUNT * 3);
+{
+  const w = REPLAY_GIF_WIDTH;
+  const h = REPLAY_GIF_HEIGHT;
+  const vigCx = w * 0.5;
+  const vigCy = h * 0.5;
+  const vigR0 = h * 0.34;
+  const vigSpan = Math.max(1, w * 0.62 - vigR0);
+
+  const flCx = w * 0.5;
+  const flCy = h * 0.46;
+  const flR0 = h * 0.05;
+  const flSpan = Math.max(1, w * 0.58 - flR0);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      const vt = Math.max(0, Math.min(1, (Math.hypot(x - vigCx, y - vigCy) - vigR0) / vigSpan));
+      VIGNETTE_ALPHA[p] = vt * 0.42;
+
+      const ft = Math.max(0, Math.min(1, (Math.hypot(x - flCx, y - flCy) - flR0) / flSpan));
+      let fr = 0;
+      let fg = 0;
+      let fb = 0;
+      let fa = 0;
+      if (ft <= 0.55) {
+        const s = ft / 0.55;
+        fr = 255;
+        fg = 224 + (138 - 224) * s;
+        fb = 150 + (61 - 150) * s;
+        fa = 0.42 + (0.22 - 0.42) * s;
+      } else {
+        const s = (ft - 0.55) / 0.45;
+        fr = 255;
+        fg = 138 + (96 - 138) * s;
+        fb = 61 + (36 - 61) * s;
+        fa = 0.22 * (1 - s);
+      }
+      const p3 = p * 3;
+      FLASH_WEIGHTS[p3] = (fr / 255) * fa;
+      FLASH_WEIGHTS[p3 + 1] = (fg / 255) * fa;
+      FLASH_WEIGHTS[p3 + 2] = (fb / 255) * fa;
+    }
+  }
+}
 
 function isInsideSkipRect(
   x: number,
@@ -70,28 +136,42 @@ export function applyOrderedBayerDither(
   }
 }
 
-// Precomputed sRGB LUT for converting UnsignedByteType linear render-target readback pixels.
-const LINEAR_TO_SRGB_LUT = new Uint8Array(256);
-for (let i = 0; i < 256; i++) {
-  const lin = Math.min(1, (i / 255) * 1.12);
-  LINEAR_TO_SRGB_LUT[i] = Math.round(Math.pow(lin, 1 / 2.2) * 255);
-}
-
+// Reusable module-level buffers & scratch vectors (zero per-run or per-frame heap churn).
 let sharedRT: THREE.WebGLRenderTarget | null = null;
 let sharedPixels: Uint8Array | null = null;
-let sharedCanvas: HTMLCanvasElement | null = null;
-let sharedCtx: CanvasRenderingContext2D | null = null;
-let sharedImageData: ImageData | null = null;
+let sharedFrameRgba: Uint8ClampedArray | null = null;
 let sharedCam: THREE.PerspectiveCamera | null = null;
+let sharedGifEncoder: GIFEncoderInstance | null = null;
+let sharedHudCanvas: HTMLCanvasElement | null = null;
+let sharedHudCtx: CanvasRenderingContext2D | null = null;
+let cachedRecOn: HudSprite | null = null;
+let cachedRecOff: HudSprite | null = null;
+let cachedChyronLabel: string | null = null;
+let cachedChyronSprite: HudSprite | null = null;
+let cachedCashText: string | null = null;
+let cachedCashWidth = 66;
+let cachedCashSprite: HudSprite | null = null;
+let activeExportId = 0;
 
-function ensureScratchResources(): {
+const _prevViewport = new THREE.Vector4();
+const _tmpPos = new THREE.Vector3();
+const _tmpFwd = new THREE.Vector3();
+const _tmpUp = new THREE.Vector3();
+const _tmpRight = new THREE.Vector3();
+const _tmpCamUp = new THREE.Vector3();
+const _tmpCamPos = new THREE.Vector3();
+const _tmpLook = new THREE.Vector3();
+
+interface ScratchResources {
   rt: THREE.WebGLRenderTarget;
   pixels: Uint8Array;
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
-  imageData: ImageData;
+  frameRgba: Uint8ClampedArray;
   cam: THREE.PerspectiveCamera;
-} | null {
+  gif: GIFEncoderInstance;
+  hudCtx: CanvasRenderingContext2D;
+}
+
+function ensureScratchResources(): ScratchResources | null {
   if (typeof document === 'undefined') return null;
 
   if (!sharedRT) {
@@ -104,131 +184,182 @@ function ensureScratchResources(): {
     });
   }
   if (!sharedPixels) {
-    sharedPixels = new Uint8Array(REPLAY_GIF_WIDTH * REPLAY_GIF_HEIGHT * 4);
+    sharedPixels = new Uint8Array(GIF_RGBA_BYTES);
   }
-  if (!sharedCanvas) {
-    sharedCanvas = document.createElement('canvas');
-    sharedCanvas.width = REPLAY_GIF_WIDTH;
-    sharedCanvas.height = REPLAY_GIF_HEIGHT;
-  }
-  if (!sharedCtx) {
-    sharedCtx = sharedCanvas.getContext('2d', { willReadFrequently: true });
-    if (!sharedCtx) return null;
-  }
-  if (!sharedImageData) {
-    sharedImageData = sharedCtx.createImageData(REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT);
+  if (!sharedFrameRgba) {
+    sharedFrameRgba = new Uint8ClampedArray(GIF_RGBA_BYTES);
   }
   if (!sharedCam) {
-    sharedCam = new THREE.PerspectiveCamera(48, REPLAY_GIF_WIDTH / REPLAY_GIF_HEIGHT, 0.25, 650);
+    sharedCam = new THREE.PerspectiveCamera(
+      REPLAY_BASE_FOV,
+      REPLAY_GIF_WIDTH / REPLAY_GIF_HEIGHT,
+      0.25,
+      650,
+    );
     sharedCam.layers.enable(0);
     sharedCam.layers.enable(1);
+  }
+  if (!sharedGifEncoder) {
+    sharedGifEncoder = GIFEncoder({ initialCapacity: GIF_INITIAL_CAPACITY });
+  }
+  if (!sharedHudCanvas) {
+    sharedHudCanvas = document.createElement('canvas');
+    sharedHudCanvas.width = REPLAY_GIF_WIDTH;
+    sharedHudCanvas.height = 28;
+  }
+  if (!sharedHudCtx) {
+    sharedHudCtx = sharedHudCanvas.getContext('2d', { willReadFrequently: true });
+    if (!sharedHudCtx) return null;
   }
 
   return {
     rt: sharedRT,
     pixels: sharedPixels,
-    canvas: sharedCanvas,
-    ctx: sharedCtx,
-    imageData: sharedImageData,
+    frameRgba: sharedFrameRgba,
     cam: sharedCam,
+    gif: sharedGifEncoder,
+    hudCtx: sharedHudCtx,
   };
 }
 
-function stampBroadcastOverlay(
-  ctx: CanvasRenderingContext2D,
-  frameIdx: number,
-  label: string,
-  dollarsOwed: number,
-  impactFlash = 0,
-): DitherSkipRect[] {
-  const w = REPLAY_GIF_WIDTH;
-  const h = REPLAY_GIF_HEIGHT;
-
-  // Warm radial impact-flash glow underneath crisp HUD chrome so text stays high-contrast
-  const flash = Number.isFinite(impactFlash) ? Math.max(0, Math.min(1, impactFlash)) : 0;
-  if (flash > 0.02) {
-    const prevOp = ctx.globalCompositeOperation;
-    ctx.globalCompositeOperation = 'screen';
-    const flashGrad = ctx.createRadialGradient(
-      w * 0.5,
-      h * 0.46,
-      h * 0.05,
-      w * 0.5,
-      h * 0.46,
-      w * 0.58,
-    );
-    flashGrad.addColorStop(0, `rgba(255, 224, 150, ${(flash * 0.42).toFixed(3)})`);
-    flashGrad.addColorStop(0.55, `rgba(255, 138, 61, ${(flash * 0.22).toFixed(3)})`);
-    flashGrad.addColorStop(1, 'rgba(255, 96, 36, 0)');
-    ctx.fillStyle = flashGrad;
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = prevOp;
-  }
-
-  // Subtle scanline/vignette edge framing for authentic CH.04 dash/helicam vibe
-  const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, h * 0.34, w * 0.5, h * 0.5, w * 0.62);
-  vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(5,8,14,0.42)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, w, h);
-
-  // Top-left CH.04 REPLAY badge with blinking red REC dot
+function rasterizeRecSprite(ctx: CanvasRenderingContext2D, dotOn: boolean): HudSprite {
+  const w = 118;
+  const h = 26;
+  ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = 'rgba(10, 14, 20, 0.86)';
-  ctx.fillRect(8, 8, 114, 22);
+  ctx.fillRect(1, 1, 114, 22);
   ctx.strokeStyle = '#f7f3e3';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(8, 8, 114, 22);
-
-  if (frameIdx % 4 < 2) {
+  ctx.strokeRect(1, 1, 114, 22);
+  if (dotOn) {
     ctx.fillStyle = '#ff2a3c';
     ctx.beginPath();
-    ctx.arc(20, 19, 4.5, 0, Math.PI * 2);
+    ctx.arc(13, 12, 4.5, 0, Math.PI * 2);
     ctx.fill();
   }
-
   ctx.fillStyle = '#f7f3e3';
   ctx.font = 'bold 11px "Space Mono", Menlo, monospace';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('CH.04 REPLAY', 30, 19.5);
+  ctx.fillText('CH.04 REPLAY', 23, 12.5);
+  return {
+    width: w,
+    height: h,
+    data: ctx.getImageData(0, 0, w, h).data,
+  };
+}
 
-  // Top-right cash owed counter
-  const cashText = `$${Math.max(0, Math.round(dollarsOwed)).toLocaleString()}`;
-  ctx.font = 'bold 11px "Space Mono", Menlo, monospace';
-  const cashW = Math.min(130, Math.max(66, ctx.measureText(cashText).width + 14));
-  ctx.fillStyle = 'rgba(10, 14, 20, 0.86)';
-  ctx.fillRect(w - cashW - 8, 8, cashW, 22);
-  ctx.strokeStyle = '#4ade80';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(w - cashW - 8, 8, cashW, 22);
-  ctx.fillStyle = '#4ade80';
-  ctx.textAlign = 'right';
-  ctx.fillText(cashText, w - 14, 19.5);
+function getRecSprite(ctx: CanvasRenderingContext2D, dotOn: boolean): HudSprite {
+  if (dotOn) {
+    if (!cachedRecOn) cachedRecOn = rasterizeRecSprite(ctx, true);
+    return cachedRecOn;
+  }
+  if (!cachedRecOff) cachedRecOff = rasterizeRecSprite(ctx, false);
+  return cachedRecOff;
+}
 
-  // Bottom broadcast chyron bar
+function getChyronSprite(ctx: CanvasRenderingContext2D, rawLabel: string): HudSprite {
+  const safeLabel = (rawLabel || 'HIGHWAY MAYHEM').slice(0, 28).toUpperCase();
+  if (cachedChyronSprite && cachedChyronLabel === safeLabel) {
+    return cachedChyronSprite;
+  }
+  const w = REPLAY_GIF_WIDTH;
+  const h = 28;
+  ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = 'rgba(10, 14, 20, 0.88)';
-  ctx.fillRect(0, h - 28, w, 28);
+  ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = '#d91e26';
-  ctx.fillRect(0, h - 28, 6, 28);
+  ctx.fillRect(0, 0, 6, h);
   ctx.fillStyle = '#facc15';
-  ctx.fillRect(0, h - 28, w, 2);
-
-  const safeLabel = (label || 'HIGHWAY MAYHEM').slice(0, 28).toUpperCase();
+  ctx.fillRect(0, 0, w, 2);
   ctx.fillStyle = '#facc15';
   ctx.font = 'bold 12px "Bungee", "Arial Black", Impact, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(safeLabel, 13, h - 13);
-
+  ctx.textBaseline = 'middle';
+  ctx.fillText(safeLabel, 13, 15);
   ctx.fillStyle = '#f7f3e3';
   ctx.font = 'bold 10px "Space Mono", Menlo, monospace';
   ctx.textAlign = 'right';
-  ctx.fillText("I'M SORRRY!", w - 10, h - 13);
+  ctx.fillText("I'M SORRRY!", w - 10, 15);
+  cachedChyronLabel = safeLabel;
+  cachedChyronSprite = {
+    width: w,
+    height: h,
+    data: ctx.getImageData(0, 0, w, h).data,
+  };
+  return cachedChyronSprite;
+}
 
-  return [
-    { x: 7, y: 7, w: 117, h: 25 },
-    { x: Math.floor(w - cashW - 9), y: 7, w: Math.ceil(cashW + 3), h: 25 },
-    { x: 0, y: h - 28, w, h: 28 },
-  ];
+function getCashSprite(
+  ctx: CanvasRenderingContext2D,
+  dollarsOwed: number,
+): { sprite: HudSprite; cashW: number } {
+  const cashText = `$${Math.max(0, Math.round(dollarsOwed)).toLocaleString()}`;
+  if (cachedCashSprite && cachedCashText === cashText) {
+    return { sprite: cachedCashSprite, cashW: cachedCashWidth };
+  }
+  ctx.font = 'bold 11px "Space Mono", Menlo, monospace';
+  const cashW = Math.min(130, Math.max(66, Math.ceil(ctx.measureText(cashText).width + 14)));
+  const spriteW = cashW + 4;
+  const spriteH = 26;
+  ctx.clearRect(0, 0, spriteW, spriteH);
+  ctx.fillStyle = 'rgba(10, 14, 20, 0.86)';
+  ctx.fillRect(1, 1, cashW, 22);
+  ctx.strokeStyle = '#4ade80';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(1, 1, cashW, 22);
+  ctx.fillStyle = '#4ade80';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(cashText, cashW - 5, 12.5);
+  cachedCashText = cashText;
+  cachedCashWidth = cashW;
+  cachedCashSprite = {
+    width: spriteW,
+    height: spriteH,
+    data: ctx.getImageData(0, 0, spriteW, spriteH).data,
+  };
+  return { sprite: cachedCashSprite, cashW };
+}
+
+function compositeSprite(
+  dst: Uint8ClampedArray,
+  dstW: number,
+  dstH: number,
+  sprite: HudSprite,
+  offX: number,
+  offY: number,
+): void {
+  const src = sprite.data;
+  const sw = sprite.width;
+  const sh = sprite.height;
+  for (let sy = 0; sy < sh; sy++) {
+    const dy = offY + sy;
+    if (dy < 0 || dy >= dstH) continue;
+    const srcRow = sy * sw * 4;
+    const dstRow = dy * dstW * 4;
+    for (let sx = 0; sx < sw; sx++) {
+      const dx = offX + sx;
+      if (dx < 0 || dx >= dstW) continue;
+      const si = srcRow + sx * 4;
+      const sa = src[si + 3];
+      if (sa === 0) continue;
+      const di = dstRow + dx * 4;
+      if (sa === 255) {
+        dst[di] = src[si];
+        dst[di + 1] = src[si + 1];
+        dst[di + 2] = src[si + 2];
+        dst[di + 3] = 255;
+      } else {
+        const a = sa / 255;
+        const inv = 1 - a;
+        dst[di] = Math.round(src[si] * a + dst[di] * inv);
+        dst[di + 1] = Math.round(src[si + 1] * a + dst[di + 1] * inv);
+        dst[di + 2] = Math.round(src[si + 2] * a + dst[di + 2] * inv);
+        dst[di + 3] = 255;
+      }
+    }
+  }
 }
 
 export interface ExportHighlightGifParams {
@@ -244,6 +375,12 @@ export interface ExportHighlightGifParams {
   getLiveReflectorVisible: () => boolean;
 }
 
+export interface ExportHighlightGifAsyncParams extends ExportHighlightGifParams {
+  chunkSize?: number;
+  shouldCancel?: () => boolean;
+  onProgress?: (doneFrames: number, totalFrames: number) => void;
+}
+
 export interface ExportHighlightGifResult {
   blob: Blob;
   bytes: Uint8Array;
@@ -251,42 +388,28 @@ export interface ExportHighlightGifResult {
   label: string;
 }
 
-/**
- * Re-renders the recorded peak highlight window from a low-angle Front-3/4 Hero
- * Action Camera into an offscreen RGBA8 WebGLRenderTarget and encodes it client-side
- * into a looping animated GIF via gifenc. Restores all live scene state in finally.
- */
-export function exportHighlightGif(
+function encodeReplayChunk(
   params: ExportHighlightGifParams,
-): ExportHighlightGifResult | null {
-  if (params.clip.frames.length === 0) return null;
-  const scratch = ensureScratchResources();
-  if (!scratch) return null;
-
-  const { rt, pixels, ctx, imageData, cam } = scratch;
+  scratch: ScratchResources,
+  startIdx: number,
+  endIdx: number,
+  chyronSprite: HudSprite,
+): void {
+  const { rt, pixels, frameRgba, cam, gif, hudCtx } = scratch;
   const { renderer, scene, truck, police, chopper } = params;
+  const frames = params.clip.frames;
+  const total = frames.length;
+  const rawPeak = Number.isFinite(params.clip.peakIdx) ? params.clip.peakIdx : 0;
+  const peakIdx = Math.max(0, Math.min(total - 1, rawPeak));
 
   const prevTarget = renderer.getRenderTarget();
   const prevScissorTest = renderer.getScissorTest();
-  const prevViewport = new THREE.Vector4();
-  renderer.getViewport(prevViewport);
+  renderer.getViewport(_prevViewport);
   const prevClearAlpha = renderer.getClearAlpha();
   const prevReflectorVis = params.getLiveReflectorVisible();
   const savedTruck = truck.saveReplayState();
   const savedPolice = police.saveVisualPoses();
   const savedChopper = chopper.saveVisualPose();
-
-  const gif = GIFEncoder();
-  const frames = params.clip.frames;
-  const total = frames.length;
-  const tmpPos = new THREE.Vector3();
-  const tmpFwd = new THREE.Vector3();
-  const tmpUp = new THREE.Vector3();
-  const tmpRight = new THREE.Vector3();
-  const tmpCamUp = new THREE.Vector3();
-  const tmpCamPos = new THREE.Vector3();
-  const tmpLook = new THREE.Vector3();
-  const peakIdx = Math.max(0, Math.min(total - 1, params.clip.peakIdx ?? 0));
 
   try {
     params.setReflectorVisible(false);
@@ -295,17 +418,18 @@ export function exportHighlightGif(
     renderer.setRenderTarget(rt);
     renderer.setViewport(0, 0, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT);
 
-    for (let i = 0; i < total; i++) {
+    const rowStride = REPLAY_GIF_WIDTH * 4;
+    for (let i = startIdx; i < endIdx; i++) {
       const kf = frames[i];
       truck.applyReplayPose(kf.truck);
       police.applyReplayPoses(kf.police, i);
       chopper.applyReplayPose(kf.chopper);
 
-      tmpPos.set(kf.truck.pos[0], kf.truck.pos[1], kf.truck.pos[2]);
-      tmpUp.copy(tmpPos).normalize();
-      tmpFwd.set(kf.truck.forward[0], kf.truck.forward[1], kf.truck.forward[2]);
-      const safeFwd = parallelTransportForward(tmpFwd, tmpUp);
-      tmpRight.crossVectors(safeFwd, tmpUp).normalize();
+      _tmpPos.set(kf.truck.pos[0], kf.truck.pos[1], kf.truck.pos[2]);
+      _tmpUp.copy(_tmpPos).normalize();
+      _tmpFwd.set(kf.truck.forward[0], kf.truck.forward[1], kf.truck.forward[2]);
+      parallelTransportForwardInto(_tmpFwd, _tmpUp, _tmpFwd);
+      _tmpRight.crossVectors(_tmpFwd, _tmpUp).normalize();
 
       // Gentle dynamic Front-3/4 Hero Action Camera with peak-frame dolly-in and slight Dutch tilt
       const t = total > 1 ? i / (total - 1) : 0;
@@ -316,63 +440,99 @@ export function exportHighlightGif(
       const upOff = 2.55 + Math.min(1.6, kf.truck.altitude * 0.12);
       const dutchRad = peakWeight * 0.075;
 
-      tmpCamPos
-        .copy(tmpPos)
-        .addScaledVector(safeFwd, fwdOff)
-        .addScaledVector(tmpRight, sideOff)
-        .addScaledVector(tmpUp, upOff);
-      tmpLook
-        .copy(tmpPos)
-        .addScaledVector(safeFwd, -1.35)
-        .addScaledVector(tmpUp, 1.65);
+      _tmpCamPos
+        .copy(_tmpPos)
+        .addScaledVector(_tmpFwd, fwdOff)
+        .addScaledVector(_tmpRight, sideOff)
+        .addScaledVector(_tmpUp, upOff);
+      _tmpLook
+        .copy(_tmpPos)
+        .addScaledVector(_tmpFwd, -1.35)
+        .addScaledVector(_tmpUp, 1.65);
 
-      tmpCamUp
-        .copy(tmpUp)
+      _tmpCamUp
+        .copy(_tmpUp)
         .multiplyScalar(Math.cos(dutchRad))
-        .addScaledVector(tmpRight, Math.sin(dutchRad))
+        .addScaledVector(_tmpRight, Math.sin(dutchRad))
         .normalize();
 
       cam.fov = REPLAY_BASE_FOV - peakWeight * 4.5;
       cam.updateProjectionMatrix();
-      cam.up.copy(tmpCamUp);
-      cam.position.copy(tmpCamPos);
-      cam.lookAt(tmpLook);
+      cam.up.copy(_tmpCamUp);
+      cam.position.copy(_tmpCamPos);
+      cam.lookAt(_tmpLook);
       cam.updateMatrixWorld();
 
-      params.updateVisibility(tmpPos);
-      params.focusShadowsOn(tmpPos, i === 0 || i % 6 === 0);
+      params.updateVisibility(_tmpPos);
+      // Always refresh shadows on the first frame of each chunk (previous chunk's finally restored live shadows)
+      params.focusShadowsOn(_tmpPos, i === startIdx || i % 6 === 0);
 
       renderer.clear();
       renderer.render(scene, cam);
       renderer.readRenderTargetPixels(rt, 0, 0, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT, pixels);
 
-      // Flip Y into 2D ImageData and convert linear RGBA8 -> sRGB
-      const dst = imageData.data;
-      const rowStride = REPLAY_GIF_WIDTH * 4;
+      // Single-pass flip Y -> sRGB LUT -> warm radial impact flash -> vignette directly into sharedFrameRgba
+      const flashRaw = kf.impactFlash ?? 0;
+      const flash = Number.isFinite(flashRaw) ? Math.max(0, Math.min(1, flashRaw)) : 0;
+      const applyFlash = flash > 0.02;
+
       for (let y = 0; y < REPLAY_GIF_HEIGHT; y++) {
         const srcRow = (REPLAY_GIF_HEIGHT - 1 - y) * rowStride;
         const dstRow = y * rowStride;
-        for (let x = 0; x < rowStride; x += 4) {
-          dst[dstRow + x] = LINEAR_TO_SRGB_LUT[pixels[srcRow + x]];
-          dst[dstRow + x + 1] = LINEAR_TO_SRGB_LUT[pixels[srcRow + x + 1]];
-          dst[dstRow + x + 2] = LINEAR_TO_SRGB_LUT[pixels[srcRow + x + 2]];
-          dst[dstRow + x + 3] = 255;
+        const pRow = y * REPLAY_GIF_WIDTH;
+        for (let x = 0; x < REPLAY_GIF_WIDTH; x++) {
+          const sx = x * 4;
+          const p = pRow + x;
+          let r = LINEAR_TO_SRGB_LUT[pixels[srcRow + sx]];
+          let g = LINEAR_TO_SRGB_LUT[pixels[srcRow + sx + 1]];
+          let b = LINEAR_TO_SRGB_LUT[pixels[srcRow + sx + 2]];
+
+          if (applyFlash) {
+            const p3 = p * 3;
+            r += (255 - r) * (FLASH_WEIGHTS[p3] * flash);
+            g += (255 - g) * (FLASH_WEIGHTS[p3 + 1] * flash);
+            b += (255 - b) * (FLASH_WEIGHTS[p3 + 2] * flash);
+          }
+
+          const vigA = VIGNETTE_ALPHA[p];
+          if (vigA > 0) {
+            const inv = 1 - vigA;
+            r = r * inv + 5 * vigA;
+            g = g * inv + 8 * vigA;
+            b = b * inv + 14 * vigA;
+          }
+
+          const di = dstRow + sx;
+          frameRgba[di] = r < 0 ? 0 : r > 255 ? 255 : r;
+          frameRgba[di + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+          frameRgba[di + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+          frameRgba[di + 3] = 255;
         }
       }
 
-      ctx.putImageData(imageData, 0, 0);
-      const hudRects = stampBroadcastOverlay(
-        ctx,
-        i,
-        params.clip.label,
-        kf.dollarsOwed,
-        kf.impactFlash ?? 0,
+      // Dither the entire 3D twilight scene + flash + vignette, then stamp crisp cached HUD sprites on top
+      applyOrderedBayerDither(frameRgba, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT, 11);
+      compositeSprite(frameRgba, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT, getRecSprite(hudCtx, i % 4 < 2), 7, 7);
+      const { sprite: cashSprite, cashW } = getCashSprite(hudCtx, kf.dollarsOwed);
+      compositeSprite(
+        frameRgba,
+        REPLAY_GIF_WIDTH,
+        REPLAY_GIF_HEIGHT,
+        cashSprite,
+        REPLAY_GIF_WIDTH - cashW - 9,
+        7,
+      );
+      compositeSprite(
+        frameRgba,
+        REPLAY_GIF_WIDTH,
+        REPLAY_GIF_HEIGHT,
+        chyronSprite,
+        0,
+        REPLAY_GIF_HEIGHT - 28,
       );
 
-      const stamped = ctx.getImageData(0, 0, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT).data;
-      applyOrderedBayerDither(stamped, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT, 11, hudRects);
-      const palette = quantize(stamped, REPLAY_MAX_COLORS);
-      const indexed = applyPalette(stamped, palette);
+      const palette = quantize(frameRgba, REPLAY_MAX_COLORS);
+      const indexed = applyPalette(frameRgba, palette);
 
       gif.writeFrame(indexed, REPLAY_GIF_WIDTH, REPLAY_GIF_HEIGHT, {
         palette,
@@ -380,23 +540,11 @@ export function exportHighlightGif(
         repeat: 0,
       });
     }
-
-    gif.finish();
-    const rawBytes = gif.bytes();
-    const copyBytes = new Uint8Array(rawBytes.byteLength);
-    copyBytes.set(rawBytes);
-    const blob = new Blob([copyBytes.buffer], { type: 'image/gif' });
-    return {
-      blob,
-      bytes: copyBytes,
-      frameCount: total,
-      label: params.clip.label,
-    };
   } finally {
     cam.fov = REPLAY_BASE_FOV;
     cam.updateProjectionMatrix();
     renderer.setRenderTarget(prevTarget);
-    renderer.setViewport(prevViewport);
+    renderer.setViewport(_prevViewport);
     renderer.setScissorTest(prevScissorTest);
     renderer.setClearAlpha(prevClearAlpha);
     truck.restoreReplayState(savedTruck);
@@ -408,10 +556,107 @@ export function exportHighlightGif(
   }
 }
 
+function finalizeGif(gif: GIFEncoderInstance, frameCount: number, label: string): ExportHighlightGifResult {
+  gif.finish();
+  const rawBytes = gif.bytesView();
+  const copyBytes = new Uint8Array(rawBytes.byteLength);
+  copyBytes.set(rawBytes);
+  const blob = new Blob([copyBytes.buffer], { type: 'image/gif' });
+  return {
+    blob,
+    bytes: copyBytes,
+    frameCount,
+    label,
+  };
+}
+
+async function yieldToMain(): Promise<void> {
+  const navScheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (navScheduler && typeof navScheduler.yield === 'function') {
+    await navScheduler.yield();
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+/**
+ * Synchronous zero-churn Highlight GIF export (used by QA debug bridge).
+ * Reuses pre-allocated render target, RGBA buffer, GIF encoder, and cached HUD sprites.
+ */
+export function exportHighlightGif(
+  params: ExportHighlightGifParams,
+): ExportHighlightGifResult | null {
+  if (params.clip.frames.length === 0) return null;
+  const scratch = ensureScratchResources();
+  if (!scratch) return null;
+
+  activeExportId++;
+  scratch.gif.reset();
+  const chyronSprite = getChyronSprite(scratch.hudCtx, params.clip.label);
+  encodeReplayChunk(params, scratch, 0, params.clip.frames.length, chyronSprite);
+  return finalizeGif(scratch.gif, params.clip.frames.length, params.clip.label);
+}
+
+/**
+ * Async chunked zero-churn Highlight GIF export that yields between small frame batches
+ * via `scheduler.yield()` (with `setTimeout(0)` fallback) and cancels cleanly when
+ * `shouldCancel()` returns true or a newer export starts.
+ */
+export async function exportHighlightGifAsync(
+  params: ExportHighlightGifAsyncParams,
+): Promise<ExportHighlightGifResult | null> {
+  const total = params.clip.frames.length;
+  if (total === 0 || params.shouldCancel?.()) return null;
+  const scratch = ensureScratchResources();
+  if (!scratch) return null;
+
+  const myExportId = ++activeExportId;
+  const isCancelled = () => myExportId !== activeExportId || Boolean(params.shouldCancel?.());
+  const chunkSize = Math.max(1, Math.floor(params.chunkSize ?? 2));
+
+  scratch.gif.reset();
+  const chyronSprite = getChyronSprite(scratch.hudCtx, params.clip.label);
+
+  for (let start = 0; start < total; start += chunkSize) {
+    if (isCancelled()) return null;
+    const end = Math.min(total, start + chunkSize);
+    encodeReplayChunk(params, scratch, start, end, chyronSprite);
+    params.onProgress?.(end, total);
+    if (end < total) {
+      await yieldToMain();
+      if (isCancelled()) return null;
+    }
+  }
+
+  if (isCancelled()) return null;
+  return finalizeGif(scratch.gif, total, params.clip.label);
+}
+
+export function canNativeShareHighlightGif(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined' || typeof File === 'undefined') {
+    return false;
+  }
+  const isTouch = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+  if (!isTouch || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
+    return false;
+  }
+  try {
+    const probe = new File([new Uint8Array([0x47, 0x49, 0x46])], 'replay.gif', { type: 'image/gif' });
+    return navigator.canShare({ files: [probe] });
+  } catch {
+    return false;
+  }
+}
+
 export async function shareOrSaveHighlightGif(
   blob: Blob,
   label: string,
 ): Promise<'shared' | 'saved' | 'cancelled' | 'failed'> {
+  if (!blob || blob.size <= 0 || typeof document === 'undefined') {
+    return 'failed';
+  }
   try {
     const slug = (label || 'replay')
       .toLowerCase()
@@ -422,27 +667,20 @@ export async function shareOrSaveHighlightGif(
     const dateStamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
     const filename = `im-sorry-${slug}-${dateStamp}.gif`;
 
-    const isTouch =
-      typeof window !== 'undefined' &&
-      (window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window);
-
-    if (isTouch && typeof navigator !== 'undefined' && typeof File !== 'undefined') {
+    if (canNativeShareHighlightGif()) {
       const file = new File([blob], filename, { type: 'image/gif' });
-      const canShare =
-        typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
-      if (canShare && typeof navigator.share === 'function') {
-        try {
-          await navigator.share({
-            files: [file],
-            title: "I'm Sorrry! Replay",
-            text: `Caught in 4K on CH.04: ${label}`,
-          });
-          return 'shared';
-        } catch (err) {
-          if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') {
-            return 'cancelled';
-          }
+      try {
+        await navigator.share({
+          files: [file],
+          title: "I'm Sorrry! Replay",
+          text: `Caught in 4K on CH.04: ${label}`,
+        });
+        return 'shared';
+      } catch (err) {
+        if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') {
+          return 'cancelled';
         }
+        // Fall through cleanly to browser download on non-abort share failures.
       }
     }
 
@@ -450,10 +688,12 @@ export async function shareOrSaveHighlightGif(
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
+    a.style.display = 'none';
+    a.rel = 'noopener';
     document.body.appendChild(a);
     a.click();
     a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    window.setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_REVOKE_DELAY_MS);
     return 'saved';
   } catch {
     return 'failed';
@@ -461,13 +701,21 @@ export async function shareOrSaveHighlightGif(
 }
 
 export function disposeHighlightGifResources(): void {
+  activeExportId++;
   if (sharedRT) {
     sharedRT.dispose();
     sharedRT = null;
   }
   sharedPixels = null;
-  sharedCanvas = null;
-  sharedCtx = null;
-  sharedImageData = null;
+  sharedFrameRgba = null;
   sharedCam = null;
+  sharedGifEncoder = null;
+  sharedHudCanvas = null;
+  sharedHudCtx = null;
+  cachedRecOn = null;
+  cachedRecOff = null;
+  cachedChyronLabel = null;
+  cachedChyronSprite = null;
+  cachedCashText = null;
+  cachedCashSprite = null;
 }

@@ -11,16 +11,48 @@ export interface SurfaceBasis {
 }
 
 const _mat4 = new THREE.Matrix4();
+const _pmUp = new THREE.Vector3();
+const _pmFwd = new THREE.Vector3();
+const _pmRight = new THREE.Vector3();
+const _pmBack = new THREE.Vector3();
+const _pmRef = new THREE.Vector3();
+const _pmToTarget = new THREE.Vector3();
+const _pmNorth = new THREE.Vector3(0, 1, 0);
+
+/** Write spherical latitude (radians, -pi/2..pi/2) & longitude (-pi..pi) into `out` with zero allocation. */
+export function writeSurfacePoint(
+  lat: number,
+  lon: number,
+  altitude: number,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  const r = PLANET_RADIUS + altitude;
+  const cosLat = Math.cos(lat);
+  return out.set(r * cosLat * Math.cos(lon), r * Math.sin(lat), r * cosLat * Math.sin(lon));
+}
 
 /** Convert spherical latitude (radians, -pi/2..pi/2) & longitude (-pi..pi) into a 3D point on Small Earth. */
 export function surfacePoint(lat: number, lon: number, altitude = 0): THREE.Vector3 {
-  const r = PLANET_RADIUS + altitude;
-  const cosLat = Math.cos(lat);
-  return new THREE.Vector3(
-    r * cosLat * Math.cos(lon),
-    r * Math.sin(lat),
-    r * cosLat * Math.sin(lon),
-  );
+  return writeSurfacePoint(lat, lon, altitude, new THREE.Vector3());
+}
+
+/**
+ * Zero-allocation parallel transport of `prevForward` onto tangent plane orthogonal to `up`, written into `out`.
+ * Safe when `out === prevForward`, NOT safe when `out === up`.
+ */
+export function parallelTransportForwardInto(
+  prevForward: THREE.Vector3,
+  up: THREE.Vector3,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  const dot = prevForward.dot(up);
+  out.copy(prevForward).addScaledVector(up, -dot);
+  if (out.lengthSq() < 1e-8) {
+    if (Math.abs(up.y) < 0.9) _pmRef.set(0, 1, 0);
+    else _pmRef.set(1, 0, 0);
+    out.crossVectors(_pmRef, up);
+  }
+  return out.normalize();
 }
 
 /**
@@ -31,13 +63,41 @@ export function parallelTransportForward(
   prevForward: THREE.Vector3,
   up: THREE.Vector3,
 ): THREE.Vector3 {
-  const projected = prevForward.clone().addScaledVector(up, -prevForward.dot(up));
-  if (projected.lengthSq() < 1e-8) {
-    // Fallback axis guaranteed not collinear with `up`
-    const ref = Math.abs(up.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-    projected.crossVectors(ref, up);
-  }
-  return projected.normalize();
+  return parallelTransportForwardInto(prevForward, up, new THREE.Vector3());
+}
+
+/** Zero-allocation surface orientation quaternion (+Y = outward normal, -Z = forward, +X = right). */
+export function writeSurfaceQuaternion(
+  position: THREE.Vector3,
+  forwardHint: THREE.Vector3,
+  outQuat: THREE.Quaternion,
+): THREE.Quaternion {
+  if (position.lengthSq() > 1e-8) _pmUp.copy(position).normalize();
+  else _pmUp.set(0, 1, 0);
+  parallelTransportForwardInto(forwardHint, _pmUp, _pmFwd);
+  _pmRight.crossVectors(_pmFwd, _pmUp).normalize();
+  _pmBack.copy(_pmFwd).negate();
+  _mat4.makeBasis(_pmRight, _pmUp, _pmBack);
+  return outQuat.setFromRotationMatrix(_mat4);
+}
+
+/** Zero-allocation surface position + orientation for a (lat, lon, heading, alt) placement. */
+export function writeSurfaceTransform(
+  lat: number,
+  lon: number,
+  headingRad: number,
+  altitude: number,
+  outPos: THREE.Vector3,
+  outQuat: THREE.Quaternion,
+): void {
+  writeSurfacePoint(lat, lon, altitude, outPos);
+  _pmUp.copy(outPos).normalize();
+  parallelTransportForwardInto(_pmNorth, _pmUp, _pmFwd);
+  _pmFwd.applyAxisAngle(_pmUp, headingRad).normalize();
+  _pmRight.crossVectors(_pmFwd, _pmUp).normalize();
+  _pmBack.copy(_pmFwd).negate();
+  _mat4.makeBasis(_pmRight, _pmUp, _pmBack);
+  outQuat.setFromRotationMatrix(_mat4);
 }
 
 /**
@@ -91,16 +151,16 @@ export function tangentSteer(
   forward: THREE.Vector3,
   targetPos: THREE.Vector3,
 ): number {
-  const up = pos.clone().normalize();
-  const toTarget = targetPos.clone().sub(pos);
-  const tangentDir = toTarget.addScaledVector(up, -toTarget.dot(up));
-  if (tangentDir.lengthSq() < 1e-6) return 0;
-  tangentDir.normalize();
+  _pmUp.copy(pos).normalize();
+  _pmToTarget.subVectors(targetPos, pos);
+  _pmToTarget.addScaledVector(_pmUp, -_pmToTarget.dot(_pmUp));
+  if (_pmToTarget.lengthSq() < 1e-6) return 0;
+  _pmToTarget.normalize();
 
-  const fwd = parallelTransportForward(forward, up);
-  const right = new THREE.Vector3().crossVectors(fwd, up).normalize();
-  const rightDot = tangentDir.dot(right);
-  const fwdDot = tangentDir.dot(fwd);
+  parallelTransportForwardInto(forward, _pmUp, _pmFwd);
+  _pmRight.crossVectors(_pmFwd, _pmUp).normalize();
+  const rightDot = _pmToTarget.dot(_pmRight);
+  const fwdDot = _pmToTarget.dot(_pmFwd);
   // If target is behind, commit strongly to whichever side turns faster
   if (fwdDot < -0.2) {
     return rightDot >= 0 ? 1 : -1;

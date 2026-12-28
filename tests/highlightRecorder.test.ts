@@ -195,4 +195,32 @@ describe('HighlightRecorder', () => {
     }
     expect(uniqueR.size).toBeGreaterThan(4);
   });
+
+  it('sampleLazy skips capture callback on sub-interval steps while preserving peak impactFlash', () => {
+    const rec = new HighlightRecorder();
+    let captureCalls = 0;
+    const makePayload = () => {
+      captureCalls++;
+      return {
+        timeSec: 0.1,
+        combo: 2,
+        dollarsOwed: 12000,
+        nearbyPoliceCount: 1,
+        impactFlash: 0.2,
+        truck: makeTruckPose(),
+        police: [],
+        chopper: { active: false, pos: [0, 0, 0] as [number, number, number], quat: [0, 0, 0, 1] as [number, number, number, number], swatted: false },
+      };
+    };
+
+    expect(rec.sampleLazy(0.02, 0.92, makePayload)).toBe(false);
+    expect(rec.sampleLazy(0.02, 0.35, makePayload)).toBe(false);
+    expect(captureCalls).toBe(0);
+
+    expect(rec.sampleLazy(HIGHLIGHT_SAMPLE_INTERVAL_SEC, 0.1, makePayload)).toBe(true);
+    expect(captureCalls).toBe(1);
+    const clip = rec.getBestClip();
+    expect(clip.frames.length).toBe(1);
+    expect(clip.frames[0].impactFlash).toBeCloseTo(0.92, 5);
+  });
 });

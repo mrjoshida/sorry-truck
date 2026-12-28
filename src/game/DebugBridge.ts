@@ -67,6 +67,8 @@ export interface DebugBridgeDeps {
   setPeakAirAlt: (val: number) => void;
   getLastReplayGifBytes: () => number;
   setLastReplayGifBytes: (val: number) => void;
+  getReplayState: () => string;
+  isReplayEncoding: () => boolean;
   setImpactFlash: (val: number) => void;
   triggerBusted: () => void;
   startNewRun: () => Promise<void>;
@@ -191,6 +193,8 @@ export function registerDebugBridge(deps: DebugBridgeDeps): void {
       ...deps.highlightRecorder.getSummary(),
       hasReplayGif: deps.getLastReplayGifBytes() > 0,
       replayGifBytes: deps.getLastReplayGifBytes(),
+      replayState: deps.getReplayState(),
+      isReplayEncoding: deps.isReplayEncoding(),
     }),
     exportHighlightGifNow: () => {
       const clip = deps.highlightRecorder.getBestClip();

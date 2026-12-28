@@ -6,8 +6,10 @@ import {
   PLANET_RADIUS,
   greatCircleDistance,
   parallelTransportForward,
+  parallelTransportForwardInto,
   surfaceBasis,
   tangentSteer,
+  writeSurfaceQuaternion,
 } from '../world/PlanetMath';
 import type { ParticleSystem } from '../render/ParticleSystem';
 import type { BuildingCollider } from '../world/BuildingArchitect';
@@ -97,6 +99,10 @@ const STAR_CAP = [0, 2, 4, 6, 8, 10];
 const POLICE_CULL_DIST_SQ = 92 * 92;
 const SHADOW_BODY_NAMES = new Set(['BodyMid']);
 const WRECK_LIFETIME_SEC = 3.4;
+const TITLE_DEMO_OFFSETS = [
+  { back: -7.2, side: -5.6 },
+  { back: -10.2, side: 6.2 },
+] as const;
 
 export class PoliceDirector {
   private readonly scene: THREE.Scene;
@@ -117,6 +123,20 @@ export class PoliceDirector {
   private readonly _uRight = new THREE.Vector3();
   private readonly _tiltEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly _tiltQuat = new THREE.Quaternion();
+  private readonly _tmpFwd = new THREE.Vector3();
+  private readonly _tmpPos = new THREE.Vector3();
+  private readonly _activePositions: THREE.Vector3[] = [];
+  private readonly _rankedScratch: Array<{ u: PoliceUnit; dSq: number }> = [];
+  private readonly _updateResult: PoliceUpdateResult = {
+    nearbyWithin11m: 0,
+    damageToPlayer: 0,
+    shoveToPlayer: new THREE.Vector3(),
+    cruisersSmashed: [],
+    cruisersDestroyed: [],
+    nearMissCount: 0,
+    spikeStripHit: false,
+    spikeStripsCrushed: 0,
+  };
   private readonly spikeBarGeo = new THREE.BoxGeometry(7.2, 0.24, 0.72);
   private readonly spikeGeo = new THREE.ConeGeometry(0.11, 0.36, 4);
   private readonly spikeBarMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xd97706, emissiveIntensity: 1.2, roughness: 0.4 });
@@ -213,7 +233,12 @@ export class PoliceDirector {
   }
 
   getPositions(): THREE.Vector3[] {
-    return this.units.filter((u) => !u.destroyed).map((u) => u.pos);
+    this._activePositions.length = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (!u.destroyed) this._activePositions.push(u.pos);
+    }
+    return this._activePositions;
   }
 
   getActiveCount(): number {
@@ -324,21 +349,31 @@ export class PoliceDirector {
   /** Lightweight sample of nearest police unit transforms for Highlight GIF recording. */
   sampleNearestPoses(origin: THREE.Vector3, maxCount = 6): PoliceReplayPose[] {
     if (this.units.length === 0) return [];
-    const ranked = this.units
-      .filter((u) => u.mesh.visible)
-      .map((u) => ({ u, dSq: u.pos.distanceToSquared(origin) }))
-      .sort((a, b) => a.dSq - b.dSq)
-      .slice(0, maxCount);
-
-    return ranked.map(({ u }) => ({
-      pos: [u.pos.x, u.pos.y, u.pos.z],
-      forward: [u.forward.x, u.forward.y, u.forward.z],
-      destroyed: u.destroyed,
-      wreckRoll: u.wreckRoll,
-      wreckPitch: u.wreckPitch,
-      isSwat: u.isSwat,
-      visible: u.mesh.visible,
-    }));
+    const ranked = this._rankedScratch;
+    ranked.length = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (u.mesh.visible) {
+        ranked.push({ u, dSq: u.pos.distanceToSquared(origin) });
+      }
+    }
+    if (ranked.length === 0) return [];
+    ranked.sort((a, b) => a.dSq - b.dSq);
+    const limit = Math.min(maxCount, ranked.length);
+    const out: PoliceReplayPose[] = new Array(limit);
+    for (let i = 0; i < limit; i++) {
+      const u = ranked[i].u;
+      out[i] = {
+        pos: [u.pos.x, u.pos.y, u.pos.z],
+        forward: [u.forward.x, u.forward.y, u.forward.z],
+        destroyed: u.destroyed,
+        wreckRoll: u.wreckRoll,
+        wreckPitch: u.wreckPitch,
+        isSwat: u.isSwat,
+        visible: u.mesh.visible,
+      };
+    }
+    return out;
   }
 
   saveVisualPoses(): PoliceSavedVisualPose[] {
@@ -352,9 +387,6 @@ export class PoliceDirector {
   }
 
   applyReplayPoses(poses: readonly PoliceReplayPose[], frameIdx = 0): void {
-    const tmpPos = new THREE.Vector3();
-    const tmpFwd = new THREE.Vector3();
-    const tmpUp = new THREE.Vector3();
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
       const pose = poses[i];
@@ -363,21 +395,20 @@ export class PoliceDirector {
         continue;
       }
       u.mesh.visible = true;
-      tmpPos.set(pose.pos[0], pose.pos[1], pose.pos[2]);
-      tmpUp.copy(tmpPos).normalize();
-      tmpFwd.set(pose.forward[0], pose.forward[1], pose.forward[2]);
-      const safeFwd = parallelTransportForward(tmpFwd, tmpUp);
-      const basis = surfaceBasis(tmpPos, safeFwd);
-      u.mesh.position.copy(tmpPos);
+      this._tmpPos.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+      this._up.copy(this._tmpPos).normalize();
+      this._tmpFwd.set(pose.forward[0], pose.forward[1], pose.forward[2]);
+      parallelTransportForwardInto(this._tmpFwd, this._up, this._tmpFwd);
+      u.mesh.position.copy(this._tmpPos);
+      writeSurfaceQuaternion(this._tmpPos, this._tmpFwd, u.mesh.quaternion);
       if (pose.destroyed) {
-        u.mesh.position.addScaledVector(tmpUp, 0.35);
+        u.mesh.position.addScaledVector(this._up, 0.35);
         this._tiltEuler.set(pose.wreckPitch, 0, pose.wreckRoll);
         this._tiltQuat.setFromEuler(this._tiltEuler);
-        u.mesh.quaternion.copy(basis.quaternion).multiply(this._tiltQuat);
+        u.mesh.quaternion.multiply(this._tiltQuat);
         if (u.redMat) u.redMat.emissiveIntensity = 0;
         if (u.blueMat) u.blueMat.emissiveIntensity = 0;
       } else {
-        u.mesh.quaternion.copy(basis.quaternion);
         const flash = (frameIdx + i) % 2 === 0;
         if (u.redMat) u.redMat.emissiveIntensity = flash ? 9.5 : 0.4;
         if (u.blueMat) u.blueMat.emissiveIntensity = flash ? 0.4 : 9.5;
@@ -602,14 +633,9 @@ export class PoliceDirector {
       this.spawnUnit(truckPos, truckForward, false);
     }
 
-    const up = truckPos.clone().normalize();
-    const fwd = parallelTransportForward(truckForward, up);
-    const right = new THREE.Vector3().crossVectors(fwd, up).normalize();
-
-    const offsets = [
-      { back: -7.2, side: -5.6 },
-      { back: -10.2, side: 6.2 },
-    ];
+    this._playerUp.copy(truckPos).normalize();
+    parallelTransportForwardInto(truckForward, this._playerUp, this._tmpFwd);
+    this._playerRight.crossVectors(this._tmpFwd, this._playerUp).normalize();
 
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
@@ -617,27 +643,26 @@ export class PoliceDirector {
       if (u.redMat) u.redMat.emissiveIntensity = flash ? 9.5 : 0.4;
       if (u.blueMat) u.blueMat.emissiveIntensity = flash ? 0.4 : 9.5;
 
-      if (i < offsets.length) {
+      if (i < TITLE_DEMO_OFFSETS.length) {
         u.mesh.visible = true;
-        const cfg = offsets[i];
-        const targetPos = truckPos
-          .clone()
-          .addScaledVector(fwd, cfg.back)
-          .addScaledVector(right, cfg.side + Math.sin(this.elapsed * 1.1 + i * 2.1) * 0.85)
+        const cfg = TITLE_DEMO_OFFSETS[i];
+        this._targetPos
+          .copy(truckPos)
+          .addScaledVector(this._tmpFwd, cfg.back)
+          .addScaledVector(this._playerRight, cfg.side + Math.sin(this.elapsed * 1.1 + i * 2.1) * 0.85)
           .normalize()
           .multiplyScalar(PLANET_RADIUS);
         const alpha = 1 - Math.exp(-6.0 * dt);
-        if (u.pos.distanceTo(targetPos) > 45) {
-          u.pos.copy(targetPos);
+        if (u.pos.distanceToSquared(this._targetPos) > 45 * 45) {
+          u.pos.copy(this._targetPos);
         } else {
-          u.pos.lerp(targetPos, alpha).normalize().multiplyScalar(PLANET_RADIUS);
+          u.pos.lerp(this._targetPos, alpha).normalize().multiplyScalar(PLANET_RADIUS);
         }
-        const uUp = u.pos.clone().normalize();
-        u.forward.copy(parallelTransportForward(fwd, uUp));
+        this._up.copy(u.pos).normalize();
+        parallelTransportForwardInto(this._tmpFwd, this._up, u.forward);
         u.vel.set(0, 0, 0);
-        const basis = surfaceBasis(u.pos, u.forward);
         u.mesh.position.copy(u.pos);
-        u.mesh.quaternion.copy(basis.quaternion);
+        writeSurfaceQuaternion(u.pos, u.forward, u.mesh.quaternion);
       } else {
         u.mesh.visible = false;
       }
@@ -669,16 +694,15 @@ export class PoliceDirector {
       if (u.blueMat) u.blueMat.emissiveIntensity = flash ? 0.4 : 9.5;
     }
 
-    const result: PoliceUpdateResult = {
-      nearbyWithin11m: 0,
-      damageToPlayer: 0,
-      shoveToPlayer: new THREE.Vector3(),
-      cruisersSmashed: [],
-      cruisersDestroyed: [],
-      nearMissCount: 0,
-      spikeStripHit: false,
-      spikeStripsCrushed: 0,
-    };
+    const result = this._updateResult;
+    result.nearbyWithin11m = 0;
+    result.damageToPlayer = 0;
+    result.shoveToPlayer.set(0, 0, 0);
+    result.cruisersSmashed.length = 0;
+    result.cruisersDestroyed.length = 0;
+    result.nearMissCount = 0;
+    result.spikeStripHit = false;
+    result.spikeStripsCrushed = 0;
 
     if (isBusted || !this.template) return result;
 
@@ -774,15 +798,14 @@ export class PoliceDirector {
         u.pos.addScaledVector(u.vel, dt).normalize().multiplyScalar(PLANET_RADIUS);
         this._up.copy(u.pos).normalize();
         u.forward.applyAxisAngle(this._up, u.wreckSpinVel * dt);
-        u.forward = parallelTransportForward(u.forward, this._up);
+        parallelTransportForwardInto(u.forward, this._up, u.forward);
         u.vel.addScaledVector(this._up, -u.vel.dot(this._up));
         u.wreckSpinVel *= Math.exp(-1.5 * dt);
 
-        const basis = surfaceBasis(u.pos, u.forward);
         this._tiltEuler.set(u.wreckPitch, 0, u.wreckRoll);
         this._tiltQuat.setFromEuler(this._tiltEuler);
         u.mesh.position.copy(u.pos).addScaledVector(this._up, 0.35);
-        u.mesh.quaternion.copy(basis.quaternion).multiply(this._tiltQuat);
+        writeSurfaceQuaternion(u.pos, u.forward, u.mesh.quaternion).multiply(this._tiltQuat);
         const visibleWreck = u.pos.distanceToSquared(truckPos) < POLICE_CULL_DIST_SQ;
         u.mesh.visible = visibleWreck;
 
@@ -825,7 +848,7 @@ export class PoliceDirector {
       const turnRate = u.isSwat ? 2.1 : 2.9;
 
       u.forward.applyAxisAngle(this._up, -steer * turnRate * dt);
-      u.forward = parallelTransportForward(u.forward, this._up);
+      parallelTransportForwardInto(u.forward, this._up, u.forward);
 
       const targetSpd = u.stunTimer > 0 ? 6.0 : gcDist > 38 ? maxSpd * 1.12 : maxSpd;
       this._desiredVel.copy(u.forward).multiplyScalar(targetSpd);
@@ -852,7 +875,7 @@ export class PoliceDirector {
 
       u.pos.addScaledVector(u.vel, dt).normalize().multiplyScalar(PLANET_RADIUS);
       this._up.copy(u.pos).normalize();
-      u.forward = parallelTransportForward(u.forward, this._up);
+      parallelTransportForwardInto(u.forward, this._up, u.forward);
       u.vel.addScaledVector(this._up, -u.vel.dot(this._up));
 
       // Police vs Building OBB collisions (skip culled far-off units to avoid wasted OBB checks)
@@ -873,7 +896,7 @@ export class PoliceDirector {
           const side = Math.sign(this._uRight.dot(hit.tangentPush));
           if (side !== 0) {
             u.forward.applyAxisAngle(this._up, -side * 0.14);
-            u.forward = parallelTransportForward(u.forward, this._up);
+            parallelTransportForwardInto(u.forward, this._up, u.forward);
           }
 
           if (resp.impactSpeed > 14.0) {
@@ -895,9 +918,8 @@ export class PoliceDirector {
       const distSqToTruck = u.pos.distanceToSquared(truckPos);
       u.mesh.visible = distSqToTruck < POLICE_CULL_DIST_SQ;
 
-      const basis = surfaceBasis(u.pos, u.forward);
       u.mesh.position.copy(u.pos);
-      u.mesh.quaternion.copy(basis.quaternion);
+      writeSurfaceQuaternion(u.pos, u.forward, u.mesh.quaternion);
 
       if (destroyedByWall) continue;
 
