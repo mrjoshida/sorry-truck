@@ -16,6 +16,8 @@ const COLOR_CHERRY_RED = new THREE.Color('#ff2436');
 const COLOR_COBALT_BLUE = new THREE.Color('#2c7bff');
 const COLOR_HEADLIGHT = new THREE.Color('#ffe6b0');
 const COLOR_SODIUM_AMBER = new THREE.Color('#ff9d3b');
+const COLOR_SODIUM_DIM = new THREE.Color('#5c3412');
+const COLOR_ARC_BLUE = new THREE.Color('#60d5ff');
 const COLOR_OFF = new THREE.Color(0x000000);
 
 function createRadialGlowTexture(size = 128, ringBoost = 0): THREE.DataTexture {
@@ -192,6 +194,10 @@ export class DuskLightPools {
   private lampMesh: THREE.InstancedMesh;
   private lampCapacity = INITIAL_STREETLAMP_CAPACITY;
   private lampCount = 0;
+  private lampPositions: THREE.Vector3[] = [];
+  private lampBlackoutTimers = new Float32Array(INITIAL_STREETLAMP_CAPACITY);
+  private lampBlackoutDurations = new Float32Array(INITIAL_STREETLAMP_CAPACITY);
+  private lampBlackoutActiveCount = 0;
 
   private readonly powerupGeo: THREE.BufferGeometry;
   private readonly powerupMat: THREE.MeshBasicMaterial;
@@ -200,6 +206,7 @@ export class DuskLightPools {
   private elapsed = 0;
   private isUltra = false;
   private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpOrigin = new THREE.Vector3();
   private readonly tmpFwd = new THREE.Vector3(0, 0, -1);
   private readonly tmpScale = new THREE.Vector3(1, 1, 1);
   private readonly tmpMatrix = new THREE.Matrix4();
@@ -236,9 +243,9 @@ export class DuskLightPools {
     this.policeMesh.instanceMatrix.needsUpdate = true;
     if (this.policeMesh.instanceColor) this.policeMesh.instanceColor.needsUpdate = true;
 
-    // 3. Streetlamp warm sodium-amber ground glow pools (1 InstancedMesh)
+    // 3. Streetlamp warm sodium-amber ground glow pools (1 InstancedMesh; white base enables per-instance blackout tinting)
     this.lampGeo = createCurvedDiscGeometry(6.8, POOL_ALT_STREETLAMP, 4);
-    this.lampMat = makeAdditiveMaterial(this.radialTex, COLOR_SODIUM_AMBER, 0.36);
+    this.lampMat = makeAdditiveMaterial(this.radialTex, 0xffffff, 0.36);
     this.lampMesh = this.createLampMesh(this.lampCapacity);
 
     // 4. Truck powerup underglow disc (1 mesh, hidden unless active)
@@ -277,23 +284,84 @@ export class DuskLightPools {
       this.lampMesh.dispose();
       this.lampCapacity = positions.length;
       this.lampMesh = this.createLampMesh(this.lampCapacity);
+      this.lampBlackoutTimers = new Float32Array(this.lampCapacity);
+      this.lampBlackoutDurations = new Float32Array(this.lampCapacity);
       this.group.add(this.lampMesh);
     }
 
     this.lampCount = positions.length;
     this.lampMesh.count = this.lampCount;
     this.lampMesh.visible = this.lampCount > 0;
+    this.lampPositions = new Array<THREE.Vector3>(this.lampCount);
+    this.lampBlackoutTimers.fill(0);
+    this.lampBlackoutDurations.fill(0);
+    this.lampBlackoutActiveCount = 0;
     this.tmpScale.set(1, 1, 1);
 
     for (let i = 0; i < this.lampCount; i++) {
       const p = positions[i];
-      if (p.lengthSq() < 1e-6) continue;
+      if (p.lengthSq() < 1e-6) {
+        this.lampPositions[i] = new THREE.Vector3(0, 0, 0);
+        this.tmpMatrix.makeScale(0, 0, 0);
+        this.lampMesh.setMatrixAt(i, this.tmpMatrix);
+        this.lampMesh.setColorAt(i, COLOR_SODIUM_AMBER);
+        continue;
+      }
       this.tmpPos.copy(p).normalize().multiplyScalar(PLANET_RADIUS);
+      this.lampPositions[i] = this.tmpPos.clone();
       const basis = surfaceBasis(this.tmpPos, this.defaultFwdHint);
       this.tmpMatrix.compose(this.tmpPos, basis.quaternion, this.tmpScale);
       this.lampMesh.setMatrixAt(i, this.tmpMatrix);
+      this.lampMesh.setColorAt(i, COLOR_SODIUM_AMBER);
     }
     this.lampMesh.instanceMatrix.needsUpdate = true;
+    if (this.lampMesh.instanceColor) this.lampMesh.instanceColor.needsUpdate = true;
+  }
+
+  /**
+   * Flicker streetlamps within radiusM of origin between arc-blue, off, and dimmed amber
+   * before recovering to sodium amber (0 extra draw calls via per-instance colors).
+   */
+  triggerLocalBlackout(origin: THREE.Vector3, radiusM = 34, durationSec = 3.8): number {
+    if (
+      this.lampCount === 0 ||
+      !Number.isFinite(radiusM) ||
+      radiusM <= 0 ||
+      !Number.isFinite(durationSec) ||
+      durationSec <= 0 ||
+      origin.lengthSq() < 1e-6
+    ) {
+      return 0;
+    }
+
+    this.tmpOrigin.copy(origin).normalize().multiplyScalar(PLANET_RADIUS);
+    const radiusSq = radiusM * radiusM;
+    let affected = 0;
+
+    for (let i = 0; i < this.lampCount; i++) {
+      const lp = this.lampPositions[i];
+      if (!lp || lp.lengthSq() < 1e-6) continue;
+      const distSq = lp.distanceToSquared(this.tmpOrigin);
+      if (distSq <= radiusSq) {
+        const dist01 = Math.sqrt(distSq) / radiusM;
+        const lampDur = Math.max(0.4, durationSec * (1.0 - 0.18 * dist01));
+        this.lampBlackoutTimers[i] = Math.max(this.lampBlackoutTimers[i], lampDur);
+        this.lampBlackoutDurations[i] = Math.max(this.lampBlackoutDurations[i], lampDur);
+        this.lampMesh.setColorAt(i, COLOR_ARC_BLUE);
+        affected++;
+      }
+    }
+
+    if (affected > 0) {
+      let activeTotal = 0;
+      for (let i = 0; i < this.lampCount; i++) {
+        if (this.lampBlackoutTimers[i] > 0) activeTotal++;
+      }
+      this.lampBlackoutActiveCount = activeTotal;
+      if (this.lampMesh.instanceColor) this.lampMesh.instanceColor.needsUpdate = true;
+    }
+
+    return affected;
   }
 
   update(
@@ -371,6 +439,60 @@ export class DuskLightPools {
       this.policeMesh.instanceMatrix.needsUpdate = true;
       if (this.policeMesh.instanceColor) this.policeMesh.instanceColor.needsUpdate = true;
     }
+
+    // 3. Local streetlamp blackout flicker & ballast recovery
+    if (this.lampBlackoutActiveCount > 0) {
+      let activeRemaining = 0;
+      for (let i = 0; i < this.lampCount; i++) {
+        const prevRem = this.lampBlackoutTimers[i];
+        if (prevRem <= 0) continue;
+
+        const rem = prevRem - safeDt;
+        if (rem <= 0) {
+          this.lampBlackoutTimers[i] = 0;
+          this.lampBlackoutDurations[i] = 0;
+          this.lampMesh.setColorAt(i, COLOR_SODIUM_AMBER);
+          continue;
+        }
+
+        this.lampBlackoutTimers[i] = rem;
+        activeRemaining++;
+
+        const dur = Math.max(0.01, this.lampBlackoutDurations[i]);
+        const elapsedFrac = 1 - rem / dur;
+        const phase = this.elapsed * (17.0 + (i % 5) * 4.3) + i * 2.17;
+        const wave = Math.sin(phase) * Math.cos(phase * 0.43 + i * 1.1);
+
+        if (elapsedFrac < 0.22) {
+          if (wave > 0.05) {
+            this.tmpColor.copy(COLOR_ARC_BLUE).multiplyScalar(1.15);
+          } else if (wave < -0.35) {
+            this.tmpColor.copy(COLOR_SODIUM_DIM);
+          } else {
+            this.tmpColor.copy(COLOR_OFF);
+          }
+        } else if (elapsedFrac < 0.72) {
+          if (wave > 0.62) {
+            this.tmpColor.copy(COLOR_ARC_BLUE);
+          } else if (wave > 0.25) {
+            this.tmpColor.copy(COLOR_SODIUM_DIM);
+          } else {
+            this.tmpColor.copy(COLOR_OFF);
+          }
+        } else {
+          const warmup = (elapsedFrac - 0.72) / 0.28;
+          if (wave < -0.45 * (1 - warmup)) {
+            this.tmpColor.copy(COLOR_OFF);
+          } else {
+            this.tmpColor.copy(COLOR_SODIUM_DIM).lerp(COLOR_SODIUM_AMBER, 0.25 + 0.75 * warmup);
+          }
+        }
+        this.lampMesh.setColorAt(i, this.tmpColor);
+      }
+
+      this.lampBlackoutActiveCount = activeRemaining;
+      if (this.lampMesh.instanceColor) this.lampMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   setGraphicsQuality(quality: GraphicsQuality): void {
@@ -389,6 +511,15 @@ export class DuskLightPools {
     this.powerupMesh.scale.set(1, 1, 1);
     this.policeMesh.count = 0;
     this.policeMesh.visible = false;
+    this.lampBlackoutTimers.fill(0);
+    this.lampBlackoutDurations.fill(0);
+    this.lampBlackoutActiveCount = 0;
+    if (this.lampCount > 0) {
+      for (let i = 0; i < this.lampCount; i++) {
+        this.lampMesh.setColorAt(i, COLOR_SODIUM_AMBER);
+      }
+      if (this.lampMesh.instanceColor) this.lampMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   getDrawCallCount(): number {

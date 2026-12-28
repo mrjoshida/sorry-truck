@@ -116,4 +116,78 @@ describe('DuskLightPools', () => {
     expect(powerup.visible).toBe(false);
     pools.dispose();
   });
+
+  it('uses white lamp base material and triggers local arc-blue streetlamp blackouts with recovery and reset', () => {
+    const pools = new DuskLightPools();
+    const nearOrigin = surfacePoint(0.05, 0.05, 0);
+    const nearLamp = surfacePoint(0.05, 0.10, 0); // ~5.5m away on R=110m
+    const farLamp = surfacePoint(0.8, -1.8, 0); // > 100m away
+
+    pools.setStreetlampPositions([nearOrigin, nearLamp, farLamp]);
+    expect(pools.getDrawCallCount()).toBe(4);
+
+    const lampMesh = pools.group.getObjectByName('Dusk_StreetlampPools') as THREE.InstancedMesh;
+    const lampMat = lampMesh.material as THREE.MeshBasicMaterial;
+    expect(lampMat.color.getHex()).toBe(0xffffff);
+
+    const baseAmber = new THREE.Color('#ff9d3b');
+    const c = new THREE.Color();
+    for (let i = 0; i < 3; i++) {
+      lampMesh.getColorAt(i, c);
+      expect(c.r).toBeCloseTo(baseAmber.r, 3);
+      expect(c.g).toBeCloseTo(baseAmber.g, 3);
+      expect(c.b).toBeCloseTo(baseAmber.b, 3);
+    }
+
+    const affected = pools.triggerLocalBlackout(nearOrigin, 34, 3.8);
+    expect(affected).toBe(2);
+
+    // Affected lamps flash arc-blue immediately while far lamp stays amber
+    lampMesh.getColorAt(0, c);
+    expect(c.b).toBeGreaterThan(c.r);
+    lampMesh.getColorAt(1, c);
+    expect(c.b).toBeGreaterThan(c.r);
+    lampMesh.getColorAt(2, c);
+    expect(c.r).toBeCloseTo(baseAmber.r, 3);
+    expect(c.g).toBeCloseTo(baseAmber.g, 3);
+
+    // Stepping update flickers affected lamps across distinct states
+    const truckPos = surfacePoint(0, 0, 0);
+    const truckFwd = new THREE.Vector3(0, 0, -1);
+    const statesSeen = new Set<string>();
+    for (let step = 0; step < 30; step++) {
+      pools.update(0.08, truckPos, truckFwd, true, null, []);
+      lampMesh.getColorAt(0, c);
+      if (c.r === 0 && c.g === 0 && c.b === 0) statesSeen.add('off');
+      else if (c.b > c.r) statesSeen.add('arc');
+      else statesSeen.add('amber-dim');
+    }
+    expect(statesSeen.size).toBeGreaterThanOrEqual(2);
+
+    // Far lamp stayed untouched
+    lampMesh.getColorAt(2, c);
+    expect(c.r).toBeCloseTo(baseAmber.r, 3);
+    expect(c.g).toBeCloseTo(baseAmber.g, 3);
+
+    // Advance past full blackout duration and confirm full recovery to amber
+    for (let step = 0; step < 30; step++) {
+      pools.update(0.08, truckPos, truckFwd, true, null, []);
+    }
+    lampMesh.getColorAt(0, c);
+    expect(c.r).toBeCloseTo(baseAmber.r, 3);
+    expect(c.g).toBeCloseTo(baseAmber.g, 3);
+    expect(c.b).toBeCloseTo(baseAmber.b, 3);
+
+    // reset() immediately cancels an active blackout and restores amber
+    expect(pools.triggerLocalBlackout(nearOrigin, 34, 3.8)).toBe(2);
+    lampMesh.getColorAt(0, c);
+    expect(c.b).toBeGreaterThan(c.r);
+    pools.reset();
+    lampMesh.getColorAt(0, c);
+    expect(c.r).toBeCloseTo(baseAmber.r, 3);
+    expect(c.g).toBeCloseTo(baseAmber.g, 3);
+    expect(c.b).toBeCloseTo(baseAmber.b, 3);
+
+    pools.dispose();
+  });
 });

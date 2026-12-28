@@ -45,6 +45,7 @@ export interface HighlightKeyframe {
   eventLabel: string | null;
   combo: number;
   dollarsOwed: number;
+  impactFlash?: number;
   truck: HighlightTruckPose;
   police: PoliceReplayPose[];
   chopper: ChopperReplayPose;
@@ -54,6 +55,7 @@ export interface HighlightClip {
   frames: HighlightKeyframe[];
   score: number;
   label: string;
+  peakIdx: number;
 }
 
 export const HIGHLIGHT_SAMPLE_INTERVAL_SEC = 1 / 12;
@@ -94,6 +96,7 @@ function cloneKeyframe(kf: HighlightKeyframe): HighlightKeyframe {
     eventLabel: kf.eventLabel,
     combo: kf.combo,
     dollarsOwed: kf.dollarsOwed,
+    impactFlash: kf.impactFlash ?? 0,
     truck: {
       ...kf.truck,
       pos: [kf.truck.pos[0], kf.truck.pos[1], kf.truck.pos[2]],
@@ -124,6 +127,23 @@ function pickBestLabel(frames: readonly HighlightKeyframe[]): string {
   return bestLabel ?? 'HIGHWAY MAYHEM';
 }
 
+function findPeakIndex(frames: readonly HighlightKeyframe[]): number {
+  if (frames.length === 0) return 0;
+  let bestIdx = 0;
+  let bestScore = frames[0].eventScore;
+  let bestHasLabel = Boolean(frames[0].eventLabel);
+  for (let i = 1; i < frames.length; i++) {
+    const kf = frames[i];
+    const hasLabel = Boolean(kf.eventLabel);
+    if (kf.eventScore > bestScore || (kf.eventScore === bestScore && hasLabel && !bestHasLabel)) {
+      bestIdx = i;
+      bestScore = kf.eventScore;
+      bestHasLabel = hasLabel;
+    }
+  }
+  return bestIdx;
+}
+
 /**
  * Pure, zero-GPU-readback rolling excitement recorder.
  * Captures 12 Hz lightweight pose keyframes across the run and keeps the single
@@ -138,6 +158,7 @@ export class HighlightRecorder {
   private pendingEventScore = 0;
   private pendingEventWeight = 0;
   private pendingEventLabel: string | null = null;
+  private pendingImpactFlash = 0;
   private postPeakCountdown = -1;
 
   reset(): void {
@@ -149,6 +170,7 @@ export class HighlightRecorder {
     this.pendingEventScore = 0;
     this.pendingEventWeight = 0;
     this.pendingEventLabel = null;
+    this.pendingImpactFlash = 0;
     this.postPeakCountdown = -1;
   }
 
@@ -171,11 +193,20 @@ export class HighlightRecorder {
       combo: number;
       dollarsOwed: number;
       nearbyPoliceCount: number;
+      impactFlash?: number;
       truck: HighlightTruckPose;
       police: PoliceReplayPose[];
       chopper: ChopperReplayPose;
     },
   ): boolean {
+    const clampedFlash =
+      typeof input.impactFlash === 'number' && Number.isFinite(input.impactFlash)
+        ? Math.max(0, Math.min(1, input.impactFlash))
+        : 0;
+    if (clampedFlash > this.pendingImpactFlash) {
+      this.pendingImpactFlash = clampedFlash;
+    }
+
     this.sampleAccum += Math.max(0, dt);
     if (this.sampleAccum < HIGHLIGHT_SAMPLE_INTERVAL_SEC) {
       return false;
@@ -193,9 +224,11 @@ export class HighlightRecorder {
 
     const frameScore = this.pendingEventScore + continuousBonus;
     const eventLabel = this.pendingEventLabel;
+    const frameImpactFlash = this.pendingImpactFlash;
     this.pendingEventScore = 0;
     this.pendingEventWeight = 0;
     this.pendingEventLabel = null;
+    this.pendingImpactFlash = 0;
 
     const kf: HighlightKeyframe = {
       timeSec: input.timeSec,
@@ -203,6 +236,7 @@ export class HighlightRecorder {
       eventLabel,
       combo: input.combo,
       dollarsOwed: input.dollarsOwed,
+      impactFlash: frameImpactFlash,
       truck: {
         ...input.truck,
         pos: [input.truck.pos[0], input.truck.pos[1], input.truck.pos[2]],
@@ -259,17 +293,21 @@ export class HighlightRecorder {
     if (this.rolling.length > 0) {
       const rollingScore = this.computeWindowScore(this.rolling);
       if (this.bestFrames.length < HIGHLIGHT_MIN_CLIP_FRAMES || rollingScore > this.bestScore) {
+        const frames = this.rolling.map(cloneKeyframe);
         return {
-          frames: this.rolling.map(cloneKeyframe),
+          frames,
           score: Math.round(rollingScore),
           label: pickBestLabel(this.rolling),
+          peakIdx: findPeakIndex(frames),
         };
       }
     }
+    const frames = this.bestFrames.map(cloneKeyframe);
     return {
-      frames: this.bestFrames.map(cloneKeyframe),
+      frames,
       score: Math.max(0, Math.round(this.bestScore)),
       label: this.bestLabel,
+      peakIdx: findPeakIndex(frames),
     };
   }
 

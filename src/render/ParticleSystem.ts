@@ -276,6 +276,19 @@ export class ParticleSystem {
     }
   }
 
+  emitElectricArc(origin: THREE.Vector3, upDir: THREE.Vector3, count = 16): void {
+    const palette = [0x38bdf8, 0x7dd3fc, 0xe0f2fe, 0x60a5fa];
+    for (let i = 0; i < count; i++) {
+      const vel = this._dir
+        .set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+        .normalize()
+        .multiplyScalar(8 + Math.random() * 14)
+        .addScaledVector(upDir, 3.0 + Math.random() * 7.5);
+      const color = palette[i % palette.length];
+      this.glowPool.spawn(origin, vel, 0.16 + Math.random() * 0.22, 0.72, 0.08, color, 0.65, 1.0);
+    }
+  }
+
   emitFlame(origin: THREE.Vector3, backwardDir: THREE.Vector3, upDir: THREE.Vector3): void {
     const vel = backwardDir
       .clone()

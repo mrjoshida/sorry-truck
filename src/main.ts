@@ -716,7 +716,10 @@ async function bootstrap(): Promise<void> {
     const { awarded, combo } = state.registerSmash(ev.dollars, ev.label, scoreMult);
     audio.playGuardrailSplinter();
     audio.notifyMusicCollision('medium', combo);
-    particles.emitSparks(ev.pos.clone().addScaledVector(ev.up, 2.2), truck.getForward().negate(), ev.up, 12);
+    const arcOrigin = ev.pos.clone().addScaledVector(ev.up, 2.2);
+    particles.emitSparks(arcOrigin, truck.getForward().negate(), ev.up, 12);
+    particles.emitElectricArc(arcOrigin, ev.up, 16);
+    duskPools.triggerLocalBlackout(ev.pos, 34, 3.8);
     breakableDebris.burst(ev.pos.clone().addScaledVector(ev.up, 2.6), ev.up, 12, {
       palette: [0x5f422b, 0x4f3623, 0x38bdf8, 0xfef08a],
       inheritVel: truck.getVelocity(),
@@ -1282,10 +1285,29 @@ async function bootstrap(): Promise<void> {
             handleBuildingDestruction(ev, 26, scoreMult);
           }
           const bonus = state.registerBonus(shearHit.dollars * scoreMult, shearHit.label);
-          breakableDebris.burst(shearHit.hitPos, upNow, 14, {
-            palette: [0x94a3b8, 0xcbd5e1, 0x475569, 0xfacc15],
+          // Distinct galvanized HVAC box panels + brushed dish/copper/warning vent hardware bursts
+          breakableDebris.burst(shearHit.hitPos, upNow, 10, {
+            palette: [0x94a3b8, 0xb8c4d0, 0x64748b, 0x334155],
+            speedMin: 7,
+            speedMax: 16,
+            scaleMin: 0.38,
+            scaleMax: 0.88,
+            lifeMin: 1.7,
+            lifeMax: 2.6,
             inheritVel: truckVel,
           });
+          breakableDebris.burst(shearHit.hitPos, upNow, 10, {
+            palette: [0xe2e8f0, 0xc87533, 0xd97706, 0xfacc15],
+            speedMin: 12,
+            speedMax: 25,
+            scaleMin: 0.20,
+            scaleMax: 0.54,
+            lifeMin: 1.4,
+            lifeMax: 2.2,
+            inheritVel: truckVel,
+          });
+          particles.emitSparks(shearHit.hitPos, truckFwd.clone().negate(), upNow, 16);
+          impactFlash = Math.max(impactFlash, 0.58);
           highlightRecorder.recordEvent('rooftop_shear', shearHit.label);
           juice.spawnPopup(
             shearHit.hitPos.clone().addScaledVector(upNow, 2.5),
@@ -1709,6 +1731,7 @@ async function bootstrap(): Promise<void> {
         combo: snapForRec.combo,
         dollarsOwed: snapForRec.apologiesOwed,
         nearbyPoliceCount: lastNearbyPoliceCount,
+        impactFlash,
         truck: truck.captureReplayPose(lastJawOpen, truckDamage.getSnapshot()),
         police: police.sampleNearestPoses(truckPos, 6),
         chopper: chopper.captureReplayPose(),

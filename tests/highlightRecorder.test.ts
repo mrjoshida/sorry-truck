@@ -6,6 +6,7 @@ import {
   packBlownWheelMask,
   type HighlightTruckPose,
 } from '../src/core/HighlightRecorder';
+import { applyOrderedBayerDither } from '../src/render/HighlightGifExporter';
 
 function makeTruckPose(overrides: Partial<HighlightTruckPose> = {}): HighlightTruckPose {
   return {
@@ -113,5 +114,85 @@ describe('HighlightRecorder', () => {
     });
     // FL=bit0 (1), RR1=bit3 (8), RR2=bit5 (32) -> 41
     expect(mask).toBe(41);
+  });
+
+  it('tracks clamped sub-interval impactFlash peaks and reports peakIdx accurately', () => {
+    const rec = new HighlightRecorder();
+    expect(rec.getBestClip().peakIdx).toBe(0);
+
+    const baseInput = {
+      timeSec: 0,
+      combo: 0,
+      dollarsOwed: 1000,
+      nearbyPoliceCount: 0,
+      truck: makeTruckPose(),
+      police: [],
+      chopper: { active: false, pos: [0, 0, 0] as [number, number, number], quat: [0, 0, 0, 1] as [number, number, number, number], swatted: false },
+    };
+
+    for (let i = 0; i < 4; i++) {
+      rec.sample(HIGHLIGHT_SAMPLE_INTERVAL_SEC + 0.001, {
+        ...baseInput,
+        timeSec: i * 0.1,
+      });
+    }
+
+    // Sub-interval flash spike (clamped > 1) must be preserved onto the next emitted frame
+    expect(rec.sample(0.02, { ...baseInput, timeSec: 0.42, impactFlash: 1.8 })).toBe(false);
+    expect(rec.sample(0.02, { ...baseInput, timeSec: 0.44, impactFlash: 0.25 })).toBe(false);
+    rec.recordEvent('rooftop_shear', 'ROOFTOP SHEAR!!');
+    expect(rec.sample(HIGHLIGHT_SAMPLE_INTERVAL_SEC, { ...baseInput, timeSec: 0.5, impactFlash: 0.1 })).toBe(true);
+
+    // Trailing frame with omitted impactFlash defaults to 0
+    rec.sample(HIGHLIGHT_SAMPLE_INTERVAL_SEC + 0.001, {
+      ...baseInput,
+      timeSec: 0.6,
+      impactFlash: undefined,
+    });
+
+    const clip = rec.getBestClip();
+    expect(clip.peakIdx).toBe(4);
+    expect(clip.frames[clip.peakIdx].eventLabel).toBe('ROOFTOP SHEAR!!');
+    expect(clip.frames[clip.peakIdx].impactFlash).toBe(1);
+    expect(clip.frames[5].impactFlash).toBe(0);
+
+    rec.reset();
+    expect(rec.getBestClip().peakIdx).toBe(0);
+  });
+
+  it('applies ordered 4x4 Bayer dithering without altering alpha or protected HUD rects', () => {
+    const w = 16;
+    const h = 8;
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        buf[idx] = 180;
+        buf[idx + 1] = 110;
+        buf[idx + 2] = 60;
+        buf[idx + 3] = 242;
+      }
+    }
+    const skipRects = [{ x: 0, y: 0, w: 4, h: 4 }];
+    applyOrderedBayerDither(buf, w, h, 11, skipRects);
+
+    // Protected HUD box pixels stay untouched
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 4; x++) {
+        const idx = (y * w + x) * 4;
+        expect([buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]]).toEqual([180, 110, 60, 242]);
+      }
+    }
+
+    // Outside box, flat band breaks into multiple quantized tones while keeping alpha intact
+    const uniqueR = new Set<number>();
+    for (let y = 0; y < h; y++) {
+      for (let x = 4; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        uniqueR.add(buf[idx]);
+        expect(buf[idx + 3]).toBe(242);
+      }
+    }
+    expect(uniqueR.size).toBeGreaterThan(4);
   });
 });
