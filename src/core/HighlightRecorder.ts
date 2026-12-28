@@ -271,7 +271,7 @@ export class HighlightRecorder {
       typeof input.trailerWhip01 === 'number' && Number.isFinite(input.trailerWhip01)
         ? Math.max(0, Math.min(1, input.trailerWhip01))
         : 0;
-    const trailerBonus = input.trailer?.visible ? 5 + Math.round(whipClamped * 22) : 0;
+    const trailerBonus = input.trailer?.visible ? Math.round(whipClamped * 10) : 0;
     const continuousBonus =
       input.truck.jawOpen * 16 +
       Math.min(25, input.combo * 2.2) +

@@ -66,7 +66,7 @@ export class HudOverlay {
   private hudGfxLabel!: HTMLElement;
   private hudLookBtn!: HTMLButtonElement;
   private hudLookLabel!: HTMLElement;
-  private jobBadgeEl!: HTMLElement;
+  private jobBadgeEl!: HTMLButtonElement;
   private jobBadgeNameEl!: HTMLElement;
   private jobBadgePerkEl!: HTMLElement;
   private wheelPipEls: HTMLElement[] = [];
@@ -276,7 +276,7 @@ export class HudOverlay {
             </div>
             <div class="health-bar"><div class="health-fill" id="hud-health-fill"></div></div>
           </div>
-          <button type="button" class="job-form-badge hidden" id="hud-job-badge" aria-live="polite" title="Switch unlocked rig kit (J)">
+          <button type="button" class="job-form-badge hidden" id="hud-job-badge" aria-live="polite" disabled>
             <span class="job-form-name" id="hud-job-name"></span>
             <span class="job-form-perk" id="hud-job-perk"></span>
           </button>
@@ -409,7 +409,9 @@ export class HudOverlay {
       cb.onCycleLook?.();
     });
     this.jobBadgeEl.addEventListener('click', () => {
+      if (this.jobBadgeEl.disabled) return;
       cb.onCycleJobForm?.();
+      this.jobBadgeEl.blur();
     });
   }
 
@@ -433,6 +435,8 @@ export class HudOverlay {
     this.prevJobFormKey = key;
     this.jobBadgeEl.classList.remove('hidden');
     this.jobBadgeEl.classList.toggle('is-clickable', clickable);
+    this.jobBadgeEl.disabled = !clickable;
+    this.jobBadgeEl.title = clickable ? 'Switch unlocked rig kit (J)' : '';
     if (def.id === 'stock') {
       this.jobBadgeEl.style.setProperty('--job-color', '#4ade80');
       this.jobBadgeNameEl.textContent = clickable ? 'RIG KITS [J]' : 'RIG KITS';
