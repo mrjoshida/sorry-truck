@@ -56,6 +56,7 @@ import {
 import { PoliceDirector, type CruiserWreckCause } from './entities/PoliceDirector';
 import {
   CivilianTraffic,
+  applyVehicleKitGraphicsQuality,
   createSharedVehicleKit,
   loadCivilianCarsIntoKit,
 } from './entities/CivilianTraffic';
@@ -414,8 +415,16 @@ async function bootstrap(): Promise<void> {
     hud.setGraphicsQuality(quality);
     if (quality === appliedGraphicsQuality) return;
     appliedGraphicsQuality = quality;
+    frameSampleIdx = 0;
+    frameSampleCount = 0;
+    qualityGraceFrames = 12;
+    renderer.setPerformanceTier('high');
     renderer.setGraphicsQuality(quality);
     roadReflector.setGraphicsQuality(quality);
+    duskPools.setGraphicsQuality(quality);
+    truck.setGraphicsQuality(quality);
+    police.setGraphicsQuality(quality);
+    applyVehicleKitGraphicsQuality(sharedVehicleKit, quality);
     worldHandle.treeForest.setGraphicsQuality(quality);
     worldHandle.buildingArchitect.setGraphicsQuality(quality, maxAnisotropy);
     worldHandle.setGraphicsQuality(quality);
@@ -491,6 +500,7 @@ async function bootstrap(): Promise<void> {
   let frameSampleIdx = 0;
   let frameSampleCount = 0;
   let frameIndex = 0;
+  let qualityGraceFrames = 0;
   let prevPhaseForFacecam = 'title';
   let lastMainDrawCalls = 0;
   let lastFacecamDrawCalls = 0;
@@ -1932,9 +1942,13 @@ async function bootstrap(): Promise<void> {
     const rawDtMs = nowMs - prevMs;
     const dt = Math.min(0.05, rawDtMs / 1000);
     prevMs = nowMs;
-    frameSamples[frameSampleIdx] = rawDtMs;
-    frameSampleIdx = (frameSampleIdx + 1) % frameSamples.length;
-    frameSampleCount = Math.min(frameSamples.length, frameSampleCount + 1);
+    if (qualityGraceFrames > 0) {
+      qualityGraceFrames--;
+    } else {
+      frameSamples[frameSampleIdx] = rawDtMs;
+      frameSampleIdx = (frameSampleIdx + 1) % frameSamples.length;
+      frameSampleCount = Math.min(frameSamples.length, frameSampleCount + 1);
+    }
     frameIndex++;
 
     elapsedSec += dt;
@@ -2301,22 +2315,16 @@ async function bootstrap(): Promise<void> {
     hud.setFacecamState(jawOpen, truck.isWincing(), snap, elapsedSec);
 
     if (snap.phase !== 'title' && !isPhoto) {
-      const renderFacecamNow = perfTier === 'high' || frameIndex % 2 === 0;
-      if (renderFacecamNow) {
-        facecam.render(
-          renderer.renderer,
-          renderer.scene,
-          hud.getFacecamViewportEl(),
-          (outPos, outLook, outUp) => truck.getFacecamTransform(outPos, outLook, outUp),
-          jawOpen,
-        );
-        lastTotalDrawCalls = renderer.renderer.info.render.calls;
-        lastFacecamDrawCalls = lastTotalDrawCalls - lastMainDrawCalls;
-        lastTriangles = renderer.renderer.info.render.triangles;
-      } else {
-        lastTotalDrawCalls = lastMainDrawCalls;
-        lastFacecamDrawCalls = 0;
-      }
+      facecam.render(
+        renderer.renderer,
+        renderer.scene,
+        hud.getFacecamViewportEl(),
+        (outPos, outLook, outUp) => truck.getFacecamTransform(outPos, outLook, outUp),
+        jawOpen,
+      );
+      lastTotalDrawCalls = renderer.renderer.info.render.calls;
+      lastFacecamDrawCalls = lastTotalDrawCalls - lastMainDrawCalls;
+      lastTriangles = renderer.renderer.info.render.triangles;
     } else {
       lastTotalDrawCalls = lastMainDrawCalls;
       lastFacecamDrawCalls = 0;

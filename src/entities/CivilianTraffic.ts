@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { versionedAssetUrl } from '../core/BuildVersion';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PLANET_RADIUS, parallelTransportForward, surfaceBasis, surfacePoint, surfaceTransformMatrix } from '../world/PlanetMath';
 import { getScenicBeltwayNormals, getScenicBeltwayPoint } from '../world/RoadNetwork';
@@ -497,6 +498,21 @@ export function createSharedVehicleKit(): SharedVehicleKit {
     glbAssets: new Map(),
     glbLoaded: false,
   };
+}
+
+export function applyVehicleKitGraphicsQuality(kit: SharedVehicleKit, quality: GraphicsQuality): void {
+  const isUltra = quality === 'ultra';
+  for (const mat of kit.bodyMats) {
+    mat.envMapIntensity = isUltra ? 2.0 : 1.0;
+    mat.roughness = isUltra ? 0.16 : 0.34;
+    mat.metalness = isUltra ? 0.42 : 0.28;
+  }
+  kit.glassMat.envMapIntensity = isUltra ? 2.3 : 1.0;
+  kit.glassMat.roughness = isUltra ? 0.06 : 0.14;
+  kit.trimMat.envMapIntensity = isUltra ? 1.65 : 1.0;
+  for (const glb of kit.glbAssets.values()) {
+    glb.trimMat.envMapIntensity = isUltra ? 1.65 : 1.0;
+  }
 }
 
 /** Build a 3-draw-call GLB traffic car (or 5-draw-call procedural fallback) reusing shared geometries. */

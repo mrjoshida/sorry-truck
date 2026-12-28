@@ -10,10 +10,10 @@ export interface PhotoFilterOption {
 }
 
 export const PHOTO_FILTERS: readonly PhotoFilterOption[] = [
-  { id: 'dusk', label: 'DUSK 2383', index: 0 },
+  { id: 'dusk', label: 'DUSK 35MM', index: 0 },
   { id: 'vhs', label: 'CH.04 VHS', index: 1 },
   { id: 'noir', label: 'NOIR INK', index: 2 },
-  { id: 'clean', label: 'CLEAN RAW', index: 3 },
+  { id: 'clean', label: 'CLEAN LENS', index: 3 },
 ] as const;
 
 export const PHOTO_FILTER_INDEX: Readonly<Record<PhotoFilter, number>> = {
@@ -887,8 +887,8 @@ export class PhotoMode {
           ).join('')}
         </div>
         <label class="photo-roll-group" for="photo-roll-slider">
-          <span class="photo-roll-label">DUTCH</span>
-          <input id="photo-roll-slider" type="range" min="${PHOTO_ROLL_MIN}" max="${PHOTO_ROLL_MAX}" step="1" value="${DEFAULT_PHOTO_ROLL_DEG}" aria-label="Dutch tilt angle" />
+          <span class="photo-roll-label">TILT</span>
+          <input id="photo-roll-slider" type="range" min="${PHOTO_ROLL_MIN}" max="${PHOTO_ROLL_MAX}" step="1" value="${DEFAULT_PHOTO_ROLL_DEG}" aria-label="Camera tilt angle" />
         </label>
         <button type="button" class="photo-btn photo-stamp-btn" id="photo-stamp-btn" aria-pressed="true">STAMP: ON</button>
         <button type="button" class="photo-btn photo-snap-btn" id="photo-snap-btn">SNAP PNG</button>

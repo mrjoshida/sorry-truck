@@ -1,0 +1,315 @@
+name: Agent Handoff & Discord Alerts
+
+on:
+  pull_request_target:
+    types: [opened, ready_for_review, synchronize, closed]
+  pull_request_review:
+    types: [submitted]
+  issue_comment:
+    types: [created]
+  workflow_dispatch: {}
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  handoff:
+    name: Coordinate Turn Labels & Alerts
+    runs-on: ubuntu-latest
+    env:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+    steps:
+      - name: Run agent handoff script
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const sender = context.payload.sender;
+            if (sender && sender.type === 'Bot') {
+              core.info('Ignoring bot sender.');
+              return;
+            }
+
+            const LABEL_REVIEWER = 'agent:reviewer-turn';
+            const LABEL_AUTHOR = 'agent:author-turn';
+            const LABEL_HUMAN = 'needs-human';
+            const OVERLAP_MARKER = '<!-- agent-overlap-warning -->';
+            const MAX_ROUNDS = 3;
+
+            async function sendDiscord(content, embeds) {
+              const url = process.env.DISCORD_WEBHOOK_URL;
+              if (!url) {
+                core.info('DISCORD_WEBHOOK_URL secret is not configured; skipping Discord alert.');
+                return false;
+              }
+              const payload = embeds ? { content, embeds } : { content };
+              const res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+              });
+              if (!res.ok) {
+                const body = await res.text();
+                core.warning(`Discord webhook returned ${res.status}: ${body.slice(0, 200)}`);
+                return false;
+              }
+              return true;
+            }
+
+            async function getCurrentLabels(issueNumber) {
+              const { data } = await github.rest.issues.listLabelsOnIssue({
+                owner,
+                repo,
+                issue_number: issueNumber,
+              });
+              return new Set(data.map((l) => l.name));
+            }
+
+            async function ensureLabels(issueNumber, add, remove) {
+              const current = await getCurrentLabels(issueNumber);
+              for (const name of remove) {
+                if (current.has(name)) {
+                  await github.rest.issues.removeLabel({
+                    owner,
+                    repo,
+                    issue_number: issueNumber,
+                    name,
+                  });
+                  current.delete(name);
+                }
+              }
+              const toAdd = add.filter((name) => !current.has(name));
+              if (toAdd.length > 0) {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                  labels: toAdd,
+                });
+              }
+            }
+
+            async function listPrFilenames(prNumber) {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner,
+                repo,
+                pull_number: prNumber,
+                per_page: 100,
+              });
+              return new Set(files.map((f) => f.filename));
+            }
+
+            async function checkOverlaps(pr) {
+              const openPrs = await github.paginate(github.rest.pulls.list, {
+                owner,
+                repo,
+                state: 'open',
+                per_page: 100,
+              });
+              const myFiles = await listPrFilenames(pr.number);
+              const conflicts = [];
+
+              for (const other of openPrs) {
+                if (other.number === pr.number) continue;
+                const otherFiles = await listPrFilenames(other.number);
+                const shared = [...myFiles].filter((f) => otherFiles.has(f)).sort();
+                if (shared.length > 0) {
+                  conflicts.push({
+                    number: other.number,
+                    title: other.title,
+                    author: other.user?.login || 'unknown',
+                    url: other.html_url,
+                    shared,
+                  });
+                }
+              }
+
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: pr.number,
+                per_page: 100,
+              });
+              const existing = comments.find((c) => c.body && c.body.includes(OVERLAP_MARKER));
+
+              if (conflicts.length > 0) {
+                const lines = conflicts.map((c) => {
+                  const preview = c.shared.slice(0, 8).map((f) => `\`${f}\``).join(', ');
+                  const more = c.shared.length > 8 ? ` (+${c.shared.length - 8} more)` : '';
+                  return `* PR #${c.number} ([${c.title}](${c.url}) by @${c.author}): ${preview}${more}`;
+                });
+                const body = [
+                  OVERLAP_MARKER,
+                  '### File Overlap Warning',
+                  'This PR modifies files that are also changed in other open PRs. Coordinate before editing further to avoid competing fixes:',
+                  '',
+                  ...lines,
+                ].join('\n');
+
+                if (existing) {
+                  await github.rest.issues.updateComment({
+                    owner,
+                    repo,
+                    comment_id: existing.id,
+                    body,
+                  });
+                } else {
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pr.number,
+                    body,
+                  });
+                }
+
+                const discordLines = conflicts.map(
+                  (c) => `PR #${c.number} (${c.shared.slice(0, 5).join(', ')})`,
+                );
+                await sendDiscord(
+                  `Overlap warning on PR #${pr.number} (${pr.title}): shares files with ${discordLines.join('; ')}. ${pr.html_url}`,
+                );
+              } else if (existing && !existing.body.includes('Overlap cleared')) {
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existing.id,
+                  body: `${OVERLAP_MARKER}\n### File Overlap Cleared\nNo remaining changed-file overlap with other open PRs.`,
+                });
+              }
+            }
+
+            if (context.eventName === 'workflow_dispatch') {
+              const sent = await sendDiscord(
+                `Discord PR alerts are wired and working for ${owner}/${repo}.`,
+              );
+              core.info(sent ? 'Sent test Discord ping.' : 'Skipped Discord ping (no secret set).');
+              return;
+            }
+
+            if (context.eventName === 'pull_request_target') {
+              const action = context.payload.action;
+              const pr = context.payload.pull_request;
+              if (!pr) return;
+
+              if (action === 'closed') {
+                await ensureLabels(pr.number, [], [LABEL_REVIEWER, LABEL_AUTHOR]);
+                if (pr.merged) {
+                  await sendDiscord(`PR #${pr.number} merged: ${pr.title}. ${pr.html_url}`);
+                }
+                return;
+              }
+
+              await checkOverlaps(pr);
+
+              if (!pr.draft && (action === 'opened' || action === 'ready_for_review')) {
+                await ensureLabels(pr.number, [LABEL_REVIEWER], [LABEL_AUTHOR]);
+                await sendDiscord(
+                  `PR #${pr.number} ready for review (${pr.user?.login || 'unknown'}): ${pr.title}. ${pr.html_url}`,
+                );
+              }
+              return;
+            }
+
+            if (context.eventName === 'pull_request_review') {
+              if (context.payload.action !== 'submitted') return;
+              const pr = context.payload.pull_request;
+              const review = context.payload.review;
+              if (!pr || !review) return;
+
+              const reviewer = review.user?.login || '';
+              const author = pr.user?.login || '';
+              if (!reviewer || reviewer === author) return;
+
+              const state = (review.state || '').toLowerCase();
+              if (state === 'approved') {
+                await ensureLabels(pr.number, [], [LABEL_REVIEWER, LABEL_AUTHOR]);
+                await sendDiscord(
+                  `PR #${pr.number} approved by ${reviewer}: ${pr.title}. ${pr.html_url}`,
+                );
+                return;
+              }
+
+              const labels = await getCurrentLabels(pr.number);
+              const shouldFlip =
+                state === 'changes_requested' ||
+                (state === 'commented' && labels.has(LABEL_REVIEWER));
+              if (!shouldFlip) return;
+
+              const allReviews = await github.paginate(github.rest.pulls.listReviews, {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              const nonAuthorChangeRequests = allReviews.filter(
+                (r) =>
+                  r.user?.login &&
+                  r.user.login !== author &&
+                  r.user.type !== 'Bot' &&
+                  (r.state || '').toLowerCase() === 'changes_requested',
+              ).length;
+
+              if (nonAuthorChangeRequests >= MAX_ROUNDS) {
+                await ensureLabels(pr.number, [LABEL_HUMAN], [LABEL_REVIEWER, LABEL_AUTHOR]);
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  body: [
+                    '### 3-Round Circuit Breaker Triggered',
+                    `This PR has reached ${nonAuthorChangeRequests} non-author change-request reviews. Automated agent loops should stop here.`,
+                    '',
+                    `Tagging @${owner} and @${author} for a human decision.`,
+                  ].join('\n'),
+                });
+                await sendDiscord(
+                  `PR #${pr.number} needs human review (3-round circuit breaker tripped): ${pr.title}. ${pr.html_url}`,
+                );
+              } else {
+                await ensureLabels(pr.number, [LABEL_AUTHOR], [LABEL_REVIEWER]);
+                await sendDiscord(
+                  `PR #${pr.number} reviewed by ${reviewer} (author turn): ${pr.title}. ${pr.html_url}`,
+                );
+              }
+              return;
+            }
+
+            if (context.eventName === 'issue_comment') {
+              if (context.payload.action !== 'created') return;
+              const issue = context.payload.issue;
+              const comment = context.payload.comment;
+              if (!issue || !issue.pull_request || !comment) return;
+
+              const commenter = comment.user?.login || '';
+              const prAuthor = issue.user?.login || '';
+              const assoc = comment.author_association || '';
+              const authorized =
+                commenter === prAuthor ||
+                assoc === 'OWNER' ||
+                assoc === 'MEMBER' ||
+                assoc === 'COLLABORATOR';
+              if (!authorized) {
+                core.info(`Ignoring command from unauthorized user ${commenter} (${assoc}).`);
+                return;
+              }
+
+              const cmd = (comment.body || '').trim().split(/\s+/)[0].toLowerCase();
+              const prUrl = issue.pull_request.html_url || issue.html_url;
+              if (cmd === '/ready') {
+                await ensureLabels(issue.number, [LABEL_REVIEWER], [LABEL_AUTHOR]);
+                await sendDiscord(
+                  `PR #${issue.number} marked ready for review by ${commenter}: ${issue.title}. ${prUrl}`,
+                );
+              } else if (cmd === '/author-turn') {
+                await ensureLabels(issue.number, [LABEL_AUTHOR], [LABEL_REVIEWER]);
+                await sendDiscord(
+                  `PR #${issue.number} handed back to author by ${commenter}: ${issue.title}. ${prUrl}`,
+                );
+              } else if (cmd === '/needs-human') {
+                await ensureLabels(issue.number, [LABEL_HUMAN], [LABEL_REVIEWER, LABEL_AUTHOR]);
+                await sendDiscord(
+                  `PR #${issue.number} flagged needs-human by ${commenter}: ${issue.title}. ${prUrl}`,
+                );
+              }
+            }

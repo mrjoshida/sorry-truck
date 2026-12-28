@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
 import { ColorGradePass } from './ColorGradePass';
@@ -49,20 +50,24 @@ function createTwilightEnvScene(): { scene: THREE.Scene; dispose: () => void } {
       varying vec3 vDir;
       void main() {
         float h = vDir.y;
-        vec3 zenith = vec3(0.08, 0.14, 0.30);
-        vec3 mid = vec3(0.22, 0.38, 0.56);
-        vec3 horizon = vec3(1.15, 0.58, 0.32);
-        vec3 ground = vec3(0.08, 0.10, 0.16);
+        vec3 zenith = vec3(0.06, 0.12, 0.30);
+        vec3 mid = vec3(0.24, 0.44, 0.68);
+        vec3 horizon = vec3(1.55, 0.72, 0.34);
+        vec3 ground = vec3(0.09, 0.12, 0.20);
         vec3 col = h >= 0.0
-          ? mix(mix(horizon, mid, smoothstep(0.0, 0.25, h)), zenith, smoothstep(0.20, 0.72, h))
-          : mix(horizon * 0.65, ground, smoothstep(0.0, -0.35, h));
-        // Warm golden sunset lobe
+          ? mix(mix(horizon, mid, smoothstep(0.0, 0.24, h)), zenith, smoothstep(0.18, 0.70, h))
+          : mix(horizon * 0.68, ground, smoothstep(0.0, -0.35, h));
+        // Luminous golden sunset horizon ribbon
         vec3 sunDir = normalize(vec3(0.36, 0.24, -0.90));
-        float sunDot = max(0.0, dot(vDir, sunDir));
-        col += vec3(2.8, 1.55, 0.78) * pow(sunDot, 14.0);
+        float sunDot = max(1e-4, dot(vDir, sunDir));
+        col += vec3(3.8, 1.95, 0.88) * pow(sunDot, 12.0);
         // Cool twilight cyan rim opposite the sun
-        float oppDot = max(0.0, dot(vDir, -sunDir));
-        col += vec3(0.25, 0.45, 0.78) * pow(oppDot, 4.0) * 0.65;
+        float oppDot = max(1e-4, dot(vDir, -sunDir));
+        col += vec3(0.38, 0.72, 1.25) * pow(oppDot, 3.2) * 0.85;
+        // Warm overhead highway sodium strip reflections for sweeping lacquer/chrome highlights
+        float stripMask = smoothstep(0.58, 0.72, h) * smoothstep(0.92, 0.74, h);
+        float stripBand = smoothstep(0.35, 0.88, sin(atan(vDir.z, vDir.x) * 6.0));
+        col += vec3(1.9, 1.15, 0.62) * stripMask * stripBand * 0.95;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -83,8 +88,10 @@ export class SceneRenderer {
   readonly camera: THREE.PerspectiveCamera;
   readonly composer: EffectComposer;
   readonly bloomPass: UnrealBloomPass;
+  readonly smaaPass: SMAAPass;
   readonly colorGradePass: ColorGradePass;
   readonly sunLight: THREE.DirectionalLight;
+  readonly rimLight: THREE.DirectionalLight;
   readonly isMobile: boolean;
 
   private readonly _up = new THREE.Vector3(1, 0, 0);
@@ -175,10 +182,18 @@ export class SceneRenderer {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
+    // 35mm Live cool twilight-cyan rim light opposite the warm sunset key (shadowless)
+    this.rimLight = new THREE.DirectionalLight(0x6ec5ff, 0.0);
+    this.rimLight.position.set(-80, 65, 130);
+    this.rimLight.castShadow = false;
+    this.rimLight.layers.enable(1);
+    this.scene.add(this.rimLight);
+    this.scene.add(this.rimLight.target);
+
     this.addSkyBackdrop();
     this.focusShadowsOn(new THREE.Vector3(110, 0, 0), true);
 
-    // Post-processing: Classic lightweight RenderTarget (Ultra upgrades desktop to 4x MSAA)
+    // Post-processing: clean non-multisampled HalfFloatType targets (zero Metal MSAA resolve blackouts)
     const halfW = Math.max(1, Math.floor(window.innerWidth * 0.5));
     const halfH = Math.max(1, Math.floor(window.innerHeight * 0.5));
     this.composer = new EffectComposer(this.renderer);
@@ -190,10 +205,41 @@ export class SceneRenderer {
       0.46,
       0.98,
     );
+    // Sanitize non-finite / negative / runaway HalfFloat values before luminance & blur chain
+    this.bloomPass.materialHighPassFilter.fragmentShader = /* glsl */ `
+      uniform sampler2D tDiffuse;
+      uniform vec3 defaultColor;
+      uniform float defaultOpacity;
+      uniform float luminosityThreshold;
+      uniform float smoothWidth;
+      varying vec2 vUv;
+
+      float safeHdr(float x) {
+        return (x >= 0.0 && x <= 65000.0) ? clamp(x, 0.0, 12.0) : 0.0;
+      }
+
+      void main() {
+        vec4 raw = texture2D(tDiffuse, vUv);
+        vec3 safe = vec3(safeHdr(raw.r), safeHdr(raw.g), safeHdr(raw.b));
+        float v = dot(safe, vec3(0.2126, 0.7152, 0.0722));
+        vec4 outputColor = vec4(defaultColor.rgb, defaultOpacity);
+        float alpha = smoothstep(luminosityThreshold, luminosityThreshold + smoothWidth, v);
+        gl_FragColor = mix(outputColor, vec4(safe, 1.0), alpha);
+      }
+    `;
+    this.bloomPass.materialHighPassFilter.needsUpdate = true;
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
     this.colorGradePass = new ColorGradePass();
+    this.colorGradePass.setResolution(window.innerWidth * initDpr, window.innerHeight * initDpr);
     this.composer.addPass(this.colorGradePass);
+    // Desktop 35mm Live anti-aliasing (safe post-process AA without MSAA ping-pong FBO hazards)
+    this.smaaPass = new SMAAPass(
+      Math.max(1, Math.floor(window.innerWidth * initDpr)),
+      Math.max(1, Math.floor(window.innerHeight * initDpr)),
+    );
+    this.smaaPass.enabled = false;
+    this.composer.addPass(this.smaaPass);
 
     window.addEventListener('resize', this.handleResize);
   }
@@ -284,7 +330,7 @@ export class SceneRenderer {
           }
 
           // Stylized glowing solar horizon halo + crisp Firewatch solar disc
-          float sunDot = max(0.0, dot(viewDir, sunD));
+          float sunDot = max(1e-4, dot(viewDir, sunD));
           float horizMask = smoothstep(-0.24, 0.06, h) * (1.0 - smoothstep(0.55, 0.95, h));
           col += horizonColor * pow(sunDot, 4.0) * 0.44 * horizMask;
           col += glowColor * pow(sunDot, 22.0) * 0.62 * horizMask;
@@ -293,32 +339,40 @@ export class SceneRenderer {
 
           vec3 tangentCoord = viewDir - up * h;
           if (uUltra > 0.5) {
-            // Ultra: volumetric multi-octave FBM twilight cloud deck with sunset rim-lit undersides
+            // 35mm Live: subtle golden crepuscular sun-rays fanning upward from the horizon disc
             vec3 refAxis = abs(up.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
             vec3 skyT = normalize(cross(refAxis, up));
             vec3 skyB = normalize(cross(up, skyT));
-            float projScale = 1.0 / (max(h, 0.06) + 0.22);
-            vec2 cloudUv = vec2(dot(tangentCoord, skyT), dot(tangentCoord, skyB)) * projScale * 1.45;
+            float az = atan(dot(tangentCoord, skyB), dot(tangentCoord, skyT));
+            float rayBand = 0.5 + 0.5 * sin(az * 14.0 + h * 1.5);
+            float rayMask = pow(max(1e-4, sunDot), 3.0) * smoothstep(-0.02, 0.14, h) * (1.0 - smoothstep(0.26, 0.68, h));
+            col += glowColor * rayBand * rayMask * 0.28;
+
+            // Volumetric multi-layer FBM twilight clouds with backlit coral-gold rims
+            float projScale = 1.0 / (max(h, 0.06) + 0.20);
+            vec2 cloudUv = vec2(dot(tangentCoord, skyT), dot(tangentCoord, skyB)) * projScale * 1.55;
             float nMain = skyFbm(cloudUv);
-            float nDetail = skyFbm(cloudUv * 2.4 + vec2(4.1, -2.8));
-            float density = smoothstep(0.42, 0.78, nMain * 0.72 + nDetail * 0.28);
-            float altMask = smoothstep(0.02, 0.15, h) * (1.0 - smoothstep(0.50, 0.88, h));
+            float nDetail = skyFbm(cloudUv * 2.5 + vec2(4.1, -2.8));
+            float density = smoothstep(0.40, 0.76, nMain * 0.70 + nDetail * 0.30);
+            float altMask = smoothstep(0.02, 0.14, h) * (1.0 - smoothstep(0.48, 0.86, h));
             float cloudMask = density * altMask;
 
-            // Sunlit coral-gold cloud belly vs deep cool indigo-slate cloud tops
-            float rimLight = smoothstep(0.32, 0.74, nDetail) * pow(sunDot, 1.8);
-            vec3 cloudDark = mix(zenithColor * 1.35, midColor * 0.95, 0.5);
-            vec3 cloudWarm = mix(horizonColor * 1.15, glowColor * 1.25, rimLight);
-            vec3 cloudCol = mix(cloudDark, cloudWarm, clamp(pow(sunDot, 1.6) * 0.85 + rimLight * 0.45, 0.0, 1.0));
-            col = mix(col, cloudCol, cloudMask * 0.58);
+            float rimLight = smoothstep(0.28, 0.72, nDetail) * pow(max(1e-4, sunDot), 1.6);
+            vec3 cloudDark = mix(zenithColor * 1.32, midColor * 0.92, 0.5);
+            vec3 cloudWarm = mix(horizonColor * 1.24, glowColor * 1.38, rimLight);
+            vec3 cloudCol = mix(cloudDark, cloudWarm, clamp(pow(max(1e-4, sunDot), 1.5) * 0.90 + rimLight * 0.50, 0.0, 1.0));
+            col = mix(col, cloudCol, cloudMask * 0.64);
 
-            // Subtle crisp early-dusk stars near deep cobalt zenith
-            if (h > 0.34) {
-              vec2 starCell = floor(cloudUv * 54.0);
-              float sVal = skyHash(starCell);
-              if (sVal > 0.992) {
-                float starBright = smoothstep(0.34, 0.72, h) * (1.0 - cloudMask) * ((sVal - 0.992) / 0.008);
-                col += vec3(0.88, 0.92, 1.0) * starBright * 0.55;
+            // Crisp pinpoint dusk stars hashed on 3D unit viewDir (never stretched across cloud UVs!)
+            if (h > 0.26) {
+              vec3 sCell = floor(viewDir * 190.0);
+              float sVal = skyHash(sCell.xz + sCell.yy * 37.3);
+              if (sVal > 0.991) {
+                vec3 sCenter = (sCell + 0.5) / 190.0;
+                float sDist = length(viewDir - normalize(sCenter)) * 190.0;
+                float pinpoint = 1.0 - smoothstep(0.18, 0.52, sDist);
+                float starBright = smoothstep(0.26, 0.68, h) * (1.0 - cloudMask) * pinpoint * ((sVal - 0.991) / 0.009);
+                col += vec3(0.92, 0.95, 1.0) * starBright * 0.85;
               }
             }
           } else {
@@ -328,7 +382,7 @@ export class SceneRenderer {
             float cloudBand = smoothstep(0.08, 0.58, wave) *
                               smoothstep(-0.02, 0.12, h) *
                               (1.0 - smoothstep(0.28, 0.68, h));
-            vec3 cloudTint = mix(midColor * 1.18, glowColor * 1.05, pow(sunDot, 2.5));
+            vec3 cloudTint = mix(midColor * 1.18, glowColor * 1.05, pow(max(1e-4, sunDot), 2.5));
             col = mix(col, cloudTint, cloudBand * 0.28);
           }
 
@@ -385,15 +439,16 @@ export class SceneRenderer {
       }
       this.scene.environment = this.ultraEnvTex;
       if ('environmentIntensity' in this.scene) {
-        this.scene.environmentIntensity = 0.88;
+        this.scene.environmentIntensity = 1.08;
       }
-      // Lift cool twilight shadow fill so shadowed brick/concrete walls retain rich form (no crushed #050505 blacks)
-      this.hemiLight.color.setHex(0x6c8ec4);
-      this.hemiLight.groundColor.setHex(0x3a2b22);
-      this.hemiLight.intensity = 0.94;
-      this.sunLight.intensity = 2.95;
-      // Subtle warm-amber PNW dusk aerial haze separating foreground props from distant horizon buildings
-      this.scene.fog = new THREE.FogExp2(0x7c5550, 0.0040);
+      // Lift cool twilight shadow fill so shadowed walls retain crisp architectural form
+      this.hemiLight.color.setHex(0x6c94d4);
+      this.hemiLight.groundColor.setHex(0x423026);
+      this.hemiLight.intensity = 1.02;
+      this.sunLight.intensity = 3.25;
+      this.rimLight.intensity = 1.15;
+      // Rich warm-amber PNW dusk aerial haze separating foreground from distant skyline
+      this.scene.fog = new THREE.FogExp2(0x82554e, 0.0044);
     } else {
       this.scene.environment = this.classicEnvTex;
       if ('environmentIntensity' in this.scene) {
@@ -403,6 +458,7 @@ export class SceneRenderer {
       this.hemiLight.groundColor.setHex(0x1a1e2e);
       this.hemiLight.intensity = 0.72;
       this.sunLight.intensity = 2.65;
+      this.rimLight.intensity = 0.0;
       this.scene.fog = new THREE.FogExp2(0x3a4a66, 0.0028);
     }
 
@@ -422,27 +478,16 @@ export class SceneRenderer {
     // 3. Sky shader volumetric clouds + zenith stars
     this.skyUniforms.uUltra.value = isUltra ? 1.0 : 0.0;
 
-    // 4. Refined bloom & cleaner Ultra post-processing
-    this.bloomPass.strength = isUltra ? 0.28 : 0.34;
-    this.bloomPass.radius = isUltra ? 0.52 : 0.46;
-    this.bloomPass.threshold = isUltra ? 0.94 : 0.98;
+    // 4. Refined bloom & cleaner 35mm Live post-processing
+    this.bloomPass.strength = isUltra ? 0.34 : 0.34;
+    this.bloomPass.radius = isUltra ? 0.56 : 0.46;
+    this.bloomPass.threshold = isUltra ? 0.90 : 0.98;
     this.colorGradePass.setUltra(isUltra);
 
-    // 5. Desktop 4x MSAA in Ultra only (Classic stays lightweight at samples = 0)
-    const targetSamples = !this.isMobile && isUltra ? 4 : 0;
-    if (this.composer.renderTarget1.samples !== targetSamples) {
-      const w = window.innerWidth;
-      const h = Math.max(1, window.innerHeight);
-      const dpr = computeCappedPixelRatio(w, h, this.isMobile, quality);
-      const rt = new THREE.WebGLRenderTarget(
-        Math.max(1, Math.floor(w * dpr)),
-        Math.max(1, Math.floor(h * dpr)),
-        { samples: targetSamples, type: THREE.HalfFloatType },
-      );
-      this.composer.reset(rt);
-    }
+    // 5. Desktop SMAA anti-aliasing in Ultra only (safe non-MSAA render targets everywhere)
+    this.smaaPass.enabled = !this.isMobile && isUltra;
 
-    // 6. Higher DPR cap for crisp Ultra rendering
+    // 6. Higher DPR cap for crisp 35mm Live rendering
     this.handleResize();
   }
 
@@ -475,6 +520,12 @@ export class SceneRenderer {
     this.sunLight.position.copy(targetPos).addScaledVector(this._sunDir, 130);
     this.sunLight.target.position.copy(targetPos);
     this.sunLight.target.updateMatrixWorld();
+    this.rimLight.position
+      .copy(targetPos)
+      .addScaledVector(this._up, 52)
+      .addScaledVector(this._tangent, -115);
+    this.rimLight.target.position.copy(targetPos);
+    this.rimLight.target.updateMatrixWorld();
     this.skyUniforms.uLocalUp.value.copy(this._up);
     this.skyUniforms.uSunDir.value.copy(this._sunDir);
     if (refreshShadowMap) {
@@ -498,6 +549,8 @@ export class SceneRenderer {
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    this.colorGradePass.setResolution(w * dpr, h * dpr);
+    this.smaaPass.setSize(Math.max(1, Math.floor(w * dpr)), Math.max(1, Math.floor(h * dpr)));
   };
 
   dispose(): void {

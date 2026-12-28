@@ -246,7 +246,7 @@ export function buildSmallEarth(
            );
          }
          float triDetail(vec3 wp, vec3 wn, float scale) {
-           vec3 blend = abs(wn);
+           vec3 blend = max(abs(wn), vec3(1e-4));
            blend = pow(blend, vec3(4.0));
            blend /= max(0.0001, blend.x + blend.y + blend.z);
            float nx = pNoise(wp.yz * scale);
@@ -295,11 +295,11 @@ export function buildSmallEarth(
            float lumaR = dot(baseR, vec3(0.299, 0.587, 0.114));
            float isAsphaltR = (1.0 - smoothstep(0.03, 0.085, maxR - minR)) * (1.0 - smoothstep(0.16, 0.34, lumaR));
            float isGrassR = smoothstep(0.015, 0.06, baseR.g - max(baseR.r, baseR.b) * 0.88);
-           // Irregular rain puddles on matte asphalt (dry tarmac 0.86 vs localized glossy puddles 0.14)
-           float pPatch = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.32) * 0.68
-                        + triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.95) * 0.32;
-           float puddle = smoothstep(0.56, 0.72, pPatch);
-           float asphaltRough = mix(0.86, 0.14, puddle);
+           // Irregular glossy rain puddles & streaks on matte asphalt (dry tarmac 0.86 vs wet mirror streaks 0.08)
+           float pPatch = triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.30) * 0.65
+                        + triDetail(vPlanetWorldPos, vPlanetWorldNormal, 0.92) * 0.35;
+           float puddle = smoothstep(0.50, 0.68, pPatch);
+           float asphaltRough = mix(0.86, 0.08, puddle);
            roughnessFactor = mix(roughnessFactor, asphaltRough, isAsphaltR);
            // Push grass to truly matte velvety turf (0.95) — zero glittery sandpaper specular!
            roughnessFactor = mix(roughnessFactor, 0.95, isGrassR);

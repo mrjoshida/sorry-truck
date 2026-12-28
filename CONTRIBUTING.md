@@ -48,10 +48,14 @@ git checkout -b feat/my-cool-setpiece
   - Desktop (`1280x720`): keep `.title-actions` on one line and keep tilted `.title-sticker` clear of pickers (`gap: 24px`).
   - Mobile portrait (`390x844`): keep `.top-utility-bar` at 5 pills so it never collides with `.hud-top-right` wanted stars or `$OWED`, and anchor title options below the hero truck so the cab stays unobstructed.
   - Phone landscape (`844x390`): hide `.hud-pill-gfx` so the top bar clears the centered `.mission-card`, and lay title pickers side-by-side so nothing overflows vertically.
-- **Honor adaptive `perfTier` & GPU hygiene:** New graphics modes must respect `refreshShadowMap` and `allowReflectRender` (never force hardcoded 60Hz shadow or reflector overrides when `perfTier` steps down to `medium` or `low`). Scope heavy post-processing (such as desktop 4x MSAA) to `ultra` so `classic` stays lightweight, skip redundant startup texture/material work when `classic` is active, and dispose temporary geometries, materials, and PMREM scenes immediately after use.
+- **Honor adaptive `perfTier` & GPU hygiene:** New graphics modes must respect `refreshShadowMap` and `allowReflectRender` (never force hardcoded 60Hz shadow or reflector overrides when `perfTier` steps down to `medium` or `low`). Scope heavy post-processing (such as desktop SMAA; avoid multisampled `HalfFloatType` `EffectComposer` render targets on macOS/Metal) to `ultra` so `classic` stays lightweight, skip redundant startup texture/material work when `classic` is active, and dispose temporary geometries, materials, and PMREM scenes immediately after use.
 - **Share world constants:** Import shared coordinates and radii (such as `HARBOR_LAT`, `HARBOR_LON`, and `HARBOR_WATER_ANGLE` from `src/world/PlanetBuilder.ts`) instead of duplicating magic numbers across modules.
 - **Pure state machines:** Keep new gameplay mechanics and setpiece state machines headless-safe (no Three.js or DOM dependency where avoidable) so they are easy to unit-test in Vitest.
 - **No secrets or local paths:** Never commit `.env` files, personal absolute paths, or generated `docs/qa/*.png` artifacts.
+
+## Multi-Agent PR Coordination
+
+Read the **Multi-Agent PR Coordination Protocol** in `AGENTS.md` before opening or reviewing a PR. In short: run the pre-flight open-PR check so work never overlaps, claim non-trivial work early with a Draft PR or `in-progress` issue, leave branch edits strictly to the PR author, and comment `/ready` on fork PRs whenever you want the automation to flip the turn label to `agent:reviewer-turn` and alert Discord.
 
 ## Before Opening a Pull Request
 

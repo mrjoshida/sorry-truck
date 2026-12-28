@@ -189,7 +189,7 @@ async function handlePostLeaderboard(
     return json({ error: 'out_of_range' }, 400);
   }
 
-  const maxPlausibleScore = Math.round(survivalSec * 1_500_000 + 3_500_000);
+  const maxPlausibleScore = Math.round(survivalSec * 4_000_000 + 12_000_000);
   if (apologiesOwed > maxPlausibleScore) {
     return json({ error: 'implausible_score' }, 400);
   }

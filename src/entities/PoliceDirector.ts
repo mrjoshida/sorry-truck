@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { versionedAssetUrl } from '../core/BuildVersion';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import {
   PLANET_RADIUS,
   greatCircleDistance,
@@ -100,9 +101,48 @@ export class PoliceDirector {
   private readonly spikeGeo = new THREE.ConeGeometry(0.11, 0.36, 4);
   private readonly spikeBarMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xd97706, emissiveIntensity: 1.2, roughness: 0.4 });
   private readonly spikeMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.3, metalness: 0.85 });
+  private isUltra = false;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+  }
+
+  private applyMaterialQuality(mat: THREE.MeshStandardMaterial): void {
+    const nm = mat.name;
+    if (nm === 'Tire' || nm === 'LightbarRed' || nm === 'LightbarBlue' || nm === 'LightRed' || nm === 'LightBlue') return;
+    if (this.isUltra) {
+      mat.envMapIntensity = nm === 'Rim' || nm === 'DarkGlass' ? 2.2 : 1.85;
+      if (nm === 'PoliceWhite' || nm === 'PoliceBlack' || nm === 'PoliceDoorDecal') {
+        mat.roughness = 0.16;
+      }
+    } else {
+      mat.envMapIntensity = 1.0;
+      if (nm === 'PoliceWhite') mat.roughness = 0.24;
+      else if (nm === 'PoliceBlack' || nm === 'PoliceDoorDecal') mat.roughness = 0.28;
+    }
+  }
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.isUltra = quality === 'ultra';
+    for (const tpl of [this.template, this.swatTemplate]) {
+      tpl?.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const raw = (obj as THREE.Mesh).material;
+          for (const m of Array.isArray(raw) ? raw : [raw]) {
+            if (m && (m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+              this.applyMaterialQuality(m as THREE.MeshStandardMaterial);
+            }
+          }
+        }
+      });
+    }
+    for (const u of this.units) {
+      for (const m of u.clonedMats) {
+        if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          this.applyMaterialQuality(m as THREE.MeshStandardMaterial);
+        }
+      }
+    }
   }
 
   async load(): Promise<void> {
@@ -856,6 +896,7 @@ export class PoliceDirector {
         } else if (isSwat && !useSwatModel && mat?.name === 'PoliceWhite') {
           const dark = mat.clone();
           dark.color.setHex(0x161b24);
+          this.applyMaterialQuality(dark);
           clonedMats.push(dark);
           m.material = dark;
         }
