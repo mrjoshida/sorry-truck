@@ -298,6 +298,16 @@ export class ParticleSystem {
     this.glowPool.spawn(origin, vel, 0.24 + Math.random() * 0.16, 1.45, 0.35, col, -0.35, 0.88);
   }
 
+  emitBlueAfterburner(origin: THREE.Vector3, backwardDir: THREE.Vector3, upDir: THREE.Vector3): void {
+    const palette = [0x38bdf8, 0x60a5fa, 0xe0f2fe];
+    const vel = this._dir
+      .copy(backwardDir)
+      .multiplyScalar(7 + Math.random() * 8)
+      .addScaledVector(upDir, 1.4 + Math.random() * 2.2);
+    const col = palette[Math.floor(Math.random() * palette.length)];
+    this.glowPool.spawn(origin, vel, 0.22 + Math.random() * 0.14, 1.55, 0.28, col, -0.25, 0.95);
+  }
+
   emitExhaustSmoke(origin: THREE.Vector3, upDir: THREE.Vector3, dark = true): void {
     const vel = upDir
       .clone()

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { versionedAssetUrl } from '../core/BuildVersion';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
-import type { JobFormId } from '../core/JobFormManager';
+import type { JobFormId, JobFormTier } from '../core/JobFormManager';
 import {
   ALL_WHEEL_IDS,
   type TruckDamageSnapshot,
@@ -72,6 +72,7 @@ export interface TruckSavedReplayState {
   winceSeverity: number;
   currentHealth01: number;
   activeJobForm: JobFormId;
+  activeJobTier: JobFormTier;
   bustedPoseActive: boolean;
   jawRotX: number;
   rightLensVisible: boolean;
@@ -130,9 +131,18 @@ export class SorryTruck {
   private stackTipR: THREE.Object3D | null = null;
   private jobKitsGroup = new THREE.Group();
   private jobKitNodes = new Map<JobFormId, THREE.Object3D>();
+  private jobKitT2Nodes = new Map<JobFormId, THREE.Object3D>();
   private broadcastDishPivot: THREE.Object3D | null = null;
+  private broadcastDishPivot2: THREE.Object3D | null = null;
   private rollingLogTemplate: { geometry: THREE.BufferGeometry; material: THREE.Material } | null = null;
   private activeJobForm: JobFormId = 'stock';
+  private activeJobTier: JobFormTier = 1;
+  private flannelTex: THREE.CanvasTexture | null = null;
+  private flannelMatOriginals = new Map<
+    THREE.MeshStandardMaterial,
+    { map: THREE.Texture | null; color: THREE.Color; roughness: number; metalness: number }
+  >();
+  private flannelApplied = false;
   private readonly variantModels = new Map<TruckVariant, THREE.Object3D>();
   private activeVariant: TruckVariant = 'skull';
   private graphicsQuality: GraphicsQuality = 'classic';
@@ -208,8 +218,11 @@ export class SorryTruck {
     'WheelRR3',
     'StackRightPivot',
     'Kit_Logging',
+    'Kit_Logging_T2',
     'Kit_Tanker',
+    'Kit_Tanker_T2',
     'Kit_Broadcast',
+    'Kit_Broadcast_T2',
     'RollingLog_Prop',
   ]);
 
@@ -377,12 +390,20 @@ export class SorryTruck {
               : nm === 'TruckBlue' || nm === 'SunglassesLens' || nm === 'AeroBlueStripe' || nm === 'AeroOrangeAccent'
                 ? 2.0
                 : 1.45;
-          if (nm === 'TruckBlue') mat.roughness = 0.16;
-          if (nm === 'Chrome' || nm === 'AeroChrome') mat.roughness = 0.08;
+          const nextRough = nm === 'TruckBlue' ? 0.16 : nm === 'Chrome' || nm === 'AeroChrome' ? 0.08 : null;
+          if (nextRough !== null) {
+            const orig = this.flannelMatOriginals.get(mat);
+            if (this.flannelApplied && orig) orig.roughness = nextRough;
+            else mat.roughness = nextRough;
+          }
         } else {
           mat.envMapIntensity = 1.0;
-          if (nm === 'TruckBlue') mat.roughness = 0.24;
-          if (nm === 'Chrome' || nm === 'AeroChrome') mat.roughness = 0.10;
+          const nextRough = nm === 'TruckBlue' ? 0.24 : nm === 'Chrome' || nm === 'AeroChrome' ? 0.10 : null;
+          if (nextRough !== null) {
+            const orig = this.flannelMatOriginals.get(mat);
+            if (this.flannelApplied && orig) orig.roughness = nextRough;
+            else mat.roughness = nextRough;
+          }
         }
       }
     });
@@ -451,6 +472,7 @@ export class SorryTruck {
     if (kitsGltf) {
       const kitsRoot = kitsGltf.scene;
       this.jobKitNodes.clear();
+      this.jobKitT2Nodes.clear();
       const map: ReadonlyArray<[JobFormId, string, boolean]> = [
         ['logging', 'Kit_Logging', false],
         ['dozer', 'Kit_Dozer', true],
@@ -471,7 +493,28 @@ export class SorryTruck {
         });
         this.jobKitNodes.set(id, node);
       }
+      const mapT2: ReadonlyArray<[JobFormId, string, boolean]> = [
+        ['logging', 'Kit_Logging_T2', false],
+        ['dozer', 'Kit_Dozer_T2', true],
+        ['tanker', 'Kit_Tanker_T2', false],
+        ['broadcast', 'Kit_Broadcast_T2', false],
+      ];
+      for (const [id, nodeName, enableFacecam] of mapT2) {
+        const node = kitsRoot.getObjectByName(nodeName);
+        if (!node) continue;
+        node.visible = false;
+        node.traverse((c) => {
+          if (enableFacecam) c.layers.enable(1);
+          if ((c as THREE.Mesh).isMesh) {
+            const m = c as THREE.Mesh;
+            m.castShadow = true;
+            m.receiveShadow = true;
+          }
+        });
+        this.jobKitT2Nodes.set(id, node);
+      }
       this.broadcastDishPivot = kitsRoot.getObjectByName('Broadcast_DishPivot') ?? null;
+      this.broadcastDishPivot2 = kitsRoot.getObjectByName('Broadcast_DishPivot2') ?? null;
       const logMesh = kitsRoot.getObjectByName('RollingLog_Prop') as THREE.Mesh | undefined;
       if (logMesh && (logMesh as THREE.Mesh).isMesh) {
         this.rollingLogTemplate = {
@@ -496,15 +539,119 @@ export class SorryTruck {
     this.reset();
   }
 
-  setJobForm(form: JobFormId): void {
+  private getFlannelTexture(): THREE.CanvasTexture | null {
+    if (this.flannelTex) return this.flannelTex;
+    if (typeof document === 'undefined') return null;
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // Bold PNW red & black lumberjack buffalo plaid livery
+    const cell = 32;
+    for (let y = 0; y < size; y += cell) {
+      const by = ((y / cell) | 0) % 2 === 0;
+      for (let x = 0; x < size; x += cell) {
+        const bx = ((x / cell) | 0) % 2 === 0;
+        if (bx && by) ctx.fillStyle = '#d41f26';
+        else if (bx || by) ctx.fillStyle = '#681217';
+        else ctx.fillStyle = '#121014';
+        ctx.fillRect(x, y, cell, cell);
+      }
+    }
+    // Subtle twill weave cross-threads for tactile flannel craft
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let i = 0; i < size; i += 4) {
+      ctx.fillRect(0, i, size, 1);
+      ctx.fillRect(i, 0, 1, size);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2.2, 2.2);
+    tex.needsUpdate = true;
+    this.flannelTex = tex;
+    return tex;
+  }
+
+  private applyFlannelWrap(enabled: boolean): void {
+    const targetNames = new Set([
+      'TruckBlue',
+      'AeroBrushedNose',
+      'AeroBrushedSide',
+      'AeroAluminum',
+      'AeroBlueStripe',
+    ]);
+    if (!enabled) {
+      if (!this.flannelApplied && this.flannelMatOriginals.size === 0) return;
+      for (const [mat, orig] of this.flannelMatOriginals) {
+        mat.map = orig.map;
+        mat.color.copy(orig.color);
+        mat.roughness = orig.roughness;
+        mat.metalness = orig.metalness;
+        mat.needsUpdate = true;
+      }
+      this.flannelApplied = false;
+      return;
+    }
+
+    const tex = this.getFlannelTexture();
+    if (!tex) return;
+    for (const model of this.variantModels.values()) {
+      model.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const raw = (obj as THREE.Mesh).material;
+        for (const m of Array.isArray(raw) ? raw : [raw]) {
+          const mat = m as THREE.MeshStandardMaterial;
+          if (!mat || !mat.isMeshStandardMaterial || !targetNames.has(mat.name)) continue;
+          if (!this.flannelMatOriginals.has(mat)) {
+            this.flannelMatOriginals.set(mat, {
+              map: mat.map,
+              color: mat.color.clone(),
+              roughness: mat.roughness,
+              metalness: mat.metalness,
+            });
+          }
+          mat.map = tex;
+          mat.color.setHex(0xffffff);
+          mat.roughness = 0.72;
+          mat.metalness = 0.08;
+          mat.needsUpdate = true;
+        }
+      });
+    }
+    this.flannelApplied = true;
+  }
+
+  setJobForm(form: JobFormId, tier: JobFormTier = 1): void {
     this.activeJobForm = form;
+    this.activeJobTier = form === 'stock' ? 1 : tier;
+    const isTimberBoss = form === 'logging' && this.activeJobTier === 2;
     for (const [id, node] of this.jobKitNodes) {
       node.visible = id === form;
+      if (id === 'logging') {
+        // Tier-2 Timber Boss moves the cargo onto the real articulated tandem-axle trailer,
+        // keeping only the cab-mounted steel headache rack + Tier-2 cross-bracing/beacons/pennant.
+        const cabLogs = node.getObjectByName('Logging_Logs');
+        if (cabLogs) cabLogs.visible = !isTimberBoss;
+      }
     }
+    for (const [id, node] of this.jobKitT2Nodes) {
+      node.visible = id === form && this.activeJobTier === 2;
+    }
+    this.applyFlannelWrap(isTimberBoss);
   }
 
   getJobForm(): JobFormId {
     return this.activeJobForm;
+  }
+
+  getJobTier(): JobFormTier {
+    return this.activeJobTier;
   }
 
   getRollingLogTemplate(): { geometry: THREE.BufferGeometry; material: THREE.Material } | null {
@@ -541,6 +688,9 @@ export class SorryTruck {
     if (this.headlightsBroken) this.headlightsBroken.visible = !this.headlightsIntactState;
     this.setBareRims(this.currentHealth01 < 0.55 || this.bustedPoseActive);
     this.setSunglassesHealth(this.bustedPoseActive ? 0.10 : this.currentHealth01);
+    if (this.activeJobForm === 'logging' && this.activeJobTier === 2) {
+      this.applyFlannelWrap(true);
+    }
   }
 
   teleportTo(lat: number, lon: number, headingRad = 0): void {
@@ -609,7 +759,7 @@ export class SorryTruck {
     if (this.wheelPivotFL) this.wheelPivotFL.rotation.y = 0;
     if (this.wheelPivotFR) this.wheelPivotFR.rotation.y = 0;
     if (this.sunglassesRoot) this.sunglassesRoot.rotation.set(0, 0, 0);
-    this.setJobForm('stock');
+    this.setJobForm('stock', 1);
     this.setBareRims(false);
     this.setSunglassesHealth(1);
     this.syncTransform();
@@ -623,20 +773,24 @@ export class SorryTruck {
     }
   }
 
-  /** Burst bright orange/yellow backfire flames + sparks out of both vertical chrome stacks! */
-  triggerBackfire(particles: ParticleSystem, fuelBoost = false): void {
+  /** Burst bright orange/yellow (or Tier-2 cyan-blue afterburner) flames + sparks out of both chrome stacks! */
+  triggerBackfire(particles: ParticleSystem, fuelBoost = false, blueAfterburner = false): void {
     if (this.bustedPoseActive) return;
     const up = this.pos.clone().normalize();
     const blastDir = up.clone().multiplyScalar(0.85).addScaledVector(this.forward, -0.35).normalize();
     const worldTip = new THREE.Vector3();
-    const flameCount = fuelBoost ? 4 : 2;
+    const flameCount = blueAfterburner ? 5 : fuelBoost ? 4 : 2;
     for (const tip of [this.stackTipL, this.stackTipR]) {
       if (tip) {
         tip.getWorldPosition(worldTip);
         for (let i = 0; i < flameCount; i++) {
-          particles.emitFlame(worldTip, blastDir, up);
+          if (blueAfterburner) {
+            particles.emitBlueAfterburner(worldTip, blastDir, up);
+          } else {
+            particles.emitFlame(worldTip, blastDir, up);
+          }
         }
-        particles.emitSparks(worldTip, blastDir, up, fuelBoost ? 6 : 3);
+        particles.emitSparks(worldTip, blastDir, up, blueAfterburner ? 8 : fuelBoost ? 6 : 3);
       }
     }
   }
@@ -868,6 +1022,9 @@ export class SorryTruck {
     this.currentHealth01 = health01;
     if (this.broadcastDishPivot && this.activeJobForm === 'broadcast') {
       this.broadcastDishPivot.rotation.y += dt * 2.4;
+    }
+    if (this.broadcastDishPivot2 && this.activeJobForm === 'broadcast' && this.activeJobTier === 2) {
+      this.broadcastDishPivot2.rotation.y -= dt * 3.1;
     }
     if (this.winceTimer > 0) {
       this.winceTimer = Math.max(0, this.winceTimer - dt);
@@ -1118,7 +1275,11 @@ export class SorryTruck {
 
     if ((turboEspresso && this.backfireTimer <= 0) || (this.speed > 31.5 && input.throttle > 0.5 && this.backfireTimer <= 0)) {
       this.backfireTimer = turboEspresso ? 0.09 : 0.36;
-      this.triggerBackfire(particles, this.activeJobForm === 'tanker');
+      this.triggerBackfire(
+        particles,
+        this.activeJobForm === 'tanker',
+        this.activeJobForm === 'tanker' && this.activeJobTier === 2,
+      );
     }
 
     return { isDrifting, bareRims, landedBigAir };
@@ -1199,6 +1360,7 @@ export class SorryTruck {
       wince01: this.getWince01(),
       health01: this.currentHealth01,
       jobForm: this.activeJobForm,
+      jobTier: this.activeJobTier,
       blownWheelMask,
       rightLensMissing: damage.rightLensMissing,
       bumperCrooked01: damage.bumperCrooked01,
@@ -1233,6 +1395,7 @@ export class SorryTruck {
       winceSeverity: this.winceSeverity,
       currentHealth01: this.currentHealth01,
       activeJobForm: this.activeJobForm,
+      activeJobTier: this.activeJobTier,
       bustedPoseActive: this.bustedPoseActive,
       jawRotX: this.jawPivot?.rotation.x ?? 0,
       rightLensVisible: this.rightLensSocket?.visible ?? true,
@@ -1259,8 +1422,9 @@ export class SorryTruck {
     this.winceSeverity = pose.wince01;
     this.currentHealth01 = pose.health01;
 
-    if (this.activeJobForm !== pose.jobForm) {
-      this.setJobForm(pose.jobForm);
+    const poseTier: JobFormTier = pose.jobTier === 2 ? 2 : 1;
+    if (this.activeJobForm !== pose.jobForm || this.activeJobTier !== poseTier) {
+      this.setJobForm(pose.jobForm, poseTier);
     }
 
     for (let i = 0; i < ALL_WHEEL_IDS.length; i++) {
@@ -1301,8 +1465,8 @@ export class SorryTruck {
     this.currentHealth01 = saved.currentHealth01;
     this.bustedPoseActive = saved.bustedPoseActive;
 
-    if (this.activeJobForm !== saved.activeJobForm) {
-      this.setJobForm(saved.activeJobForm);
+    if (this.activeJobForm !== saved.activeJobForm || this.activeJobTier !== saved.activeJobTier) {
+      this.setJobForm(saved.activeJobForm, saved.activeJobTier);
     }
     for (const wid of ALL_WHEEL_IDS) {
       const slot = this.wheelSlots[wid];

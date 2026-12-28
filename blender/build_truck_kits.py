@@ -365,6 +365,23 @@ def build_kits() -> None:
     mat_steel = make_mat("KitSteel", (0.14, 0.15, 0.18, 1.0), metallic=0.82, roughness=0.38)
     mat_chrome = make_mat("KitChrome", (0.90, 0.93, 0.97, 1.0), metallic=0.98, roughness=0.10)
     mat_amber = make_mat("KitAmber", (1.0, 0.65, 0.08, 1.0), metallic=0.10, roughness=0.20, emission=(1.0, 0.58, 0.05, 1.0), emission_strength=4.5)
+    mat_afterburner = make_mat("KitAfterburnerBlue", (0.20, 0.72, 1.0, 1.0), metallic=0.18, roughness=0.16, emission=(0.18, 0.68, 1.0, 1.0), emission_strength=6.5)
+    mat_bcast_strobe = make_mat("KitBroadcastStrobe", (1.0, 0.16, 0.22, 1.0), metallic=0.10, roughness=0.18, emission=(1.0, 0.20, 0.24, 1.0), emission_strength=6.0)
+    # Procedural red/black PNW lumberjack buffalo plaid swatch for Tier-2 Timber Boss banner
+    pw = ph = 64
+    pbuf = [0.06, 0.05, 0.06, 1.0] * (pw * ph)
+    for py in range(ph):
+        by = (py // 16) % 2 == 0
+        for px in range(pw):
+            bx = (px // 16) % 2 == 0
+            if bx and by:
+                set_px(pbuf, pw, ph, px, py, 0.80, 0.08, 0.09)
+            elif bx or by:
+                set_px(pbuf, pw, ph, px, py, 0.36, 0.04, 0.05)
+            else:
+                set_px(pbuf, pw, ph, px, py, 0.05, 0.04, 0.05)
+    flannel_img = make_image_canvas("timber_boss_flannel", pw, ph, pbuf)
+    mat_flannel = make_mat("KitFlannel", (1.0, 1.0, 1.0, 1.0), metallic=0.05, roughness=0.72, image=flannel_img)
 
     # --- 1. Kit_Logging (2 meshes: Logging_Rack, Logging_Logs) ---
     kit_log = add_empty("Kit_Logging", (0.0, 0.0, 0.0))
@@ -609,7 +626,95 @@ def build_kits() -> None:
     bpy.ops.object.transform_apply(rotation=True)
     rlog.data.materials.append(mat_atlas)
 
-    # Export clean GLB containing ONLY the 4 kits + RollingLog_Prop
+    # --- 6. Tier-2 Evolution Kits (Kit_Logging_T2, Kit_Dozer_T2, Kit_Tanker_T2, Kit_Broadcast_T2) ---
+    # 6a. Kit_Logging_T2: cross-braced forestry guard + twin amber beacons + flannel pennant banner
+    kit_log_t2 = add_empty("Kit_Logging_T2", (0.0, 0.0, 0.0))
+    lt2_steel = [
+        add_box("LT2_CrossL", (-0.42, -0.96, 2.48), (0.06, 0.07, 1.18), mat_steel, kit_log_t2, rot=(0.0, 0.66, 0.0), bevel=0.01),
+        add_box("LT2_CrossR", (0.42, -0.96, 2.48), (0.06, 0.07, 1.18), mat_steel, kit_log_t2, rot=(0.0, -0.66, 0.0), bevel=0.01),
+        add_cyl("LT2_FlagPole", (0.94, -0.96, 3.42), 0.03, 0.88, mat_steel, kit_log_t2, verts=8),
+        add_box("LT2_BeaconBaseL", (-0.64, -0.96, 3.04), (0.24, 0.20, 0.08), mat_steel, kit_log_t2, bevel=0.01),
+        add_box("LT2_BeaconBaseR", (0.64, -0.96, 3.04), (0.24, 0.20, 0.08), mat_steel, kit_log_t2, bevel=0.01),
+    ]
+    join_objects(lt2_steel, "LoggingT2_Steel", mat_steel, kit_log_t2)
+    lt2_trim = [
+        add_cyl("LT2_BeaconL", (-0.64, -0.96, 3.16), 0.10, 0.18, mat_amber, kit_log_t2, verts=12),
+        add_cyl("LT2_BeaconR", (0.64, -0.96, 3.16), 0.10, 0.18, mat_amber, kit_log_t2, verts=12),
+    ]
+    join_objects(lt2_trim, "LoggingT2_Beacons", mat_amber, kit_log_t2)
+    lt2_pennant = add_box("LoggingT2_Trim", (0.58, -0.96, 3.64), (0.72, 0.04, 0.34), mat_flannel, kit_log_t2, bevel=0.008)
+    remap_box_uv_to_rect(lt2_pennant, 0.0, 0.0, 1.0, 1.0, scale=1.2)
+    lt2_pennant.name = "LoggingT2_Trim"
+
+    # 6b. Kit_Dozer_T2: widened twin-blade mega plow + tubular cab roll cage (strictly 2 meshes for Layer 1 budget!)
+    kit_dozer_t2 = add_empty("Kit_Dozer_T2", (0.0, 0.0, 0.0))
+    dt2_plow = [
+        add_box("DT2_WingL", (-1.78, 2.52, 0.72), (0.62, 0.16, 0.96), mat_atlas, kit_dozer_t2, rot=(0.0, 0.0, 0.36), bevel=0.02, uv_rect=(0.02, 0.52, 0.48, 0.98)),
+        add_box("DT2_WingR", (1.78, 2.52, 0.72), (0.62, 0.16, 0.96), mat_atlas, kit_dozer_t2, rot=(0.0, 0.0, -0.36), bevel=0.02, uv_rect=(0.02, 0.52, 0.48, 0.98)),
+        add_box("DT2_UpperBar", (0.0, 3.12, 1.24), (2.78, 0.14, 0.22), mat_atlas, kit_dozer_t2, bevel=0.02, uv_rect=(0.02, 0.80, 0.48, 0.98)),
+    ]
+    for tx in (-1.05, -0.52, 0.0, 0.52, 1.05):
+        dt2_plow.append(add_box(f"DT2_Tooth_{tx}", (tx, 3.30, 0.26), (0.14, 0.32, 0.26), mat_atlas, kit_dozer_t2, rot=(0.35, 0.0, 0.0), bevel=0.015, uv_rect=(0.02, 0.82, 0.48, 0.96)))
+    join_objects(dt2_plow, "DozerT2_MegaPlow", mat_atlas, kit_dozer_t2)
+
+    dt2_cage = [
+        add_cyl("DT2_A_L", (-1.10, 0.42, 2.38), 0.055, 1.82, mat_steel, kit_dozer_t2, rot=(-0.22, 0.0, 0.0), verts=8),
+        add_cyl("DT2_A_R", (1.10, 0.42, 2.38), 0.055, 1.82, mat_steel, kit_dozer_t2, rot=(-0.22, 0.0, 0.0), verts=8),
+        add_cyl("DT2_RoofF", (0.0, 0.22, 3.22), 0.055, 2.24, mat_steel, kit_dozer_t2, rot=(0.0, math.pi / 2, 0.0), verts=8),
+        add_cyl("DT2_RoofB", (0.0, -0.78, 3.22), 0.055, 2.24, mat_steel, kit_dozer_t2, rot=(0.0, math.pi / 2, 0.0), verts=8),
+        add_cyl("DT2_RailL", (-1.10, -0.28, 3.22), 0.055, 1.08, mat_steel, kit_dozer_t2, rot=(math.pi / 2, 0.0, 0.0), verts=8),
+        add_cyl("DT2_RailR", (1.10, -0.28, 3.22), 0.055, 1.08, mat_steel, kit_dozer_t2, rot=(math.pi / 2, 0.0, 0.0), verts=8),
+    ]
+    join_objects(dt2_cage, "DozerT2_RollCage", mat_steel, kit_dozer_t2)
+
+    # 6c. Kit_Tanker_T2: dual chrome side auxiliary fuel pods + twin rear blue afterburner nozzles
+    kit_tanker_t2 = add_empty("Kit_Tanker_T2", (0.0, 0.0, 0.0))
+    tt2_pods = [
+        add_cyl("TT2_PodL", (-1.12, -1.90, 1.48), 0.30, 1.84, mat_chrome, kit_tanker_t2, rot=(math.pi / 2, 0.0, 0.0), verts=16),
+        add_cyl("TT2_PodR", (1.12, -1.90, 1.48), 0.30, 1.84, mat_chrome, kit_tanker_t2, rot=(math.pi / 2, 0.0, 0.0), verts=16),
+        add_cyl("TT2_RingL", (-1.12, -2.84, 1.48), 0.33, 0.14, mat_chrome, kit_tanker_t2, rot=(math.pi / 2, 0.0, 0.0), verts=16),
+        add_cyl("TT2_RingR", (1.12, -2.84, 1.48), 0.33, 0.14, mat_chrome, kit_tanker_t2, rot=(math.pi / 2, 0.0, 0.0), verts=16),
+    ]
+    join_objects(tt2_pods, "TankerT2_DualPods", mat_chrome, kit_tanker_t2)
+    tt2_nozzles = [
+        add_cyl("TT2_BurnL", (-1.12, -2.98, 1.48), 0.22, 0.22, mat_afterburner, kit_tanker_t2, rot=(math.pi / 2, 0.0, 0.0), verts=14),
+        add_cyl("TT2_BurnR", (1.12, -2.98, 1.48), 0.22, 0.22, mat_afterburner, kit_tanker_t2, rot=(math.pi / 2, 0.0, 0.0), verts=14),
+    ]
+    join_objects(tt2_nozzles, "TankerT2_Nozzles", mat_afterburner, kit_tanker_t2)
+
+    # 6d. Kit_Broadcast_T2: secondary spinning parabolic dish + rooftop broadcast strobe beacon
+    kit_bcast_t2 = add_empty("Kit_Broadcast_T2", (0.0, 0.0, 0.0))
+    dish_pivot2 = add_empty("Broadcast_DishPivot2", (-0.82, -1.78, 3.05), kit_bcast_t2)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.64, location=(0.0, 0.0, 0.0))
+    dish2 = bpy.context.active_object
+    bm_d2 = bmesh.new()
+    bm_d2.from_mesh(dish2.data)
+    to_del2 = [v for v in bm_d2.verts if v.co.z > -0.32]
+    bmesh.ops.delete(bm_d2, geom=to_del2, context="VERTS")
+    for v in bm_d2.verts:
+        v.co.z += 0.50
+    bm_d2.to_mesh(dish2.data)
+    bm_d2.free()
+    sol2 = dish2.modifiers.new("Solid", "SOLIDIFY")
+    sol2.thickness = 0.05
+    bpy.ops.object.modifier_apply(modifier=sol2.name)
+    dish2.rotation_euler = (math.radians(-58), 0.0, math.radians(-145))
+    dish2.location = (0.0, 0.04, 0.16)
+    for p in dish2.data.polygons:
+        p.use_smooth = True
+    remap_box_uv_to_rect(dish2, 0.52, 0.30, 0.98, 0.48, scale=0.45)
+    dish2.data.materials.append(mat_atlas)
+    dish2.parent = dish_pivot2
+    horn_arm2 = add_cyl("BC2_HornArm", (0.14, -0.24, 0.30), 0.028, 0.52, mat_atlas, dish_pivot2, rot=(math.radians(-58), 0.0, math.radians(-145)), verts=8, uv_rect=(0.52, 0.02, 0.62, 0.10))
+    join_objects([dish2, horn_arm2], "BroadcastT2_Dish2", mat_atlas, dish_pivot2)
+
+    bc2_beacon = [
+        add_cyl("BC2_BeaconDome", (0.86, -1.62, 3.06), 0.16, 0.28, mat_bcast_strobe, kit_bcast_t2, verts=12),
+        add_cyl("BC2_BeaconCap", (0.86, -1.62, 3.24), 0.10, 0.12, mat_bcast_strobe, kit_bcast_t2, verts=10),
+    ]
+    join_objects(bc2_beacon, "BroadcastT2_Beacon", mat_bcast_strobe, kit_bcast_t2)
+
+    # Export clean GLB containing Tier-1 + Tier-2 kits + RollingLog_Prop
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     glb_path = OUT_DIR / "truck_kits.glb"
     bpy.ops.export_scene.gltf(
@@ -647,7 +752,7 @@ def render_contact_sheet() -> None:
         bpy.ops.import_scene.gltf(filepath=str(truck_glb))
         bpy.ops.import_scene.gltf(filepath=str(kits_glb))
 
-        # Hide all kits except active one + hide RollingLog_Prop + damage nodes
+        # Hide all kits except active one + hide Tier-2 add-ons + RollingLog_Prop + damage nodes
         for obj in bpy.data.objects:
             if obj.name.startswith("Kit_") and obj.name != kit_name:
                 obj.hide_render = True

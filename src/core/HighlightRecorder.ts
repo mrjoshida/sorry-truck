@@ -1,6 +1,7 @@
-import type { JobFormId } from './JobFormManager';
+import type { JobFormId, JobFormTier } from './JobFormManager';
 import type { ChopperReplayPose } from '../entities/NewsChopper';
 import type { PoliceReplayPose } from '../entities/PoliceDirector';
+import type { TrailerReplayPose } from '../entities/LoggingTrailer';
 import { ALL_WHEEL_IDS, type TruckDamageSnapshot } from './TruckDamageModel';
 
 export type HighlightEventKind =
@@ -9,6 +10,7 @@ export type HighlightEventKind =
   | 'landmark'
   | 'demolition'
   | 'rooftop_shear'
+  | 'trailer_whip'
   | 'stunt'
   | 'job_form'
   | 'cop_wreck'
@@ -33,6 +35,7 @@ export interface HighlightTruckPose {
   wince01: number;
   health01: number;
   jobForm: JobFormId;
+  jobTier?: JobFormTier;
   blownWheelMask: number;
   rightLensMissing: boolean;
   bumperCrooked01: number;
@@ -49,6 +52,7 @@ export interface HighlightKeyframe {
   truck: HighlightTruckPose;
   police: PoliceReplayPose[];
   chopper: ChopperReplayPose;
+  trailer?: TrailerReplayPose;
 }
 
 export interface HighlightClip {
@@ -69,6 +73,7 @@ const EVENT_WEIGHTS: Record<HighlightEventKind, number> = {
   air_slam: 105,
   demolition: 95,
   rooftop_shear: 85,
+  trailer_whip: 85,
   job_form: 75,
   stunt: 70,
   cop_wreck: 60,
@@ -112,6 +117,14 @@ function cloneKeyframe(kf: HighlightKeyframe): HighlightKeyframe {
       pos: [kf.chopper.pos[0], kf.chopper.pos[1], kf.chopper.pos[2]],
       quat: [kf.chopper.quat[0], kf.chopper.quat[1], kf.chopper.quat[2], kf.chopper.quat[3]],
     },
+    trailer: kf.trailer
+      ? {
+          visible: kf.trailer.visible,
+          pos: [kf.trailer.pos[0], kf.trailer.pos[1], kf.trailer.pos[2]],
+          forward: [kf.trailer.forward[0], kf.trailer.forward[1], kf.trailer.forward[2]],
+          wheelSpin: kf.trailer.wheelSpin,
+        }
+      : undefined,
   };
 }
 
@@ -197,6 +210,7 @@ export class HighlightRecorder {
       truck: HighlightTruckPose;
       police: PoliceReplayPose[];
       chopper: ChopperReplayPose;
+      trailer?: TrailerReplayPose;
     },
   ): boolean {
     return this.sampleLazy(dt, input.impactFlash, () => input);
@@ -218,6 +232,7 @@ export class HighlightRecorder {
       truck: HighlightTruckPose;
       police: PoliceReplayPose[];
       chopper: ChopperReplayPose;
+      trailer?: TrailerReplayPose;
     },
   ): boolean {
     const clampedFlash =
@@ -281,6 +296,14 @@ export class HighlightRecorder {
         pos: [input.chopper.pos[0], input.chopper.pos[1], input.chopper.pos[2]],
         quat: [input.chopper.quat[0], input.chopper.quat[1], input.chopper.quat[2], input.chopper.quat[3]],
       },
+      trailer: input.trailer
+        ? {
+            visible: input.trailer.visible,
+            pos: [input.trailer.pos[0], input.trailer.pos[1], input.trailer.pos[2]],
+            forward: [input.trailer.forward[0], input.trailer.forward[1], input.trailer.forward[2]],
+            wheelSpin: input.trailer.wheelSpin,
+          }
+        : undefined,
     };
 
     this.rolling.push(kf);

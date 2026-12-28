@@ -49,6 +49,7 @@ export class GameState {
   private missionsCompleted = 0;
   private combo = 0;
   private comboTimer = 0;
+  private comboWindowMultiplier = 1.0;
   private wantedStars = 0;
   private maxStars = 0;
   private health = 100;
@@ -78,6 +79,7 @@ export class GameState {
     this.missionsCompleted = 0;
     this.combo = 0;
     this.comboTimer = 0;
+    this.comboWindowMultiplier = 1.0;
     this.wantedStars = 0;
     this.maxStars = 0;
     this.health = 100;
@@ -94,6 +96,14 @@ export class GameState {
     this.bareRimsAnnounced = false;
   }
 
+  setComboWindowMultiplier(mult: number): void {
+    this.comboWindowMultiplier = Number.isFinite(mult) ? Math.max(1.0, Math.min(2.5, mult)) : 1.0;
+  }
+
+  private getEffectiveComboWindow(): number {
+    return COMBO_WINDOW * this.comboWindowMultiplier;
+  }
+
   registerSmash(
     baseDollars: number,
     _label: string,
@@ -101,7 +111,7 @@ export class GameState {
   ): { awarded: number; combo: number } {
     if (this.phase !== 'playing') return { awarded: 0, combo: this.combo };
     this.combo = this.comboTimer > 0 ? Math.min(10, this.combo + 1) : 1;
-    this.comboTimer = COMBO_WINDOW;
+    this.comboTimer = this.getEffectiveComboWindow();
     const awarded = Math.round(baseDollars * this.combo * Math.max(1, scoreMultiplier));
     this.apologiesOwed += awarded;
     this.propsSmashed += 1;
@@ -121,7 +131,7 @@ export class GameState {
     if (this.phase !== 'playing') return 0;
     const bonus = Math.round(1500 * Math.max(1, scoreMultiplier));
     this.apologiesOwed += bonus;
-    this.comboTimer = COMBO_WINDOW;
+    this.comboTimer = this.getEffectiveComboWindow();
     this.updateWantedStars();
     return bonus;
   }
@@ -131,7 +141,7 @@ export class GameState {
     const bonus = Math.round(5000 * Math.max(1, scoreMultiplier));
     this.bigAirCount += 1;
     this.apologiesOwed += bonus;
-    this.comboTimer = COMBO_WINDOW;
+    this.comboTimer = this.getEffectiveComboWindow();
     this.updateWantedStars();
     return bonus;
   }
@@ -140,7 +150,7 @@ export class GameState {
     if (this.phase !== 'playing') return 0;
     const bonus = Math.max(0, Math.round(dollars));
     this.apologiesOwed += bonus;
-    this.comboTimer = COMBO_WINDOW;
+    this.comboTimer = this.getEffectiveComboWindow();
     this.updateWantedStars();
     return bonus;
   }
@@ -150,7 +160,7 @@ export class GameState {
     this.missionsCompleted += 1;
     const bonus = Math.max(0, Math.round(rewardDollars));
     this.apologiesOwed += bonus;
-    this.comboTimer = COMBO_WINDOW;
+    this.comboTimer = this.getEffectiveComboWindow();
     this.updateWantedStars();
     this.setCallout('MISSION COMPLETE!');
     return bonus;
@@ -186,7 +196,7 @@ export class GameState {
     if (this.phase !== 'playing') return 0;
     const bonus = Math.round(4000 * Math.max(1, scoreMultiplier));
     this.apologiesOwed += bonus;
-    this.comboTimer = COMBO_WINDOW;
+    this.comboTimer = this.getEffectiveComboWindow();
     this.updateWantedStars();
     return bonus;
   }
@@ -225,7 +235,7 @@ export class GameState {
       politeBonus = Math.round(this.lastSmashAwarded * 0.5);
       this.apologiesOwed += politeBonus;
       this.politeClaimedForLastSmash = true;
-      this.comboTimer = COMBO_WINDOW;
+      this.comboTimer = this.getEffectiveComboWindow();
       this.updateWantedStars();
     }
 

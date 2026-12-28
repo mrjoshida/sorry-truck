@@ -37,6 +37,7 @@ import {
 } from './entities/SorryTruck';
 import { PoliceDirector, type CruiserWreckCause } from './entities/PoliceDirector';
 import { RollingLogPool, LOG_HIT_RADIUS_M } from './entities/RollingLogPool';
+import { LoggingTrailer } from './entities/LoggingTrailer';
 import {
   CivilianTraffic,
   applyVehicleKitGraphicsQuality,
@@ -137,6 +138,7 @@ async function bootstrap(): Promise<void> {
   // Load bespoke Blender 5.3.1 hero truck, police SUV, SWAT van, news chopper & world props
   const truck = new SorryTruck(renderer.scene);
   const rollingLogs = new RollingLogPool(renderer.scene);
+  const loggingTrailer = new LoggingTrailer(renderer.scene);
   const truckDamage = new TruckDamageModel();
   const jobForms = new JobFormManager();
   const police = new PoliceDirector(renderer.scene);
@@ -198,6 +200,7 @@ async function bootstrap(): Promise<void> {
   let lastDriftRoll = 0;
   let gasPumpsExploded = 0;
   let manualDamageOverride = false;
+  let trailerSmokeTimer = 0;
   // Rolling frame-time stats declared before closures & initial graphics-quality apply (prevents TDZ on ultra boot)
   const frameSamples = new Float32Array(120);
   let frameSampleIdx = 0;
@@ -254,6 +257,8 @@ async function bootstrap(): Promise<void> {
           truck,
           police,
           chopper,
+          trailer: loggingTrailer,
+          rollingLogs,
           chunkSize: 2,
           shouldCancel: () => runGeneration !== bustedGen,
           onProgress: (done, total) => {
@@ -322,13 +327,16 @@ async function bootstrap(): Promise<void> {
     missions.reset();
     skidMarks.clear();
     rollingLogs.reset();
+    loggingTrailer.reset();
     breakableDebris.reset();
     worldHandle.utilityPoles.reset();
     highlightRecorder.reset();
     truckDamage.reset();
     jobForms.reset();
     truck.reset();
-    hud.setJobForm(jobForms.getState().def);
+    state.setComboWindowMultiplier(1.0);
+    const resetJobState = jobForms.getState();
+    hud.setJobForm(resetJobState.def, resetJobState.activeTier, resetJobState.progressHint);
     hud.setTruckDamage(truckDamage.getSnapshot());
     police.reset();
     chopper.reset();
@@ -365,6 +373,7 @@ async function bootstrap(): Promise<void> {
     lastDriftRoll = 0;
     gasPumpsExploded = 0;
     manualDamageOverride = false;
+    trailerSmokeTimer = 0;
     touchControls.setVisible(true);
     audio.startRunAudio();
     // Kick off the chase with an iconic startled opening "I'm sorry!"
@@ -539,6 +548,55 @@ async function bootstrap(): Promise<void> {
     );
   };
 
+  const triggerTrailerShatter = (upVec: THREE.Vector3) => {
+    const shatterCenter = loggingTrailer.getCenterPosition(new THREE.Vector3());
+    const shatterTail = loggingTrailer.getTailPosition(new THREE.Vector3());
+    const shatterFwd = loggingTrailer.getForward(new THREE.Vector3());
+    const trRight = new THREE.Vector3().crossVectors(shatterFwd, upVec);
+    if (trRight.lengthSq() < 1e-4) trRight.set(1, 0, 0);
+    else trRight.normalize();
+    const truckVelNow = truck.getVelocity();
+
+    particles.emitExplosion(shatterCenter.clone().addScaledVector(upVec, 1.0), upVec);
+    particles.emitSparks(
+      shatterTail.clone().addScaledVector(upVec, 1.0),
+      shatterFwd.clone().negate(),
+      upVec,
+      22,
+    );
+    // Shed 3 heavy timber logs fanning outward across the highway
+    rollingLogs.dropLogFromPoint(shatterTail, shatterFwd, truckVelNow, true, 1.25);
+    rollingLogs.dropLogFromPoint(
+      shatterCenter.clone().addScaledVector(trRight, -1.6),
+      shatterFwd,
+      truckVelNow,
+      true,
+      1.25,
+    );
+    rollingLogs.dropLogFromPoint(
+      shatterCenter.clone().addScaledVector(trRight, 1.6),
+      shatterFwd,
+      truckVelNow,
+      true,
+      1.25,
+    );
+
+    audio.playBuildingCollapse();
+    audio.playLogDrop();
+    chaseCam.addShake(0.68);
+    impactFlash = Math.max(impactFlash, 0.65);
+
+    const treesNow = state.getSnapshot().treesFelled;
+    const resetJf = jobForms.onTrailerDestroyed(treesNow);
+    loggingTrailer.setAttached(false);
+    truck.setJobForm(resetJf.activeForm, resetJf.activeTier);
+    state.setComboWindowMultiplier(jobForms.getComboWindowMultiplier());
+    hud.setJobForm(resetJf.def, resetJf.activeTier, resetJf.progressHint);
+    state.showBanner('TRAILER WRECKED! FELL 20 TREES TO RE-HITCH!');
+    newsTicker.pushEvent('tree', treesNow, 'TIMBER BOSS TRAILER SHATTERED! LOGS BLOCK HIGHWAY!');
+    priorityHeadlineHoldTimer = 3.2;
+  };
+
   const activatePowerup = (type: PowerupType) => {
     const def = powerupManager.activate(type);
     const pPos = truck.getPosition();
@@ -548,6 +606,7 @@ async function bootstrap(): Promise<void> {
     if (type === 'instant_repair') {
       state.repairRig(def.instantHealPct > 0 ? def.instantHealPct : 15);
       truckDamage.startPitStopRepair(false);
+      if (loggingTrailer.isAttached()) loggingTrailer.repairFull();
       audio.playPitStopWrench();
       particles.emitRepairBurst(pPos, pUp);
     }
@@ -863,6 +922,7 @@ async function bootstrap(): Promise<void> {
     police,
     chopper,
     rollingLogs,
+    loggingTrailer,
     truckDamage,
     jobForms,
     highlightRecorder,
@@ -905,6 +965,29 @@ async function bootstrap(): Promise<void> {
     handleToggleMute,
     handleChopperSwat,
     handleBuildingDestruction,
+    handleTrailerDamage: (amount) => {
+      if (!loggingTrailer.isAttached()) {
+        return {
+          shattered: false,
+          hp: loggingTrailer.getHealth(),
+          maxHp: loggingTrailer.getState().maxHp,
+          attached: false,
+        };
+      }
+      const shattered = loggingTrailer.applyDamage(amount);
+      if (shattered) {
+        triggerTrailerShatter(truck.getPosition().clone().normalize());
+      } else {
+        const jfState = jobForms.getState();
+        const hintText =
+          jobForms.isTimberBossActive() && loggingTrailer.isAttached()
+            ? `TRAILER ${Math.round(loggingTrailer.getHealth())}% · WHIP`
+            : jfState.progressHint;
+        hud.setJobForm(jfState.def, jfState.activeTier, hintText);
+      }
+      const trSt = loggingTrailer.getState();
+      return { shattered, hp: trSt.hp, maxHp: trSt.maxHp, attached: trSt.attached };
+    },
     getPerfSnapshot: () => {
       const n = frameSampleCount;
       let sum = 0;
@@ -947,6 +1030,9 @@ async function bootstrap(): Promise<void> {
   const tmpChopperPos = new THREE.Vector3();
   const tmpWheelPos = new THREE.Vector3();
   const tmpNegFwd = new THREE.Vector3();
+  const tmpTrailerCenter = new THREE.Vector3();
+  const tmpTrailerTail = new THREE.Vector3();
+  const tmpTrailerFwd = new THREE.Vector3();
   const readyRepairPositions: THREE.Vector3[] = [];
   const noopTreeHit = () => {};
 
@@ -1061,8 +1147,19 @@ async function bootstrap(): Promise<void> {
       const prevForm = jobForms.getActiveForm();
       const nextSt = jobForms.cycleUnlockedForm();
       if (nextSt.activeForm !== prevForm) {
-        truck.setJobForm(nextSt.activeForm);
-        hud.setJobForm(nextSt.def);
+        truck.setJobForm(nextSt.activeForm, nextSt.activeTier);
+        state.setComboWindowMultiplier(jobForms.getComboWindowMultiplier());
+        loggingTrailer.setAttached(
+          jobForms.hasLoggingTrailer(),
+          truck.getPosition(),
+          truck.getForward(),
+          truck.getAltitude(),
+        );
+        const hintText =
+          jobForms.isTimberBossActive() && loggingTrailer.isAttached()
+            ? `TRAILER ${Math.round(loggingTrailer.getHealth())}% · WHIP`
+            : nextSt.progressHint;
+        hud.setJobForm(nextSt.def, nextSt.activeTier, hintText);
         audio.playModShopTransform();
         const fPos = truck.getPosition();
         const fUp = fPos.clone().normalize();
@@ -1076,8 +1173,9 @@ async function bootstrap(): Promise<void> {
       const res = state.triggerApology(powerupManager.getApologyCooldownScale());
       const apPos = truck.getPosition();
       const apUp = apPos.clone().normalize();
+      const blueAfterburner = jobForms.hasBlueAfterburner();
       truck.triggerApologyVisual();
-      truck.triggerBackfire(particles, fuelRunnerActive);
+      truck.triggerBackfire(particles, fuelRunnerActive, blueAfterburner);
       juice.triggerBoostLines(1.0);
       audio.playApology(res.tier, true);
       if (res.politeBonus > 0) {
@@ -1092,6 +1190,9 @@ async function bootstrap(): Promise<void> {
       recentApologyBurstTimer = 0.45;
       if (res.shockwaveFired) {
         audio.playShockwaveSfx();
+        if (blueAfterburner) {
+          particles.emitElectricArc(apPos.clone().addScaledVector(apUp, 1.8), apUp, 24);
+        }
         const witnesses = bystanders.reactToApology(apPos, 32 * apologyRadiusScale);
         if (witnesses > 0) {
           const witnessBonus = state.registerBonus(witnesses * 500, 'POLITE WITNESS');
@@ -1360,7 +1461,13 @@ async function bootstrap(): Promise<void> {
         }
         state.showBanner('REAR TIRE SHREDDED!');
       }
-      if (isDrifting && jobForms.hasLogDropPerk() && truck.getSpeed() > 11.0 && truckAlt < 0.8) {
+      if (
+        isDrifting &&
+        jobForms.hasLogDropPerk() &&
+        !loggingTrailer.isAttached() &&
+        truck.getSpeed() > 11.0 &&
+        truckAlt < 0.8
+      ) {
         if (rollingLogs.dropLog(truckPos, truckFwd, truckVel)) {
           audio.playLogDrop();
           juice.spawnPopup(
@@ -1469,6 +1576,7 @@ async function bootstrap(): Promise<void> {
           manualDamageOverride = false;
           state.repairRig(20);
           truckDamage.startPitStopRepair(true);
+          if (loggingTrailer.isAttached()) loggingTrailer.repairFull();
           particles.emitRepairBurst(bay.pos, bay.pos.clone().normalize());
           audio.playPitStopWrench();
           audio.playRepairChime();
@@ -1702,7 +1810,67 @@ async function bootstrap(): Promise<void> {
 
     chopper.update(dt, truckPos, truckFwd, starsNow, isBusted, elapsedSec);
 
-    // Step rolling timber logs dropped by TIMBER HAULER & wreck struck cruisers!
+    // Step articulated TIMBER BOSS logging trailer, solid shield hits, drift whip wrecks & heavy log shedding
+    if (loggingTrailer.isAttached() && !isBusted) {
+      const trState = loggingTrailer.update(
+        dt,
+        truckPos,
+        truckFwd,
+        truckVel,
+        truckAlt,
+        isDrifting,
+        drive.steer,
+      );
+      loggingTrailer.getCenterPosition(tmpTrailerCenter);
+      loggingTrailer.getTailPosition(tmpTrailerTail);
+      const { wrecked: whipWrecks, trailerDamage } = police.resolveTrailerContact(
+        tmpTrailerCenter,
+        tmpTrailerTail,
+        trState.whipIntensity01,
+        isInvincible,
+        particles,
+      );
+      for (const wreck of whipWrecks) {
+        highlightRecorder.recordEvent('trailer_whip', wreck.label);
+        handleCruiserWreck(wreck, scoreMult);
+      }
+      if (trailerDamage > 0) {
+        const shattered = loggingTrailer.applyDamage(trailerDamage);
+        if (shattered) {
+          triggerTrailerShatter(upNow);
+        } else {
+          chaseCam.addShake(0.18);
+        }
+      }
+      if (loggingTrailer.isAttached() && loggingTrailer.getHealth01() < 0.5) {
+        trailerSmokeTimer += dt;
+        if (trailerSmokeTimer >= 0.35) {
+          trailerSmokeTimer = 0;
+          particles.emitExhaustSmoke(tmpTrailerCenter.clone().addScaledVector(upNow, 1.4), upNow, true);
+        }
+      } else {
+        trailerSmokeTimer = 0;
+      }
+      if (
+        loggingTrailer.isAttached() &&
+        trState.whipIntensity01 >= 0.25 &&
+        isDrifting &&
+        truck.getSpeed() > 12.0 &&
+        truckAlt < 0.8
+      ) {
+        loggingTrailer.getForward(tmpTrailerFwd);
+        if (rollingLogs.dropLogFromPoint(tmpTrailerTail, tmpTrailerFwd, truckVel, false, 1.22)) {
+          audio.playLogDrop();
+          juice.spawnPopup(
+            tmpTrailerTail.clone().addScaledVector(upNow, 3.2),
+            'TIMBER WHIP!!',
+            '#ef4444',
+          );
+        }
+      }
+    }
+
+    // Step rolling timber logs dropped by TIMBER HAULER / TIMBER BOSS & wreck struck cruisers!
     rollingLogs.update(dt, (logPos) => {
       const logWrecks = police.applyLogImpact(logPos, LOG_HIT_RADIUS_M, particles);
       for (const wreck of logWrecks) {
@@ -1711,33 +1879,65 @@ async function bootstrap(): Promise<void> {
       return logWrecks.length > 0;
     });
 
-    // Evaluate activity-driven mid-run Job Form unlocks (Logging, Dozer, Tanker, Ch.04 Pirate)
+    // Evaluate activity-driven mid-run Job Form unlocks & Tier-2 evolutions
     if (!isBusted) {
       const snapCheck = state.getSnapshot();
+      const canopyCollapsedNow = Boolean(setpieces?.canopyCollapse.getState().phase === 'collapsed');
       const unlockEv = jobForms.evaluateUnlocks({
         treesFelled: snapCheck.treesFelled,
         buildingsSmashed: snapCheck.buildingsSmashed,
-        canopyCollapsed: Boolean(setpieces?.canopyCollapse.getState().phase === 'collapsed'),
+        canopyCollapsed: canopyCollapsedNow,
+        canopiesCollapsed: canopyCollapsedNow ? 1 : 0,
         gasPumpsExploded,
         chopperDazzled: chopper.isDazzled() || chopper.isSwatted(),
+        chopperSwatted: chopper.isSwatted(),
         wantedStars: snapCheck.wantedStars,
         copsWrecked: snapCheck.copsWrecked,
       });
       if (unlockEv) {
-        truck.setJobForm(unlockEv.form);
-        hud.setJobForm(unlockEv.def);
-        audio.playModShopTransform();
-        particles.emitSparks(truckPos.clone().addScaledVector(upNow, 2.0), upNow, upNow, 20);
-        particles.emitExhaustSmoke(truckPos.clone().addScaledVector(upNow, 1.5), upNow, false);
-        highlightRecorder.recordEvent('job_form', unlockEv.def.name);
-        state.showBanner(unlockEv.def.banner);
-        newsTicker.pushEvent('powerup', undefined, unlockEv.def.banner);
-        priorityHeadlineHoldTimer = 3.0;
-        juice.spawnPopup(
-          truckPos.clone().addScaledVector(upNow, 5.2),
-          `MOD SHOP: ${unlockEv.def.name}!`,
-          unlockEv.def.color,
-        );
+        if (unlockEv.autoEquipped) {
+          truck.setJobForm(unlockEv.form, unlockEv.tier);
+          state.setComboWindowMultiplier(jobForms.getComboWindowMultiplier());
+          loggingTrailer.setAttached(
+            jobForms.hasLoggingTrailer(),
+            truckPos,
+            truckFwd,
+            truckAlt,
+          );
+          const jfState = jobForms.getState();
+          const hintText =
+            jobForms.isTimberBossActive() && loggingTrailer.isAttached()
+              ? `TRAILER ${Math.round(loggingTrailer.getHealth())}% · WHIP`
+              : jfState.progressHint;
+          hud.setJobForm(jfState.def, jfState.activeTier, hintText);
+          audio.playModShopTransform();
+          particles.emitSparks(truckPos.clone().addScaledVector(upNow, 2.0), upNow, upNow, 20);
+          particles.emitExhaustSmoke(truckPos.clone().addScaledVector(upNow, 1.5), upNow, false);
+          highlightRecorder.recordEvent('job_form', unlockEv.def.name);
+          state.showBanner(unlockEv.def.banner);
+          newsTicker.pushEvent('powerup', undefined, unlockEv.def.banner);
+          priorityHeadlineHoldTimer = 3.0;
+          juice.spawnPopup(
+            truckPos.clone().addScaledVector(upNow, 5.2),
+            unlockEv.tier === 2 ? `TIER 2: ${unlockEv.def.name}!` : `MOD SHOP: ${unlockEv.def.name}!`,
+            unlockEv.def.color,
+          );
+        } else {
+          // Do not silently steal an active Tier-2 kit/trailer when a Tier-1 kit unlocks mid-chase.
+          audio.playModShopTransform();
+          juice.spawnPopup(
+            truckPos.clone().addScaledVector(upNow, 5.2),
+            `KIT UNLOCKED: ${unlockEv.def.shortBadge} [J]`,
+            unlockEv.def.color,
+          );
+        }
+      } else {
+        const jfState = jobForms.getState();
+        const hintText =
+          jobForms.isTimberBossActive() && loggingTrailer.isAttached()
+            ? `TRAILER ${Math.round(loggingTrailer.getHealth())}% · WHIP`
+            : jfState.progressHint;
+        hud.setJobForm(jfState.def, jfState.activeTier, hintText);
       }
     }
 
@@ -1764,6 +1964,7 @@ async function bootstrap(): Promise<void> {
           truck: truck.captureReplayPose(lastJawOpen, truckDamage.getSnapshot()),
           police: police.sampleNearestPoses(truckPos, 6),
           chopper: chopper.captureReplayPose(),
+          trailer: loggingTrailer.isAttached() ? loggingTrailer.captureReplayPose() : undefined,
         };
       });
     }

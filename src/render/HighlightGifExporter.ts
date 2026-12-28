@@ -5,6 +5,8 @@ import { parallelTransportForwardInto } from '../world/PlanetMath';
 import type { SorryTruck } from '../entities/SorryTruck';
 import type { PoliceDirector } from '../entities/PoliceDirector';
 import type { NewsChopper } from '../entities/NewsChopper';
+import type { LoggingTrailer } from '../entities/LoggingTrailer';
+import type { RollingLogPool } from '../entities/RollingLogPool';
 
 export const REPLAY_GIF_WIDTH = 384;
 export const REPLAY_GIF_HEIGHT = 216;
@@ -369,6 +371,8 @@ export interface ExportHighlightGifParams {
   truck: SorryTruck;
   police: PoliceDirector;
   chopper: NewsChopper;
+  trailer?: LoggingTrailer;
+  rollingLogs?: RollingLogPool;
   updateVisibility: (pos: THREE.Vector3) => void;
   focusShadowsOn: (pos: THREE.Vector3, refresh: boolean) => void;
   setReflectorVisible: (visible: boolean) => void;
@@ -396,7 +400,7 @@ function encodeReplayChunk(
   chyronSprite: HudSprite,
 ): void {
   const { rt, pixels, frameRgba, cam, gif, hudCtx } = scratch;
-  const { renderer, scene, truck, police, chopper } = params;
+  const { renderer, scene, truck, police, chopper, trailer, rollingLogs } = params;
   const frames = params.clip.frames;
   const total = frames.length;
   const rawPeak = Number.isFinite(params.clip.peakIdx) ? params.clip.peakIdx : 0;
@@ -410,9 +414,12 @@ function encodeReplayChunk(
   const savedTruck = truck.saveReplayState();
   const savedPolice = police.saveVisualPoses();
   const savedChopper = chopper.saveVisualPose();
+  const savedTrailer = trailer?.saveVisualPose() ?? null;
+  const prevLogsVis = rollingLogs?.getVisible() ?? null;
 
   try {
     params.setReflectorVisible(false);
+    if (rollingLogs) rollingLogs.setVisible(false);
     renderer.setScissorTest(false);
     renderer.setClearAlpha(1.0);
     renderer.setRenderTarget(rt);
@@ -424,6 +431,7 @@ function encodeReplayChunk(
       truck.applyReplayPose(kf.truck);
       police.applyReplayPoses(kf.police, i);
       chopper.applyReplayPose(kf.chopper);
+      if (trailer) trailer.applyReplayPose(kf.trailer);
 
       _tmpPos.set(kf.truck.pos[0], kf.truck.pos[1], kf.truck.pos[2]);
       _tmpUp.copy(_tmpPos).normalize();
@@ -550,6 +558,8 @@ function encodeReplayChunk(
     truck.restoreReplayState(savedTruck);
     police.restoreVisualPoses(savedPolice);
     chopper.restoreVisualPose(savedChopper);
+    if (trailer && savedTrailer) trailer.restoreVisualPose(savedTrailer);
+    if (rollingLogs && prevLogsVis !== null) rollingLogs.setVisible(prevLogsVis);
     params.updateVisibility(savedTruck.pos);
     params.focusShadowsOn(savedTruck.pos, true);
     params.setReflectorVisible(prevReflectorVis);

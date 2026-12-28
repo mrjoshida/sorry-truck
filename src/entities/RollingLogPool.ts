@@ -8,11 +8,12 @@ interface ActiveLog {
   rotAxis: THREE.Vector3;
   quat: THREE.Quaternion;
   spinRate: number;
+  baseScale: number;
   age: number;
   maxAge: number;
 }
 
-export const MAX_ROLLING_LOGS = 6;
+export const MAX_ROLLING_LOGS = 10;
 export const LOG_DROP_COOLDOWN_S = 1.6;
 export const LOG_HIT_RADIUS_M = 2.95;
 
@@ -56,6 +57,7 @@ export class RollingLogPool {
         rotAxis: new THREE.Vector3(1, 0, 0),
         quat: new THREE.Quaternion(),
         spinRate: 0,
+        baseScale: 1,
         age: 0,
         maxAge: 5.5,
       });
@@ -82,6 +84,14 @@ export class RollingLogPool {
     this.scene.add(this.mesh);
   }
 
+  getVisible(): boolean {
+    return this.mesh.visible;
+  }
+
+  setVisible(visible: boolean): void {
+    this.mesh.visible = visible;
+  }
+
   reset(): void {
     this.cooldown = 0;
     for (let i = 0; i < this.logs.length; i++) {
@@ -99,26 +109,50 @@ export class RollingLogPool {
   ): boolean {
     if (!force && this.cooldown > 0) return false;
     this.cooldown = LOG_DROP_COOLDOWN_S;
+    this._up.copy(truckPos).normalize();
+    const origin = truckPos
+      .clone()
+      .addScaledVector(truckFwd, -3.5)
+      .addScaledVector(this._up, 1.35);
+    return this.spawnLogAt(origin, truckFwd, truckVel, 1.0);
+  }
 
+  /** Shed heavy timber logs from a specific world point (e.g., swinging Timber Boss trailer tail). */
+  dropLogFromPoint(
+    origin: THREE.Vector3,
+    forwardDir: THREE.Vector3,
+    inheritVel: THREE.Vector3,
+    force = false,
+    scale = 1.22,
+  ): boolean {
+    if (!force && this.cooldown > 0) return false;
+    this.cooldown = LOG_DROP_COOLDOWN_S * 0.72;
+    return this.spawnLogAt(origin, forwardDir, inheritVel, scale);
+  }
+
+  private spawnLogAt(
+    origin: THREE.Vector3,
+    forwardDir: THREE.Vector3,
+    inheritVel: THREE.Vector3,
+    baseScale: number,
+  ): boolean {
     const slot = this.logs[this.nextSlot];
     this.nextSlot = (this.nextSlot + 1) % this.logs.length;
 
-    this._up.copy(truckPos).normalize();
-    this._right.crossVectors(truckFwd, this._up).normalize();
+    this._up.copy(origin).normalize();
+    this._right.crossVectors(forwardDir, this._up).normalize();
     slot.active = true;
     slot.age = 0;
     slot.maxAge = 5.5;
-    slot.pos
-      .copy(truckPos)
-      .addScaledVector(truckFwd, -3.5)
-      .addScaledVector(this._up, 1.35);
+    slot.baseScale = Math.max(0.6, Math.min(1.6, baseScale));
+    slot.pos.copy(origin);
     slot.vel
-      .copy(truckFwd)
-      .multiplyScalar(-Math.max(8, truckVel.length() * 0.35))
-      .addScaledVector(this._right, (Math.random() - 0.5) * 6.5)
-      .addScaledVector(this._up, 4.2);
+      .copy(forwardDir)
+      .multiplyScalar(-Math.max(8, inheritVel.length() * 0.35))
+      .addScaledVector(this._right, (Math.random() - 0.5) * 7.5)
+      .addScaledVector(this._up, 4.4);
     slot.rotAxis.copy(this._right);
-    const basis = new THREE.Matrix4().makeBasis(this._right, this._up, truckFwd.clone().negate());
+    const basis = new THREE.Matrix4().makeBasis(this._right, this._up, forwardDir.clone().negate());
     slot.quat.setFromRotationMatrix(basis);
     slot.spinRate = 9.0 + Math.random() * 4.0;
     return true;
@@ -169,7 +203,7 @@ export class RollingLogPool {
       this._spinQ.setFromAxisAngle(l.rotAxis, l.spinRate * safeDt);
       l.quat.premultiply(this._spinQ).normalize();
       const shrink = l.age > l.maxAge - 0.6 ? Math.max(0.05, (l.maxAge - l.age) / 0.6) : 1.0;
-      this._scale.setScalar(shrink);
+      this._scale.setScalar(shrink * l.baseScale);
       this._mat.compose(l.pos, l.quat, this._scale);
       this.mesh.setMatrixAt(i, this._mat);
 

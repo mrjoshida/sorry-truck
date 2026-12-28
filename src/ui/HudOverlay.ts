@@ -3,7 +3,7 @@ import type { GameSnapshot } from '../core/GameState';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
 import type { MissionState } from '../core/MissionDirector';
 import type { ActivePowerupEntry } from '../core/PowerupManager';
-import type { JobFormDef } from '../core/JobFormManager';
+import type { JobFormDef, JobFormTier } from '../core/JobFormManager';
 import type { TruckDamageSnapshot } from '../core/TruckDamageModel';
 import type { TruckVariant } from '../entities/SorryTruck';
 import { getBroadcastLookShortLabel, type PhotoFilter } from './PhotoMode';
@@ -69,7 +69,7 @@ export class HudOverlay {
   private jobBadgeNameEl!: HTMLElement;
   private jobBadgePerkEl!: HTMLElement;
   private wheelPipEls: HTMLElement[] = [];
-  private prevJobFormId = '';
+  private prevJobFormKey = '';
   private prevWheelKey = '';
   private prevBlownCount = 0;
   private currentGraphicsQuality: GraphicsQuality = 'classic';
@@ -414,18 +414,23 @@ export class HudOverlay {
     this.hudLookBtn.classList.toggle('is-alt-look', filter !== 'dusk');
   }
 
-  setJobForm(def: JobFormDef): void {
-    if (def.id === this.prevJobFormId) return;
-    this.prevJobFormId = def.id;
+  setJobForm(def: JobFormDef, tier: JobFormTier = 1, progressHint?: string): void {
+    const subText =
+      progressHint ??
+      (def.id === 'stock' ? '3 TREES: TIMBER' : def.perkSummary);
+    const key = `${def.id}:${tier}:${def.shortBadge}:${subText}`;
+    if (key === this.prevJobFormKey) return;
+    this.prevJobFormKey = key;
     this.jobBadgeEl.classList.remove('hidden');
     if (def.id === 'stock') {
       this.jobBadgeEl.style.setProperty('--job-color', '#4ade80');
       this.jobBadgeNameEl.textContent = 'RIG KITS';
-      this.jobBadgePerkEl.textContent = '3 TREES: TIMBER';
+      this.jobBadgePerkEl.textContent = subText;
     } else {
       this.jobBadgeEl.style.setProperty('--job-color', def.color);
-      this.jobBadgeNameEl.textContent = `${def.shortBadge} [J]`;
-      this.jobBadgePerkEl.textContent = def.perkSummary;
+      this.jobBadgeNameEl.textContent =
+        tier === 2 ? `★ ${def.shortBadge} [J]` : `${def.shortBadge} [J]`;
+      this.jobBadgePerkEl.textContent = subText;
     }
   }
 
