@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { versionedAssetUrl } from '../core/BuildVersion';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
+import type { JobFormId } from '../core/JobFormManager';
+import {
+  ALL_WHEEL_IDS,
+  type TruckDamageSnapshot,
+  type WheelId,
+} from '../core/TruckDamageModel';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
   PLANET_RADIUS,
@@ -49,6 +55,7 @@ export interface TruckPowerupState {
   speedMultiplier?: number;
   turboEspresso?: boolean;
   chromeInvincible?: boolean;
+  damageState?: TruckDamageSnapshot;
 }
 
 export interface BuildingBounceInfo {
@@ -73,6 +80,24 @@ export class SorryTruck {
   private wheelPivotFR: THREE.Object3D | null = null;
   private headlightsIntact: THREE.Object3D | null = null;
   private headlightsBroken: THREE.Object3D | null = null;
+  private headlightIntactL: THREE.Object3D | null = null;
+  private headlightIntactR: THREE.Object3D | null = null;
+  private headlightBrokenL: THREE.Object3D | null = null;
+  private headlightBrokenR: THREE.Object3D | null = null;
+  private headlightMats: THREE.MeshStandardMaterial[] = [];
+  private rightLensSocket: THREE.Object3D | null = null;
+  private frontBumperPivot: THREE.Object3D | null = null;
+  private stackRightPivot: THREE.Object3D | null = null;
+  private wheelSlots: Partial<
+    Record<
+      WheelId,
+      {
+        tire: THREE.Object3D | null;
+        rimMat: THREE.MeshStandardMaterial | null;
+        node: THREE.Object3D;
+      }
+    >
+  > = {};
   private wheelNodes: THREE.Object3D[] = [];
   private glowMats: Array<{
     mat: THREE.MeshStandardMaterial;
@@ -81,10 +106,16 @@ export class SorryTruck {
   }> = [];
   private stackTipL: THREE.Object3D | null = null;
   private stackTipR: THREE.Object3D | null = null;
+  private jobKitsGroup = new THREE.Group();
+  private jobKitNodes = new Map<JobFormId, THREE.Object3D>();
+  private broadcastDishPivot: THREE.Object3D | null = null;
+  private rollingLogTemplate: { geometry: THREE.BufferGeometry; material: THREE.Material } | null = null;
+  private activeJobForm: JobFormId = 'stock';
   private readonly variantModels = new Map<TruckVariant, THREE.Object3D>();
   private activeVariant: TruckVariant = 'skull';
   private graphicsQuality: GraphicsQuality = 'classic';
   private pitViperGlbRequested = false;
+  private steamTimer = 0;
 
   // Star Fox / Doom Facecam wince & impact state
   private winceTimer = 0;
@@ -140,19 +171,43 @@ export class SorryTruck {
     this.shockwaveRing = new THREE.Mesh(ringGeo, ringMat);
     this.shockwaveRing.position.y = 0.6;
     this.group.add(this.shockwaveRing);
+
+    this.jobKitsGroup.name = 'JobFormKits';
+    this.jobKitsGroup.scale.setScalar(0.95);
+    this.group.add(this.jobKitsGroup);
   }
+
+  private static readonly FACECAM_SKIP_NAMES = new Set([
+    'WheelRL1',
+    'WheelRR1',
+    'WheelRL2',
+    'WheelRR2',
+    'WheelRL3',
+    'WheelRR3',
+    'StackRightPivot',
+    'Kit_Logging',
+    'Kit_Tanker',
+    'Kit_Broadcast',
+    'RollingLog_Prop',
+  ]);
 
   private prepareModel(model: THREE.Object3D): void {
     model.scale.setScalar(0.95);
-    model.traverse((obj) => {
-      // Enable Layer 1 so the layer-scoped Facecam inset renders ONLY the hero truck + sky + lights!
-      obj.layers.enable(1);
+    const walk = (obj: THREE.Object3D, skipFacecam: boolean) => {
+      const skipHere = skipFacecam || SorryTruck.FACECAM_SKIP_NAMES.has(obj.name);
+      if (!skipHere) {
+        obj.layers.enable(1);
+      }
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
       }
-    });
+      for (const child of obj.children) {
+        walk(child, skipHere);
+      }
+    };
+    walk(model, false);
   }
 
   private bindActiveModelNodes(model: THREE.Object3D): void {
@@ -168,10 +223,35 @@ export class SorryTruck {
     this.wheelPivotFR = null;
     this.headlightsIntact = null;
     this.headlightsBroken = null;
+    this.headlightIntactL = null;
+    this.headlightIntactR = null;
+    this.headlightBrokenL = null;
+    this.headlightBrokenR = null;
+    this.headlightMats = [];
+    this.rightLensSocket = null;
+    this.frontBumperPivot = null;
+    this.stackRightPivot = null;
+    this.wheelSlots = {};
     this.stackTipL = null;
     this.stackTipR = null;
     this.wheelNodes = [];
     this.glowMats = [];
+
+    const cloneRimMat = (obj: THREE.Object3D | null): THREE.MeshStandardMaterial | null => {
+      if (!obj) return null;
+      let found: THREE.MeshStandardMaterial | null = null;
+      obj.traverse((c) => {
+        if (found || !(c as THREE.Mesh).isMesh) return;
+        const m = c as THREE.Mesh;
+        const mat = m.material as THREE.MeshStandardMaterial;
+        if (mat && mat.isMeshStandardMaterial) {
+          const cloned = mat.clone();
+          m.material = cloned;
+          found = cloned;
+        }
+      });
+      return found;
+    };
 
     model.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -179,7 +259,8 @@ export class SorryTruck {
         const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const rawMat of materials) {
           const mat = rawMat as THREE.MeshStandardMaterial;
-          if (mat && (mat.name === 'SunglassesLens' || mat.name === 'GlowingEyePupil')) {
+          if (!mat) continue;
+          if (mat.name === 'SunglassesLens' || mat.name === 'GlowingEyePupil') {
             if (!this.glowMats.some((entry) => entry.mat === mat)) {
               this.glowMats.push({
                 mat,
@@ -187,11 +268,22 @@ export class SorryTruck {
                 origEmissive: mat.emissive.clone(),
               });
             }
+          } else if (mat.name === 'Headlight' && mat.isMeshStandardMaterial) {
+            if (!this.headlightMats.includes(mat)) {
+              this.headlightMats.push(mat);
+            }
           }
         }
       }
       if (obj.name === 'JawPivot') this.jawPivot = obj;
       if (obj.name === 'SunglassesRoot') this.sunglassesRoot = obj;
+      if (obj.name === 'RightLensSocket' || obj.name === 'SunglassesLensR') {
+        if (!this.rightLensSocket || obj.name === 'RightLensSocket') {
+          this.rightLensSocket = obj;
+        }
+      }
+      if (obj.name === 'FrontBumperPivot') this.frontBumperPivot = obj;
+      if (obj.name === 'StackRightPivot') this.stackRightPivot = obj;
       if (obj.name === 'DamageStage1') this.damageStage1 = obj;
       if (obj.name === 'DamageStage2') this.damageStage2 = obj;
       if (obj.name === 'TireFL') this.tireFL = obj;
@@ -202,12 +294,48 @@ export class SorryTruck {
       if (obj.name === 'WheelPivotFR') this.wheelPivotFR = obj;
       if (obj.name === 'HeadlightsIntact') this.headlightsIntact = obj;
       if (obj.name === 'HeadlightsBroken') this.headlightsBroken = obj;
+      if (obj.name === 'HeadlightIntactL') this.headlightIntactL = obj;
+      if (obj.name === 'HeadlightIntactR') this.headlightIntactR = obj;
+      if (obj.name === 'HeadlightBrokenL') this.headlightBrokenL = obj;
+      if (obj.name === 'HeadlightBrokenR') this.headlightBrokenR = obj;
       if (obj.name === 'StackTipL') this.stackTipL = obj;
       if (obj.name === 'StackTipR') this.stackTipR = obj;
       if (obj.name.startsWith('Wheel') && !obj.name.startsWith('WheelPivot')) {
         this.wheelNodes.push(obj);
       }
     });
+
+    // Bind independent 6-wheel tire/rim slots across Skull Rig and Pit Viper
+    if (this.rimFL || this.tireFL) {
+      this.wheelSlots.FL = {
+        tire: this.tireFL,
+        rimMat: cloneRimMat(this.rimFL),
+        node: this.wheelPivotFL ?? this.rimFL ?? this.tireFL!,
+      };
+    }
+    if (this.rimFR || this.tireFR) {
+      this.wheelSlots.FR = {
+        tire: this.tireFR,
+        rimMat: cloneRimMat(this.rimFR),
+        node: this.wheelPivotFR ?? this.rimFR ?? this.tireFR!,
+      };
+    }
+    for (const wid of ['RL1', 'RR1', 'RL2', 'RR2'] as const) {
+      const grp = model.getObjectByName(`Wheel${wid}`);
+      if (!grp) continue;
+      let tire: THREE.Object3D | null = null;
+      let rim: THREE.Object3D | null = null;
+      grp.traverse((c) => {
+        if (!(c as THREE.Mesh).isMesh) return;
+        if (c.name.includes('Tire')) tire = c;
+        else if (c.name.includes('Rim') || c.name.includes('Chrome')) rim = c;
+      });
+      this.wheelSlots[wid] = {
+        tire,
+        rimMat: cloneRimMat(rim),
+        node: grp,
+      };
+    }
   }
 
   private applyModelGraphicsQuality(model: THREE.Object3D): void {
@@ -243,6 +371,7 @@ export class SorryTruck {
     for (const model of this.variantModels.values()) {
       this.applyModelGraphicsQuality(model);
     }
+    this.applyModelGraphicsQuality(this.jobKitsGroup);
   }
 
   private ensureVariantModel(variant: TruckVariant): THREE.Object3D | undefined {
@@ -287,20 +416,84 @@ export class SorryTruck {
     initialVariant: TruckVariant = loadSavedTruckVariant(),
   ): Promise<void> {
     const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(versionedAssetUrl('/assets/models/sorry_truck.glb'));
+    const [gltf, kitsGltf] = await Promise.all([
+      loader.loadAsync(versionedAssetUrl('/assets/models/sorry_truck.glb')),
+      loader.loadAsync(versionedAssetUrl('/assets/models/truck_kits.glb')).catch(() => null),
+    ]);
     const skullModel = gltf.scene;
     this.prepareModel(skullModel);
     this.applyModelGraphicsQuality(skullModel);
     this.variantModels.set('skull', skullModel);
     this.group.add(skullModel);
 
+    if (kitsGltf) {
+      const kitsRoot = kitsGltf.scene;
+      this.jobKitNodes.clear();
+      const map: ReadonlyArray<[JobFormId, string, boolean]> = [
+        ['logging', 'Kit_Logging', false],
+        ['dozer', 'Kit_Dozer', true],
+        ['tanker', 'Kit_Tanker', false],
+        ['broadcast', 'Kit_Broadcast', false],
+      ];
+      for (const [id, nodeName, enableFacecam] of map) {
+        const node = kitsRoot.getObjectByName(nodeName);
+        if (!node) continue;
+        node.visible = false;
+        node.traverse((c) => {
+          if (enableFacecam) c.layers.enable(1);
+          if ((c as THREE.Mesh).isMesh) {
+            const m = c as THREE.Mesh;
+            m.castShadow = true;
+            m.receiveShadow = true;
+          }
+        });
+        this.jobKitNodes.set(id, node);
+      }
+      this.broadcastDishPivot = kitsRoot.getObjectByName('Broadcast_DishPivot') ?? null;
+      const logMesh = kitsRoot.getObjectByName('RollingLog_Prop') as THREE.Mesh | undefined;
+      if (logMesh && (logMesh as THREE.Mesh).isMesh) {
+        this.rollingLogTemplate = {
+          geometry: logMesh.geometry.clone(),
+          material: Array.isArray(logMesh.material)
+            ? logMesh.material[0].clone()
+            : logMesh.material.clone(),
+        };
+        logMesh.visible = false;
+      }
+      this.applyModelGraphicsQuality(kitsRoot);
+      this.jobKitsGroup.add(kitsRoot);
+    }
+
     this.setVariant(initialVariant);
+    this.setJobForm('stock');
 
     // Create kinematic Rapier rigid body synced every step
     this.body = world.createRigidBody(rapier.RigidBodyDesc.kinematicPositionBased());
     world.createCollider(rapier.ColliderDesc.cuboid(1.45, 1.85, 3.1), this.body);
 
     this.reset();
+  }
+
+  setJobForm(form: JobFormId): void {
+    this.activeJobForm = form;
+    for (const [id, node] of this.jobKitNodes) {
+      node.visible = id === form;
+    }
+  }
+
+  getJobForm(): JobFormId {
+    return this.activeJobForm;
+  }
+
+  getRollingLogTemplate(): { geometry: THREE.BufferGeometry; material: THREE.Material } | null {
+    return this.rollingLogTemplate;
+  }
+
+  getWheelWorldPosition(id: WheelId, out: THREE.Vector3): boolean {
+    const slot = this.wheelSlots[id];
+    if (!slot) return false;
+    slot.node.getWorldPosition(out);
+    return true;
   }
 
   getVariant(): TruckVariant {
@@ -384,9 +577,17 @@ export class SorryTruck {
     if (this.damageStage2) this.damageStage2.visible = false;
     if (this.headlightsIntact) this.headlightsIntact.visible = true;
     if (this.headlightsBroken) this.headlightsBroken.visible = false;
+    if (this.headlightIntactL) this.headlightIntactL.visible = true;
+    if (this.headlightIntactR) this.headlightIntactR.visible = true;
+    if (this.headlightBrokenL) this.headlightBrokenL.visible = false;
+    if (this.headlightBrokenR) this.headlightBrokenR.visible = false;
+    if (this.rightLensSocket) this.rightLensSocket.visible = true;
+    if (this.frontBumperPivot) this.frontBumperPivot.rotation.set(0, 0, 0);
+    if (this.stackRightPivot) this.stackRightPivot.rotation.set(0, 0, 0);
     if (this.wheelPivotFL) this.wheelPivotFL.rotation.y = 0;
     if (this.wheelPivotFR) this.wheelPivotFR.rotation.y = 0;
     if (this.sunglassesRoot) this.sunglassesRoot.rotation.set(0, 0, 0);
+    this.setJobForm('stock');
     this.setBareRims(false);
     this.setSunglassesHealth(1);
     this.syncTransform();
@@ -401,17 +602,19 @@ export class SorryTruck {
   }
 
   /** Burst bright orange/yellow backfire flames + sparks out of both vertical chrome stacks! */
-  triggerBackfire(particles: ParticleSystem): void {
+  triggerBackfire(particles: ParticleSystem, fuelBoost = false): void {
     if (this.bustedPoseActive) return;
     const up = this.pos.clone().normalize();
     const blastDir = up.clone().multiplyScalar(0.85).addScaledVector(this.forward, -0.35).normalize();
     const worldTip = new THREE.Vector3();
+    const flameCount = fuelBoost ? 4 : 2;
     for (const tip of [this.stackTipL, this.stackTipR]) {
       if (tip) {
         tip.getWorldPosition(worldTip);
-        particles.emitFlame(worldTip, blastDir, up);
-        particles.emitFlame(worldTip, blastDir, up);
-        particles.emitSparks(worldTip, blastDir, up, 3);
+        for (let i = 0; i < flameCount; i++) {
+          particles.emitFlame(worldTip, blastDir, up);
+        }
+        particles.emitSparks(worldTip, blastDir, up, fuelBoost ? 6 : 3);
       }
     }
   }
@@ -499,16 +702,74 @@ export class SorryTruck {
   }
 
   setBareRims(bare: boolean): void {
-    if (this.tireFL) this.tireFL.visible = !bare;
-    if (this.tireFR) this.tireFR.visible = !bare;
-    for (const rim of [this.rimFL, this.rimFR]) {
-      if (rim && (rim as THREE.Mesh).isMesh) {
-        const mat = (rim as THREE.Mesh).material as THREE.MeshStandardMaterial;
-        if (mat) {
-          mat.emissive = new THREE.Color(bare ? 0xff4500 : 0x000000);
-          mat.emissiveIntensity = bare ? 2.4 : 0;
-        }
+    for (const wid of ALL_WHEEL_IDS) {
+      const slot = this.wheelSlots[wid];
+      if (!slot) continue;
+      const isFront = wid === 'FL' || wid === 'FR';
+      const showBlown = bare && isFront;
+      if (slot.tire) slot.tire.visible = !showBlown;
+      if (slot.rimMat) {
+        slot.rimMat.emissive.setHex(showBlown ? 0xff4500 : 0x000000);
+        slot.rimMat.emissiveIntensity = showBlown ? 2.4 : 0;
       }
+    }
+    if (!this.wheelSlots.FL && this.tireFL) this.tireFL.visible = !bare;
+    if (!this.wheelSlots.FR && this.tireFR) this.tireFR.visible = !bare;
+  }
+
+  private applyGranularDamageVisuals(dmg: TruckDamageSnapshot, dt: number): void {
+    for (const wid of ALL_WHEEL_IDS) {
+      const slot = this.wheelSlots[wid];
+      if (!slot) continue;
+      const intact = dmg.wheels[wid];
+      if (slot.tire) slot.tire.visible = intact;
+      if (slot.rimMat) {
+        slot.rimMat.emissive.setHex(intact ? 0x000000 : 0xff4500);
+        slot.rimMat.emissiveIntensity = intact ? 0 : 2.4;
+      }
+    }
+
+    const evalLight = (st: TruckDamageSnapshot['headlightL'], phaseOffset: number): boolean => {
+      if (this.bustedPoseActive || st === 'broken') return false;
+      if (st === 'flicker') {
+        return Math.sin(this.simTime * 38 + phaseOffset) > -0.15;
+      }
+      return true;
+    };
+    const lOn = evalLight(dmg.headlightL, 0);
+    const rOn = evalLight(dmg.headlightR, 1.7);
+    this.headlightsIntactState = lOn || rOn;
+    if (this.headlightIntactL) this.headlightIntactL.visible = lOn;
+    if (this.headlightBrokenL) this.headlightBrokenL.visible = !lOn;
+    if (this.headlightIntactR) this.headlightIntactR.visible = rOn;
+    if (this.headlightBrokenR) this.headlightBrokenR.visible = !rOn;
+    if (this.headlightsIntact) this.headlightsIntact.visible = lOn || rOn;
+    if (this.headlightsBroken) this.headlightsBroken.visible = !(lOn || rOn);
+
+    for (const hm of this.headlightMats) {
+      hm.emissiveIntensity = 3.2 + dmg.headlightFlash01 * 9.5;
+    }
+
+    if (this.rightLensSocket) {
+      this.rightLensSocket.visible = !dmg.rightLensMissing;
+    }
+
+    const lerpA = 1 - Math.exp(-10 * Math.max(0.001, dt));
+    if (this.frontBumperPivot) {
+      const targetZ = -0.17 * dmg.bumperCrooked01;
+      this.frontBumperPivot.rotation.z = THREE.MathUtils.lerp(
+        this.frontBumperPivot.rotation.z,
+        targetZ,
+        lerpA,
+      );
+    }
+    if (this.stackRightPivot) {
+      const targetZ = -0.34 * dmg.stackRightBent01;
+      this.stackRightPivot.rotation.z = THREE.MathUtils.lerp(
+        this.stackRightPivot.rotation.z,
+        targetZ,
+        lerpA,
+      );
     }
   }
 
@@ -579,9 +840,13 @@ export class SorryTruck {
     this.extraSpinYawRad = extraSpinYawRad;
     const speedMult = Math.max(1.0, buffs?.speedMultiplier ?? 1.0);
     const turboEspresso = Boolean(buffs?.turboEspresso);
+    const damageState = buffs?.damageState;
     this.chromeInvincibleActive = Boolean(buffs?.chromeInvincible);
-    const bareRims = health01 < 0.55;
+    const bareRims = damageState ? damageState.anyFrontBlown : health01 < 0.55;
     this.currentHealth01 = health01;
+    if (this.broadcastDishPivot && this.activeJobForm === 'broadcast') {
+      this.broadcastDishPivot.rotation.y += dt * 2.4;
+    }
     if (this.winceTimer > 0) {
       this.winceTimer = Math.max(0, this.winceTimer - dt);
     }
@@ -593,24 +858,34 @@ export class SorryTruck {
     }
     if (this.damageStage1) this.damageStage1.visible = health01 < 0.70 || this.bustedPoseActive;
     if (this.damageStage2) this.damageStage2.visible = health01 < 0.40 || this.bustedPoseActive;
-    // Headlights intact vs shattered below 40% with brief damage flicker around 35-45%
-    const lightsBroken =
-      this.bustedPoseActive ||
-      health01 < 0.35 ||
-      (health01 <= 0.45 && Math.sin(this.simTime * 38) <= (health01 < 0.40 ? 0.35 : -0.35));
-    this.headlightsIntactState = !lightsBroken;
-    if (this.headlightsIntact) this.headlightsIntact.visible = !lightsBroken;
-    if (this.headlightsBroken) this.headlightsBroken.visible = lightsBroken;
+
+    if (damageState) {
+      this.applyGranularDamageVisuals(damageState, dt);
+    } else {
+      const lightsBroken =
+        this.bustedPoseActive ||
+        health01 < 0.35 ||
+        (health01 <= 0.45 && Math.sin(this.simTime * 38) <= (health01 < 0.40 ? 0.35 : -0.35));
+      this.headlightsIntactState = !lightsBroken;
+      if (this.headlightsIntact) this.headlightsIntact.visible = !lightsBroken;
+      if (this.headlightsBroken) this.headlightsBroken.visible = lightsBroken;
+      if (this.headlightIntactL) this.headlightIntactL.visible = !lightsBroken;
+      if (this.headlightBrokenL) this.headlightBrokenL.visible = lightsBroken;
+      if (this.headlightIntactR) this.headlightIntactR.visible = !lightsBroken;
+      if (this.headlightBrokenR) this.headlightBrokenR.visible = lightsBroken;
+      this.setBareRims(bareRims);
+    }
 
     // Deterministic accumulated simTime wince tilt (no performance.now() drift!)
     if (this.sunglassesRoot) {
-      const crookedRest = health01 < 0.40 || this.bustedPoseActive ? -0.14 : 0.0;
+      const crookedRest =
+        (damageState ? damageState.bumperCrooked01 * -0.14 : health01 < 0.40 ? -0.14 : 0.0) +
+        (this.bustedPoseActive ? -0.06 : 0.0);
       const winceTilt = this.getWince01() * 0.28 * (Math.sin(this.simTime * 50) >= 0 ? 1 : -1);
       this.sunglassesRoot.rotation.z = crookedRest + winceTilt;
       this.sunglassesRoot.rotation.x = this.getWince01() * 0.10;
     }
 
-    this.setBareRims(bareRims);
     this.setSunglassesHealth(this.bustedPoseActive ? 0.10 : this.currentHealth01);
 
     // Animate apology shockwave ring
@@ -651,17 +926,18 @@ export class SorryTruck {
       maxSpeed,
     );
 
-    // Steering responsiveness scales cleanly with motion (supports tight drift whip!)
+    // Steering responsiveness scales cleanly with motion (supports tight drift whip + blown tire pull!)
     const steerScale = Math.min(1.0, Math.abs(fwdSpeed) / 5.5 + 0.15);
     const turnRate = (isDrifting ? 2.55 : 1.75) * steerScale;
     const reverseSign = fwdSpeed < -0.8 ? -1 : 1;
-    const yawDelta = -input.steer * turnRate * reverseSign * dt;
+    const effectiveSteer = input.steer + (damageState?.steeringPull ?? 0);
+    const yawDelta = -effectiveSteer * turnRate * reverseSign * dt;
     this.forward.applyAxisAngle(up, yawDelta);
     this.forward = parallelTransportForward(this.forward, up);
 
     const newRight = new THREE.Vector3().crossVectors(this.forward, up).normalize();
-    // Lateral grip (snappy normally, slidey when handbrake drifting or on bare steel rims!)
-    const grip = isDrifting ? 2.1 : bareRims ? 4.4 : 7.2;
+    // Lateral grip (snappy normally, slidey when handbrake drifting or on blown rear/front tires!)
+    const grip = (isDrifting ? 2.1 : bareRims ? 4.4 : 7.2) * (damageState?.rearGripScale ?? 1.0);
     const nextLatSpeed = latSpeed * Math.exp(-grip * dt);
     const drag = Math.abs(input.throttle) < 0.05 ? 1.15 : 0.25;
     const dampedFwd = nextFwdSpeed * Math.exp(-drag * dt);
@@ -758,29 +1034,51 @@ export class SorryTruck {
       w.rotation.x = -this.wheelSpin;
     }
 
-    // 4. Emit glowing orange rim sparks, wheel flames, & exhaust smoke!
+    // 4. Emit glowing orange rim sparks & flames at EACH blown wheel's exact world position!
     const backDir = this.forward.clone().negate();
     this.sparkTimer += dt;
-    if ((bareRims && this.speed > 6) || (isDrifting && this.speed > 10)) {
-      const interval = bareRims ? 0.025 : 0.045;
+    const anyBlownWheel = damageState ? damageState.blownCount > 0 : bareRims;
+    if ((anyBlownWheel && this.speed > 5) || (isDrifting && this.speed > 10)) {
+      const interval = anyBlownWheel ? 0.032 : 0.045;
       if (this.sparkTimer >= interval) {
         this.sparkTimer = 0;
-        const fl = this.pos
-          .clone()
-          .addScaledVector(this.forward, 1.45)
-          .addScaledVector(newRight, -1.15)
-          .addScaledVector(nextUp, 0.22);
-        const fr = this.pos
-          .clone()
-          .addScaledVector(this.forward, 1.45)
-          .addScaledVector(newRight, 1.15)
-          .addScaledVector(nextUp, 0.22);
-        particles.emitSparks(fl, backDir, nextUp, bareRims ? 3 : 2);
-        particles.emitSparks(fr, backDir, nextUp, bareRims ? 3 : 2);
-        if (bareRims && this.speed > 16) {
-          particles.emitFlame(fl, backDir, nextUp);
-          particles.emitFlame(fr, backDir, nextUp);
+        const wPos = new THREE.Vector3();
+        if (damageState && damageState.blownCount > 0) {
+          for (const wid of ALL_WHEEL_IDS) {
+            if (!damageState.wheels[wid]) {
+              if (this.getWheelWorldPosition(wid, wPos)) {
+                wPos.addScaledVector(nextUp, -0.25);
+                particles.emitSparks(wPos, backDir, nextUp, 2);
+                if (this.speed > 16) particles.emitFlame(wPos, backDir, nextUp);
+              }
+            }
+          }
+        } else {
+          const fl = this.pos
+            .clone()
+            .addScaledVector(this.forward, 1.45)
+            .addScaledVector(newRight, -1.15)
+            .addScaledVector(nextUp, 0.22);
+          const fr = this.pos
+            .clone()
+            .addScaledVector(this.forward, 1.45)
+            .addScaledVector(newRight, 1.15)
+            .addScaledVector(nextUp, 0.22);
+          particles.emitSparks(fl, backDir, nextUp, 2);
+          particles.emitSparks(fr, backDir, nextUp, 2);
         }
+      }
+    }
+
+    if (damageState?.radiatorSteam) {
+      this.steamTimer += dt;
+      if (this.steamTimer >= 0.14) {
+        this.steamTimer = 0;
+        const hoodPos = this.pos
+          .clone()
+          .addScaledVector(this.forward, 2.2)
+          .addScaledVector(nextUp, 2.0);
+        particles.emitExhaustSmoke(hoodPos, nextUp, false);
       }
     }
 
@@ -798,7 +1096,7 @@ export class SorryTruck {
 
     if ((turboEspresso && this.backfireTimer <= 0) || (this.speed > 31.5 && input.throttle > 0.5 && this.backfireTimer <= 0)) {
       this.backfireTimer = turboEspresso ? 0.09 : 0.36;
-      this.triggerBackfire(particles);
+      this.triggerBackfire(particles, this.activeJobForm === 'tanker');
     }
 
     return { isDrifting, bareRims, landedBigAir };

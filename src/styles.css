@@ -688,7 +688,7 @@ body {
 
 .hud-top-center {
   position: absolute;
-  top: max(14px, env(safe-area-inset-top));
+  top: max(60px, calc(env(safe-area-inset-top) + 52px));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -2639,5 +2639,66 @@ dialog::backdrop {
     @media (prefers-reduced-motion: no-preference) {
       transform: translateY(0) rotate(0deg);
     }
+  }
+}
+
+/* Wave 2: Modular Job Form badge & 6-wheel tire pip indicator */
+.rim-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.wheel-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.wheel-pips span {
+  width: 4px;
+  height: 7px;
+  border-radius: 1px;
+  background: #4ade80;
+  opacity: 0.9;
+}
+
+.wheel-pips span.is-blown {
+  background: #ef4444;
+  box-shadow: 0 0 4px #ef4444;
+}
+
+.job-form-badge {
+  --job-color: #facc15;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 4px 8px;
+  border: 2px solid var(--job-color);
+  border-radius: 4px;
+  background: rgba(10, 14, 22, 0.84);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  line-height: 1.15;
+  margin-top: 2px;
+}
+
+.job-form-name {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--job-color);
+  letter-spacing: 0.06em;
+}
+
+.job-form-perk {
+  font-size: 0.5rem;
+  color: var(--cream);
+  opacity: 0.88;
+}
+
+@media (max-width: 520px) {
+  .job-form-badge,
+  .wheel-pips {
+    display: none;
   }
 }

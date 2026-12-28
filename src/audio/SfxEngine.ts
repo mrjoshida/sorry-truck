@@ -973,6 +973,133 @@ export class SfxEngine {
     triggerClick(0.058, 2200, 0.032, 0.3);
   }
 
+  /** Punchy pneumatic impact-wrench double-zip + hydraulic hiss + bright chime for pit-stop repairs. */
+  playPitStopWrench(): void {
+    if (this.muted) return;
+    const t = this.ctx.currentTime;
+    const noiseBuf = this.ensureNoiseBuffer();
+
+    const triggerZip = (offset: number, startHz: number, endHz: number) => {
+      const s = t + offset;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(startHz, s);
+      osc.frequency.exponentialRampToValueAtTime(endHz, s + 0.14);
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.setValueAtTime(1400, s);
+      flt.Q.value = 3.2;
+      g.gain.setValueAtTime(0.001, s);
+      g.gain.linearRampToValueAtTime(0.22, s + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, s + 0.15);
+      osc.connect(flt);
+      flt.connect(g);
+      g.connect(this.dest);
+      osc.start(s);
+      osc.stop(s + 0.16);
+    };
+
+    triggerZip(0.0, 290, 620);
+    triggerZip(0.18, 340, 760);
+    triggerZip(0.38, 420, 920);
+
+    // Hydraulic air hiss
+    const hiss = this.ctx.createBufferSource();
+    hiss.buffer = noiseBuf;
+    const hf = this.ctx.createBiquadFilter();
+    hf.type = 'highpass';
+    hf.frequency.setValueAtTime(3400, t + 0.52);
+    const hg = this.ctx.createGain();
+    hg.gain.setValueAtTime(0.001, t + 0.52);
+    hg.gain.linearRampToValueAtTime(0.18, t + 0.54);
+    hg.gain.exponentialRampToValueAtTime(0.001, t + 0.78);
+    hiss.connect(hf);
+    hf.connect(hg);
+    hg.connect(this.dest);
+    hiss.start(t + 0.52, Math.random() * 0.6, 0.28);
+
+    // Snap-straight chime
+    const chime = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    chime.type = 'triangle';
+    chime.frequency.setValueAtTime(880, t + 0.66);
+    chime.frequency.setValueAtTime(1318.5, t + 0.74);
+    cg.gain.setValueAtTime(0.001, t + 0.66);
+    cg.gain.linearRampToValueAtTime(0.22, t + 0.675);
+    cg.gain.exponentialRampToValueAtTime(0.001, t + 0.96);
+    chime.connect(cg);
+    cg.connect(this.dest);
+    chime.start(t + 0.66);
+    chime.stop(t + 0.98);
+  }
+
+  /** Metallic mod-shop lock-in clank + 3-note arcade power chord when unlocking a Job Form. */
+  playModShopTransform(): void {
+    if (this.muted) return;
+    const t = this.ctx.currentTime;
+    const noiseBuf = this.ensureNoiseBuffer();
+
+    const clank = this.ctx.createBufferSource();
+    clank.buffer = noiseBuf;
+    const cf = this.ctx.createBiquadFilter();
+    cf.type = 'bandpass';
+    cf.frequency.setValueAtTime(920, t);
+    cf.frequency.exponentialRampToValueAtTime(280, t + 0.14);
+    cf.Q.value = 4.0;
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.001, t);
+    cg.gain.linearRampToValueAtTime(0.38, t + 0.006);
+    cg.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    clank.connect(cf);
+    cf.connect(cg);
+    cg.connect(this.dest);
+    clank.start(t, Math.random() * 0.5, 0.18);
+
+    const chord = [
+      { freq: 329.63, off: 0.06, dur: 0.36 },
+      { freq: 440.0, off: 0.12, dur: 0.36 },
+      { freq: 659.25, off: 0.18, dur: 0.48 },
+    ];
+    for (const note of chord) {
+      const s = t + note.off;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(note.freq, s);
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.frequency.setValueAtTime(1800, s);
+      flt.frequency.exponentialRampToValueAtTime(600, s + note.dur);
+      g.gain.setValueAtTime(0.001, s);
+      g.gain.linearRampToValueAtTime(0.14, s + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, s + note.dur);
+      osc.connect(flt);
+      flt.connect(g);
+      g.connect(this.dest);
+      osc.start(s);
+      osc.stop(s + note.dur + 0.02);
+    }
+  }
+
+  /** Woody hollow thump when TIMBER HAULER drops a rolling Douglas-fir log. */
+  playLogDrop(): void {
+    if (this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(185, t);
+    osc.frequency.exponentialRampToValueAtTime(62, t + 0.16);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.32, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    osc.connect(g);
+    g.connect(this.dest);
+    osc.start(t);
+    osc.stop(t + 0.19);
+  }
+
   /** Subtle distance-modulated helicopter rotor thump; safely zeroed when inactive. */
   updateChopperAudio(active: boolean, distMeters: number): void {
     if (!this.chopperGain) return;

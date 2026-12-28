@@ -178,6 +178,21 @@ export class AudioEngine {
     this.sfx?.playCameraShutter();
   }
 
+  playPitStopWrench(): void {
+    if (this.muted) return;
+    this.sfx?.playPitStopWrench();
+  }
+
+  playModShopTransform(): void {
+    if (this.muted) return;
+    this.sfx?.playModShopTransform();
+  }
+
+  playLogDrop(): void {
+    if (this.muted) return;
+    this.sfx?.playLogDrop();
+  }
+
   notifyMusicCollision(kind: MusicCollisionKind, combo = 1): void {
     if (this.sfx) {
       this.sfx.notifyMusicCollision(kind, combo);

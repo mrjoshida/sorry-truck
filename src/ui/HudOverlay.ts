@@ -3,6 +3,8 @@ import type { GameSnapshot } from '../core/GameState';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
 import type { MissionState } from '../core/MissionDirector';
 import type { ActivePowerupEntry } from '../core/PowerupManager';
+import type { JobFormDef } from '../core/JobFormManager';
+import type { TruckDamageSnapshot } from '../core/TruckDamageModel';
 import type { TruckVariant } from '../entities/SorryTruck';
 import { getBroadcastLookShortLabel, type PhotoFilter } from './PhotoMode';
 import { localRadarCoords } from '../world/PlanetMath';
@@ -63,6 +65,13 @@ export class HudOverlay {
   private hudGfxLabel!: HTMLElement;
   private hudLookBtn!: HTMLButtonElement;
   private hudLookLabel!: HTMLElement;
+  private jobBadgeEl!: HTMLElement;
+  private jobBadgeNameEl!: HTMLElement;
+  private jobBadgePerkEl!: HTMLElement;
+  private wheelPipEls: HTMLElement[] = [];
+  private prevJobFormId = 'stock';
+  private prevWheelKey = '';
+  private prevBlownCount = 0;
   private currentGraphicsQuality: GraphicsQuality = 'classic';
   private muteHandler: () => void = () => {};
   private camLabelEl!: HTMLElement;
@@ -261,10 +270,14 @@ export class HudOverlay {
           <div class="combo-badge hidden" id="hud-combo">x1</div>
           <div class="health-wrap">
             <div class="health-meta">
-              <span id="hud-rim-tag">TIRES OK</span>
+              <span class="rim-meta-left"><span id="hud-rim-tag">TIRES OK</span><span class="wheel-pips" id="hud-wheel-pips" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></span></span>
               <span id="hud-speed">0 MPH</span>
             </div>
             <div class="health-bar"><div class="health-fill" id="hud-health-fill"></div></div>
+          </div>
+          <div class="job-form-badge hidden" id="hud-job-badge" aria-live="polite">
+            <span class="job-form-name" id="hud-job-name"></span>
+            <span class="job-form-perk" id="hud-job-perk"></span>
           </div>
           <div class="powerup-tray hidden" id="powerup-tray" aria-live="polite"></div>
         </div>
@@ -325,6 +338,10 @@ export class HudOverlay {
     this.hudGfxLabel = this.root.querySelector('#hud-gfx-label')!;
     this.hudLookBtn = this.root.querySelector('#btn-hud-look')!;
     this.hudLookLabel = this.root.querySelector('#hud-look-label')!;
+    this.jobBadgeEl = this.root.querySelector('#hud-job-badge')!;
+    this.jobBadgeNameEl = this.root.querySelector('#hud-job-name')!;
+    this.jobBadgePerkEl = this.root.querySelector('#hud-job-perk')!;
+    this.wheelPipEls = Array.from(this.root.querySelectorAll<HTMLElement>('#hud-wheel-pips span'));
     this.speedEl = this.root.querySelector('#hud-speed')!;
     this.radarCanvas = this.root.querySelector('#globe-radar')!;
     this.radarCtx = this.radarCanvas.getContext('2d')!;
@@ -395,6 +412,35 @@ export class HudOverlay {
   setBroadcastLook(filter: PhotoFilter): void {
     this.hudLookLabel.textContent = getBroadcastLookShortLabel(filter);
     this.hudLookBtn.classList.toggle('is-alt-look', filter !== 'dusk');
+  }
+
+  setJobForm(def: JobFormDef): void {
+    if (def.id === this.prevJobFormId) return;
+    this.prevJobFormId = def.id;
+    const active = def.id !== 'stock';
+    this.jobBadgeEl.classList.toggle('hidden', !active);
+    if (active) {
+      this.jobBadgeEl.style.setProperty('--job-color', def.color);
+      this.jobBadgeNameEl.textContent = `${def.shortBadge} [J]`;
+      this.jobBadgePerkEl.textContent = def.perkSummary;
+    }
+  }
+
+  setTruckDamage(dmg: TruckDamageSnapshot): void {
+    const order = ['FL', 'FR', 'RL1', 'RR1', 'RL2', 'RR2'] as const;
+    const key = order.map((id) => (dmg.wheels[id] ? '1' : '0')).join('');
+    if (key === this.prevWheelKey) return;
+    this.prevWheelKey = key;
+    this.prevBlownCount = dmg.blownCount;
+    for (let i = 0; i < this.wheelPipEls.length; i++) {
+      this.wheelPipEls[i].classList.toggle('is-blown', !dmg.wheels[order[i]]);
+    }
+    this.rimTagEl.textContent =
+      dmg.blownCount >= 6
+        ? 'ALL 6 BLOWN!'
+        : dmg.blownCount > 0
+          ? `${dmg.blownCount} BLOWN!`
+          : 'TIRES OK';
   }
 
   setSelectedTruck(variant: TruckVariant): void {
@@ -581,7 +627,9 @@ export class HudOverlay {
     }
     if (snap.bareRims !== this.prevBareRims) {
       this.healthFill.classList.toggle('bare', snap.bareRims);
-      this.rimTagEl.textContent = snap.bareRims ? 'BARE RIMS!' : 'TIRES OK';
+      if (this.prevBlownCount === 0) {
+        this.rimTagEl.textContent = snap.bareRims ? 'BARE RIMS!' : 'TIRES OK';
+      }
       this.prevBareRims = snap.bareRims;
     }
 
