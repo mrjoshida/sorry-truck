@@ -834,10 +834,10 @@ function buildPineFoliageUltraGeometry(): THREE.BufferGeometry {
     [1.28, 1.78, 7.22, 1.36],
     [0.86, 1.58, 8.08, 1.70],
   ];
-  const deepPine = new THREE.Color(0x0f2519);
-  const midPine = new THREE.Color(0x183928);
-  const brightPine = new THREE.Color(0x27573c);
-  const frost = new THREE.Color(0x88aab8);
+  const deepPine = new THREE.Color(0x1b3d2a);
+  const midPine = new THREE.Color(0x285a3d);
+  const brightPine = new THREE.Color(0x3e7e53);
+  const frost = new THREE.Color(0x98bcc4);
 
   const parts = tiers.map(([r, h, cy, twist], idx) => {
     const g = new THREE.ConeGeometry(r, h, 16, 4, false);
@@ -1205,9 +1205,82 @@ export class TreeForest {
     });
     this.matFoliage = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.9,
+      roughness: 0.88,
       metalness: 0.0,
     });
+    const foliageUniforms = {
+      uUltra: { value: 0.0 },
+      uTime: { value: 0.0 },
+      uSunDir: { value: new THREE.Vector3(0.32, 0.46, -0.83).normalize() },
+    };
+    this.matFoliage.onBeforeCompile = (shader) => {
+      shader.uniforms.uUltra = foliageUniforms.uUltra;
+      shader.uniforms.uTime = foliageUniforms.uTime;
+      shader.uniforms.uSunDir = foliageUniforms.uSunDir;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform float uUltra;
+           uniform float uTime;
+           varying vec3 vLeafWorldPos;
+           varying vec3 vLeafWorldNormal;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           if (uUltra > 0.5) {
+             float hWeight = smoothstep(2.2, 7.6, position.y);
+             float phase = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.29;
+             float swayX = sin(uTime * 1.45 + phase + position.y * 0.45) * 0.075 * hWeight;
+             float swayZ = cos(uTime * 1.18 + phase * 1.3 + position.x * 0.5) * 0.055 * hWeight;
+             transformed.x += swayX;
+             transformed.z += swayZ;
+           }`,
+        )
+        .replace(
+          '#include <worldpos_vertex>',
+          `#include <worldpos_vertex>
+           vec4 leafWp = vec4(transformed, 1.0);
+           #ifdef USE_INSTANCING
+             leafWp = instanceMatrix * leafWp;
+           #endif
+           leafWp = modelMatrix * leafWp;
+           vLeafWorldPos = leafWp.xyz;
+           vec3 leafWn = objectNormal;
+           #ifdef USE_INSTANCING
+             leafWn = mat3(instanceMatrix) * leafWn;
+           #endif
+           vLeafWorldNormal = normalize(mat3(modelMatrix) * leafWn);`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform float uUltra;
+           uniform vec3 uSunDir;
+           varying vec3 vLeafWorldPos;
+           varying vec3 vLeafWorldNormal;`,
+        )
+        .replace(
+          '#include <dithering_fragment>',
+          `if (uUltra > 0.5) {
+             vec3 V = normalize(cameraPosition - vLeafWorldPos);
+             vec3 N = normalize(vLeafWorldNormal);
+             vec3 L = normalize(uSunDir);
+             // Wrapped twilight sky bounce on shadowed pine faces so trees never crush to black cutouts
+             float shadowSide = 1.0 - max(0.0, dot(N, L));
+             vec3 coolFill = vec3(0.055, 0.095, 0.135) * shadowSide;
+             // Golden-hour subsurface translucency + warm rim light on outer sunlit leaves
+             float backLight = pow(clamp(dot(V, -L + N * 0.42), 0.0, 1.0), 2.8);
+             float rim = pow(1.0 - max(0.0, dot(N, V)), 2.2) * clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
+             vec3 sssTint = vec3(1.0, 0.66, 0.32);
+             gl_FragColor.rgb += coolFill + gl_FragColor.rgb * sssTint * (backLight * 0.48 + rim * 0.34);
+           }
+           #include <dithering_fragment>`,
+        );
+    };
+    this.matFoliage.userData.foliageUniforms = foliageUniforms;
 
     // Shared geometries (1 stump + 3 species x 2 layers = 7 InstancedMesh geometries)
     const stumpGeo = buildJaggedStumpGeometry();
@@ -1811,6 +1884,12 @@ export class TreeForest {
     this.matFoliage.bumpMap = isUltra ? this.foliageDetailTex : null;
     this.matFoliage.bumpScale = isUltra ? 0.24 : 0.0;
     this.matFoliage.roughness = isUltra ? 0.84 : 0.9;
+    const fUniforms = this.matFoliage.userData.foliageUniforms as
+      | { uUltra: { value: number }; uTime: { value: number }; uSunDir: { value: THREE.Vector3 } }
+      | undefined;
+    if (fUniforms) {
+      fUniforms.uUltra.value = isUltra ? 1.0 : 0.0;
+    }
     this.matFoliage.needsUpdate = true;
 
     this.matOakBark.bumpMap = isUltra ? this.furrowedBarkTex : null;
@@ -1824,5 +1903,15 @@ export class TreeForest {
     this.matBirchBark.bumpMap = isUltra ? this.birchBarkTex : null;
     this.matBirchBark.bumpScale = isUltra ? 0.10 : 0.0;
     this.matBirchBark.needsUpdate = true;
+  }
+
+  updateGraphicsVisuals(timeSec: number, sunDir: THREE.Vector3): void {
+    const fUniforms = this.matFoliage.userData.foliageUniforms as
+      | { uUltra: { value: number }; uTime: { value: number }; uSunDir: { value: THREE.Vector3 } }
+      | undefined;
+    if (fUniforms && fUniforms.uUltra.value > 0.5) {
+      fUniforms.uTime.value = timeSec;
+      fUniforms.uSunDir.value.copy(sunDir).normalize();
+    }
   }
 }

@@ -2093,11 +2093,12 @@ export class BuildingArchitect {
     ) => {
       const pbr = isUltra ? this.ultraPbrMaps?.[style] ?? null : null;
       mat.bumpMap = pbr ? pbr.bumpMap : null;
-      mat.bumpScale = pbr ? 0.14 : 0.0;
+      mat.bumpScale = pbr ? 0.24 : 0.0;
       mat.roughnessMap = pbr ? pbr.roughnessMap : null;
       mat.roughness = pbr ? 1.0 : classicRough;
-      mat.metalness = isUltra ? Math.min(0.32, classicMetal + 0.10) : classicMetal;
-      mat.emissiveIntensity = isUltra ? 1.18 : 0.95;
+      mat.metalness = isUltra ? Math.min(0.30, classicMetal + 0.08) : classicMetal;
+      mat.envMapIntensity = isUltra ? 1.65 : 1.0;
+      mat.emissiveIntensity = isUltra ? 1.24 : 0.95;
       if (mat.map) {
         mat.map.anisotropy = aniso;
         mat.map.needsUpdate = true;

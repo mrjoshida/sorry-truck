@@ -178,10 +178,16 @@ export class SceneRenderer {
     this.addSkyBackdrop();
     this.focusShadowsOn(new THREE.Vector3(110, 0, 0), true);
 
-    // Post-processing: Render -> Half-res Expressive Bloom -> ACES Output -> Kodak 2383 ColorGrade
+    // Post-processing: 4x MSAA WebGL2 RenderTarget -> Half-res Expressive Bloom -> ACES Output -> ColorGrade
     const halfW = Math.max(1, Math.floor(window.innerWidth * 0.5));
     const halfH = Math.max(1, Math.floor(window.innerHeight * 0.5));
-    this.composer = new EffectComposer(this.renderer);
+    const rtW = Math.max(1, Math.floor(window.innerWidth * initDpr));
+    const rtH = Math.max(1, Math.floor(window.innerHeight * initDpr));
+    const msaaRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+      samples: this.isMobile ? 0 : 4,
+      type: THREE.HalfFloatType,
+    });
+    this.composer = new EffectComposer(this.renderer, msaaRT);
     this.composer.setPixelRatio(initDpr);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
@@ -385,17 +391,25 @@ export class SceneRenderer {
       }
       this.scene.environment = this.ultraEnvTex;
       if ('environmentIntensity' in this.scene) {
-        this.scene.environmentIntensity = 0.72;
+        this.scene.environmentIntensity = 0.88;
       }
-      this.hemiLight.intensity = 0.78;
+      // Lift cool twilight shadow fill so shadowed brick/concrete walls retain rich form (no crushed #050505 blacks)
+      this.hemiLight.color.setHex(0x6c8ec4);
+      this.hemiLight.groundColor.setHex(0x3a2b22);
+      this.hemiLight.intensity = 0.94;
       this.sunLight.intensity = 2.95;
+      // Subtle warm-amber PNW dusk aerial haze separating foreground props from distant horizon buildings
+      this.scene.fog = new THREE.FogExp2(0x7c5550, 0.0040);
     } else {
       this.scene.environment = this.classicEnvTex;
       if ('environmentIntensity' in this.scene) {
         this.scene.environmentIntensity = 0.44;
       }
+      this.hemiLight.color.setHex(0x52749e);
+      this.hemiLight.groundColor.setHex(0x1a1e2e);
       this.hemiLight.intensity = 0.72;
       this.sunLight.intensity = 2.65;
+      this.scene.fog = new THREE.FogExp2(0x3a4a66, 0.0028);
     }
 
     // 2. Crisp 2048x2048 shadow map in Ultra vs 1024x1024 in Classic

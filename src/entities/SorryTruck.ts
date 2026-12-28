@@ -278,6 +278,24 @@ export class SorryTruck {
     this.syncTransform();
   }
 
+  teleportFacing(lat: number, lon: number, targetLat: number, targetLon: number): void {
+    this.pos.copy(surfacePoint(lat, lon, 0));
+    const up = this.pos.clone().normalize();
+    const target = surfacePoint(targetLat, targetLon, 0);
+    const toTarget = target.sub(this.pos);
+    toTarget.addScaledVector(up, -toTarget.dot(up));
+    if (toTarget.lengthSq() > 1e-6) {
+      this.forward.copy(toTarget.normalize());
+    } else {
+      this.forward.copy(parallelTransportForward(new THREE.Vector3(0, 0, 1), up));
+    }
+    this.velocity.set(0, 0, 0);
+    this.speed = 0;
+    this.altitude = 0;
+    this.altVel = 0;
+    this.syncTransform();
+  }
+
   reset(): void {
     this.bustedPoseActive = false;
     this.pos.copy(surfacePoint(0, 0, 0));

@@ -418,6 +418,7 @@ async function bootstrap(): Promise<void> {
     roadReflector.setGraphicsQuality(quality);
     worldHandle.treeForest.setGraphicsQuality(quality);
     worldHandle.buildingArchitect.setGraphicsQuality(quality, maxAnisotropy);
+    worldHandle.setGraphicsQuality(quality);
     applyPlanetGraphicsQuality(planetMesh, quality, maxAnisotropy);
     harborWater.setGraphicsQuality(quality);
   };
@@ -943,6 +944,13 @@ async function bootstrap(): Promise<void> {
     },
     teleportTo: (lat: number, lon: number, headingRad = 0) => {
       truck.teleportTo(lat, lon, headingRad);
+      chaseCam.snapNextFrame();
+      const p = truck.getPosition();
+      worldHandle.updateVisibility(p);
+      props.updateVisibilityOnly(p);
+    },
+    teleportFacing: (lat: number, lon: number, targetLat: number, targetLon: number) => {
+      truck.teleportFacing(lat, lon, targetLat, targetLon);
       chaseCam.snapNextFrame();
       const p = truck.getPosition();
       worldHandle.updateVisibility(p);
@@ -2256,9 +2264,12 @@ async function bootstrap(): Promise<void> {
         snap.phase === 'playing' && powerupManager.hasTurboEspresso(),
       );
     }
-    const shadowInterval = perfTier === 'low' ? 6 : perfTier === 'medium' ? 4 : 2;
+    const shadowInterval =
+      activeGraphicsQuality === 'ultra' ? 1 : perfTier === 'low' ? 6 : perfTier === 'medium' ? 4 : 2;
     renderer.focusShadowsOn(truckPos, isPhoto || frameIndex % shadowInterval === 0);
-    harborWater.update(elapsedSec, renderer.getSunDir(tmpWaterSunDir));
+    const sunDir = renderer.getSunDir(tmpWaterSunDir);
+    harborWater.update(elapsedSec, sunDir);
+    worldHandle.treeForest.updateGraphicsVisuals(elapsedSec, sunDir);
     renderer.renderer.info.reset();
     renderer.render();
     lastMainDrawCalls = renderer.renderer.info.render.calls;

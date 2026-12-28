@@ -3,8 +3,9 @@ import type { GraphicsQuality } from '../core/GraphicsQuality';
 import { HARBOR_LAT, HARBOR_LON, HARBOR_WATER_ANGLE as BASE_HARBOR_WATER_ANGLE } from './PlanetBuilder';
 import { PLANET_RADIUS } from './PlanetMath';
 
-// Derived from PlanetBuilder Harbor Bay constants so the water dome stays aligned with the shoreline.
-const HARBOR_WATER_ANGLE = BASE_HARBOR_WATER_ANGLE + 0.002; // slight feather overlap (~21.1m radius on R=110m sphere)
+// Derived from PlanetBuilder Harbor Bay constants: covers the painted water (0.19) plus
+// the blocky shoreline band (up to 0.258) with organic coastal sand, surf foam, and calm dusk water.
+const HARBOR_CAP_ANGLE = BASE_HARBOR_WATER_ANGLE + 0.068;
 
 const HARBOR_CENTER = new THREE.Vector3(
   Math.cos(HARBOR_LAT) * Math.cos(HARBOR_LON),
@@ -13,10 +14,13 @@ const HARBOR_CENTER = new THREE.Vector3(
 ).normalize();
 
 /**
- * Spherical curved animated twilight water dome nestled over Harbor Bay.
- * Rendered in ULTRA graphics mode for realistic Fresnel sky reflections,
- * animated capillary + swell wave normals, sunset glitter path, and
- * soft depth-faded shoreline lapping foam (zero hard edge or z-fighting).
+ * Rebuilt procedural PNW twilight Harbor Bay water & wet-shoreline shader.
+ * Rendered in ULTRA graphics mode:
+ * - Multi-directional rolling swells + wind capillary chop with strong normal relief
+ * - Rich deep emerald-indigo wave troughs vs warm golden-amber sunset wave crests
+ * - Dancing sun-path specular glitter + subtle harbor waterfront reflection shimmer
+ * - Crisp infinite-resolution wet coastal sand + organic lacy lapping surf foam
+ *   covering the low-res equirectangular shoreline pixels cleanly.
  */
 export class HarborWater {
   readonly mesh: THREE.Mesh;
@@ -24,21 +28,19 @@ export class HarborWater {
     uTime: { value: number };
     uSunDir: { value: THREE.Vector3 };
     uHarborCenter: { value: THREE.Vector3 };
-    uWaterAngle: { value: number };
+    uCapAngle: { value: number };
   };
 
   constructor(scene: THREE.Scene) {
-    // Spherical cap geometry sitting slightly above PLANET_RADIUS (R + 0.085m)
     const capGeo = new THREE.SphereGeometry(
-      PLANET_RADIUS + 0.085,
-      48,
-      24,
+      PLANET_RADIUS + 0.055,
+      80,
+      40,
       0,
       Math.PI * 2,
       0,
-      HARBOR_WATER_ANGLE,
+      HARBOR_CAP_ANGLE,
     );
-    // Align sphere north pole (+Y) onto HARBOR_CENTER
     const alignQuat = new THREE.Quaternion().setFromUnitVectors(
       new THREE.Vector3(0, 1, 0),
       HARBOR_CENTER,
@@ -49,7 +51,7 @@ export class HarborWater {
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.32, 0.46, -0.83).normalize() },
       uHarborCenter: { value: HARBOR_CENTER.clone() },
-      uWaterAngle: { value: HARBOR_WATER_ANGLE },
+      uCapAngle: { value: HARBOR_CAP_ANGLE },
     };
 
     const mat = new THREE.ShaderMaterial({
@@ -57,7 +59,7 @@ export class HarborWater {
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -3,
+      polygonOffsetFactor: -2,
       polygonOffsetUnits: -3,
       vertexShader: /* glsl */ `
         varying vec3 vWorldPos;
@@ -73,7 +75,7 @@ export class HarborWater {
         uniform float uTime;
         uniform vec3 uSunDir;
         uniform vec3 uHarborCenter;
-        uniform float uWaterAngle;
+        uniform float uCapAngle;
 
         varying vec3 vWorldPos;
         varying vec3 vNormalDir;
@@ -95,15 +97,28 @@ export class HarborWater {
           return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
         }
 
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+          for (int i = 0; i < 4; i++) {
+            v += a * vnoise(p);
+            p = rot * p * 2.04 + vec2(11.3, 7.1);
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        // Smooth rolling PNW harbor swells + gentle wind ripples (no high-freq TV-static aliasing!)
         float waveHeight(vec2 p, float t) {
           float w = 0.0;
-          // Primary gentle harbor swell
-          w += sin(p.x * 1.45 + p.y * 0.72 + t * 1.35) * 0.34;
-          w += sin(p.x * -0.95 + p.y * 1.62 - t * 1.08) * 0.28;
-          // Mid capillary chop
-          w += (vnoise(p * 1.35 + vec2(t * 0.32, -t * 0.24)) - 0.5) * 0.42;
-          // Fine surface shimmer ripples
-          w += (vnoise(p * 3.6 - vec2(t * 0.55, t * 0.41)) - 0.5) * 0.22;
+          // 3 broad, slow directional swells
+          w += sin(dot(p, vec2(1.15, 0.58)) + t * 1.05) * 0.36;
+          w += sin(dot(p, vec2(-0.76, 1.24)) - t * 0.88) * 0.28;
+          w += sin(dot(p, vec2(0.38, -1.42)) + t * 1.22) * 0.16;
+          // Two smooth scrolling FBM octaves for organic liquid surface
+          w += (fbm(p * 0.65 + vec2(t * 0.20, -t * 0.14)) - 0.5) * 0.44;
+          w += (vnoise(p * 1.75 - vec2(t * 0.34, t * 0.22)) - 0.5) * 0.18;
           return w;
         }
 
@@ -111,74 +126,106 @@ export class HarborWater {
           vec3 N = normalize(vNormalDir);
           float cosAng = clamp(dot(N, uHarborCenter), -1.0, 1.0);
           float ang = acos(cosAng);
-          // 0 at deepest center, 1 at shore edge
-          float radial01 = clamp(ang / uWaterAngle, 0.0, 1.0);
-          if (radial01 >= 0.995) discard;
+          float cap01 = clamp(ang / uCapAngle, 0.0, 1.0);
+          if (cap01 >= 0.996) discard;
 
-          // Build stable tangent basis around Harbor Center
+          // Constant tangent basis anchored at uHarborCenter so rel = vWorldPos - center*R
+          // gives true planar meter coordinates across the entire curved bay (never dot(N,T)=0!)
           vec3 refAxis = abs(uHarborCenter.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-          vec3 T = normalize(cross(refAxis, N));
+          vec3 T0 = normalize(cross(refAxis, uHarborCenter));
+          vec3 B0 = normalize(cross(uHarborCenter, T0));
+          // Project T0/B0 onto the local surface tangent plane for normal perturbation
+          vec3 T = normalize(T0 - N * dot(T0, N));
           vec3 B = normalize(cross(N, T));
 
-          // Local planar coordinates in meters on the cove surface
-          vec2 uvM = vec2(dot(vWorldPos, T), dot(vWorldPos, B)) * 0.42;
+          // True local coordinates in meters from the center of Harbor Bay (3x lower freq to prevent aliasing)
+          vec3 rel = vWorldPos - uHarborCenter * 110.0;
+          vec2 uvM = vec2(dot(rel, T0), dot(rel, B0)) * 0.24;
 
-          // Finite-difference analytical ripple normal
-          float eps = 0.06;
+          // Strong 2-octave organic shoreline warp so the bay reads as a natural cove, never a compass circle
+          float coastWarp = (fbm(uvM * 0.32 + vec2(3.4, -2.1)) - 0.5) * 0.13
+                          + (vnoise(uvM * 0.78 - vec2(1.2, 4.7)) - 0.5) * 0.045;
+          float waterEdge = 0.72 + coastWarp;
+          // 0 at deep center, 1 at waterline
+          float water01 = clamp(cap01 / max(0.2, waterEdge), 0.0, 1.0);
+
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(uSunDir);
+          float viewNdotV = max(0.0, dot(N, V));
+
+          // --- NATURAL PNW WET PEBBLE & MOSSY SHORE (covers low-res equirectangular shoreline stripes) ---
+          float sandGrain = fbm(uvM * 4.5);
+          float mossPatch = smoothstep(0.45, 0.78, fbm(uvM * 1.4 + vec2(5.2, -3.1)));
+          vec3 dryShore = mix(vec3(0.24, 0.20, 0.15), vec3(0.16, 0.21, 0.13), mossPatch * 0.55)
+                        * (0.86 + 0.24 * sandGrain);
+          vec3 wetSand = vec3(0.10, 0.09, 0.08) * (0.85 + 0.24 * sandGrain);
+          float wetnessBand = 1.0 - smoothstep(waterEdge - 0.015, waterEdge + 0.07, cap01);
+          vec3 beachCol = mix(dryShore, wetSand, wetnessBand);
+          float beachNdotL = max(0.28, dot(N, L) * 0.5 + 0.5);
+          beachCol *= beachNdotL;
+          float beachSpec = pow(max(0.0, dot(N, normalize(L + V))), 36.0) * wetnessBand * 0.18;
+          beachCol += vec3(0.92, 0.56, 0.28) * beachSpec;
+
+          // --- MOODY PNW DUSK HARBOR WATER (grazing-angle AA prevents specular confetti!) ---
+          float eps = 0.12;
           float hC = waveHeight(uvM, uTime);
           float hX = waveHeight(uvM + vec2(eps, 0.0), uTime);
           float hY = waveHeight(uvM + vec2(0.0, eps), uTime);
           vec2 grad = vec2(hX - hC, hY - hC) / eps;
 
-          // Dampen wave amplitude very close to shore so lapping stays natural
-          float waveScale = mix(0.11, 0.045, smoothstep(0.68, 0.98, radial01));
-          vec3 rippleN = normalize(N - (T * grad.x + B * grad.y) * waveScale);
+          // Grazing-angle attenuation (Toksvig-style AA) keeps distant waves silky & flicker-free
+          float grazingAA = smoothstep(0.06, 0.44, viewNdotV);
+          float waveStrength = mix(0.16, 0.05, smoothstep(0.70, 0.98, water01)) * (0.28 + 0.72 * grazingAA);
+          vec3 rippleN = normalize(N - (T * grad.x + B * grad.y) * waveStrength);
 
-          vec3 V = normalize(cameraPosition - vWorldPos);
-          vec3 L = normalize(uSunDir);
-
-          // True Schlick Fresnel for water (F0 = 0.02)
+          // Physically balanced Fresnel so water mirrors the moody dusk sky naturally
           float NdotV = max(0.0, dot(rippleN, V));
-          float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 4.2);
+          float fresnel = clamp(0.04 + 0.68 * pow(1.0 - NdotV, 3.6), 0.04, 0.72);
 
-          // Twilight sky reflection gradient matched to SceneRenderer dusk sky
+          // Dusk sky reflection gradient matched to SceneRenderer (deep slate-navy -> warm apricot horizon)
           vec3 R = reflect(-V, rippleN);
-          float rUp = clamp(dot(R, N), -0.2, 1.0);
-          vec3 skyHorizon = vec3(0.86, 0.48, 0.30);
-          vec3 skyMid = vec3(0.17, 0.30, 0.45);
-          vec3 skyZenith = vec3(0.07, 0.11, 0.22);
-          vec3 skyRefl = mix(skyHorizon, skyMid, smoothstep(0.0, 0.28, rUp));
-          skyRefl = mix(skyRefl, skyZenith, smoothstep(0.22, 0.72, rUp));
+          float rUp = clamp(dot(R, N), -0.1, 1.0);
+          vec3 skyHorizon = vec3(0.74, 0.39, 0.22);
+          vec3 skyMid = vec3(0.13, 0.22, 0.34);
+          vec3 skyZenith = vec3(0.04, 0.07, 0.15);
+          vec3 skyRefl = mix(skyHorizon, skyMid, smoothstep(-0.02, 0.22, rUp));
+          skyRefl = mix(skyRefl, skyZenith, smoothstep(0.16, 0.62, rUp));
 
-          // Deep PNW emerald-navy water absorption + turquoise shallow tint near shore
-          vec3 deepCol = vec3(0.025, 0.078, 0.125);
-          vec3 shallowCol = vec3(0.075, 0.185, 0.215);
-          float shoreDepth = smoothstep(0.55, 0.95, radial01);
-          vec3 waterBody = mix(deepCol, shallowCol, shoreDepth);
+          // Moody PNW dusk slate-teal water body (no tropical swimming-pool cyan!)
+          vec3 deepCol = vec3(0.032, 0.075, 0.115);   // #08131d
+          vec3 midCol = vec3(0.055, 0.125, 0.165);    // #0e202a
+          vec3 shallowCol = vec3(0.095, 0.185, 0.205); // #182f34
+          float depthT = smoothstep(0.20, 0.85, water01);
+          vec3 waterBody = mix(deepCol, midCol, smoothstep(0.0, 0.65, depthT));
+          waterBody = mix(waterBody, shallowCol, smoothstep(0.62, 0.98, water01));
 
-          // Combine refraction body & Fresnel sky reflection
-          vec3 col = mix(waterBody, skyRefl * 1.12, clamp(fresnel * 1.15, 0.08, 0.92));
+          vec3 waterCol = mix(waterBody, skyRefl, fresnel);
 
-          // Crisp sunset specular glitter path across ripples
+          // Silky golden sunset reflection ribbon (broadened slightly at grazing angles to prevent aliasing)
           vec3 H = normalize(L + V);
-          float specBroad = pow(max(0.0, dot(rippleN, H)), 48.0) * 0.45;
-          float specSharp = pow(max(0.0, dot(rippleN, H)), 240.0) * 1.85;
-          vec3 sunTint = vec3(1.0, 0.72, 0.44);
-          col += sunTint * (specBroad + specSharp);
+          float specPower = mix(28.0, 120.0, grazingAA);
+          float specBroad = pow(max(0.0, dot(rippleN, H)), 24.0) * 0.26;
+          float specGlint = pow(max(0.0, dot(rippleN, H)), specPower) * (0.65 + 0.85 * grazingAA);
+          vec3 sunTint = vec3(0.98, 0.66, 0.36);
+          waterCol += sunTint * (specBroad + specGlint);
 
-          // Animated lapping shoreline foam rings
-          float foamBand = smoothstep(0.76, 0.96, radial01);
-          float foamNoise = vnoise(uvM * 1.9 + vec2(uTime * 0.18, -uTime * 0.14));
-          float lapWave = sin((1.0 - radial01) * 42.0 - uTime * 2.1 + foamNoise * 3.5);
-          float foamLine = smoothstep(0.25, 0.85, lapWave) * foamBand * (0.45 + 0.55 * foamNoise);
-          float shoreCrest = smoothstep(0.90, 0.97, radial01) * (0.55 + 0.45 * foamNoise);
-          float foam = clamp(max(foamLine * 0.65, shoreCrest * 0.78), 0.0, 0.88);
-          vec3 foamCol = vec3(0.84, 0.88, 0.92);
-          col = mix(col, foamCol, foam);
+          // Subtle, broken-up shoreline surf wisps (never a bright uniform white ring)
+          float foamNoise = fbm(uvM * 3.2 + vec2(uTime * 0.14, -uTime * 0.10));
+          float swashPhase = (1.0 - water01) * 24.0 - uTime * 1.45 + foamNoise * 4.5;
+          float lapCrest = smoothstep(0.72, 0.96, sin(swashPhase)) * smoothstep(0.82, 0.97, water01) * smoothstep(0.42, 0.78, foamNoise);
+          float shoreEdgeFoam = smoothstep(0.955, 0.995, water01) * smoothstep(0.45, 0.82, foamNoise);
+          float foam = clamp(max(lapCrest * 0.36, shoreEdgeFoam * 0.48), 0.0, 0.52);
+          vec3 foamCol = vec3(0.74, 0.71, 0.68);
+          waterCol = mix(waterCol, foamCol, foam);
 
-          // Smooth shoreline alpha feather so there is zero hard edge against wet sand
-          float alpha = (1.0 - smoothstep(0.88, 0.992, radial01)) * 0.94;
-          gl_FragColor = vec4(col, alpha);
+          // Blend seamlessly from water into wet coastal shore
+          float isWater = 1.0 - smoothstep(waterEdge - 0.024, waterEdge + 0.016, cap01);
+          vec3 finalCol = mix(beachCol, waterCol, isWater);
+
+          // Organic noisy outer feather so shore melts invisibly into surrounding grass/earth
+          float outerNoise = (fbm(uvM * 1.6 - vec2(2.3, 1.9)) - 0.5) * 0.09;
+          float outerAlpha = 1.0 - smoothstep(0.78 + outerNoise, 0.97 + outerNoise, cap01);
+          gl_FragColor = vec4(finalCol, clamp(outerAlpha, 0.0, 1.0));
         }
       `,
     });
@@ -186,6 +233,7 @@ export class HarborWater {
     this.mesh = new THREE.Mesh(capGeo, mat);
     this.mesh.name = 'UltraHarborWater';
     this.mesh.renderOrder = 2;
+    this.mesh.frustumCulled = false;
     this.mesh.visible = false;
     scene.add(this.mesh);
   }
@@ -198,9 +246,11 @@ export class HarborWater {
     this.mesh.visible = quality === 'ultra';
   }
 
-  update(timeSec: number, sunDir: THREE.Vector3): void {
+  update(timeSec: number, sunDir?: THREE.Vector3): void {
     if (!this.mesh.visible) return;
     this.uniforms.uTime.value = timeSec;
-    this.uniforms.uSunDir.value.copy(sunDir);
+    if (sunDir) {
+      this.uniforms.uSunDir.value.copy(sunDir).normalize();
+    }
   }
 }
