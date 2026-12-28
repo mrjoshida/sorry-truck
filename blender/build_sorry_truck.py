@@ -584,15 +584,15 @@ def build_sorry_truck() -> None:
         add_box(f"TaillightBezel{side}", (sx, -3.00, 0.99), (0.44, 0.08, 0.20), mat_chrome, root, bevel=0.015)
         add_box(f"Taillight{side}", (sx, -3.04, 0.99), (0.38, 0.06, 0.14), mat_taillight, root, bevel=0.02)
 
-    # --- 3. SEAMLESS HOT-ROD SCULPTED SKULL CAB (continuous bmesh cranium + mandible + sculpted teeth) ---
-    add_box("ThroatCavity", (0.0, 1.24, 1.50), (0.94, 0.90, 1.12), mat_cavity, root)
-    add_box("GrilleCrown", (0.0, 1.92, 1.62), (1.28, 0.12, 0.075), mat_chrome, root, bevel=0.016, bevel_segs=1)
-    add_box("GrilleSill", (0.0, 1.92, 0.94), (1.28, 0.12, 0.075), mat_chrome, root, bevel=0.016, bevel_segs=1)
+    # --- 3. SEAMLESS HOT-ROD SCULPTED SKULL CAB (continuous bmesh cranium + mandible + curved monster fangs) ---
+    add_box("ThroatCavity", (0.0, 1.44, 1.38), (1.06, 0.86, 1.06), mat_cavity, root)
+    add_box("GrilleCrown", (0.0, 1.46, 1.62), (1.28, 0.12, 0.075), mat_chrome, root, bevel=0.016, bevel_segs=1)
+    add_box("GrilleSill", (0.0, 1.46, 0.94), (1.28, 0.12, 0.075), mat_chrome, root, bevel=0.016, bevel_segs=1)
     for sgn in (-1.0, 1.0):
-        add_box(f"GrilleCheek{sgn}", (sgn * 0.64, 1.92, 1.28), (0.085, 0.12, 0.72), mat_chrome, root, rot=(0.0, sgn * 0.08, 0.0), bevel=0.016, bevel_segs=1)
+        add_box(f"GrilleCheek{sgn}", (sgn * 0.64, 1.46, 1.28), (0.085, 0.12, 0.72), mat_chrome, root, rot=(0.0, sgn * 0.08, 0.0), bevel=0.016, bevel_segs=1)
     for i in range(7):
         gx = -0.48 + i * 0.16
-        add_box(f"GrilleSlat_{i}", (gx, 1.90, 1.26), (0.052, 0.08, 0.66), mat_chrome, root, bevel=0.012, bevel_segs=1)
+        add_box(f"GrilleSlat_{i}", (gx, 1.44, 1.26), (0.052, 0.08, 0.66), mat_chrome, root, bevel=0.012, bevel_segs=1)
 
     def gauss(val: float, center: float, sigma: float) -> float:
         d = (val - center) / sigma
@@ -705,27 +705,31 @@ def build_sorry_truck() -> None:
         obj.parent = root
         return obj
 
-    def add_tooth(name: str, loc, width: float, depth: float, height: float, rot, parent, pointed: bool = False) -> None:
+    def add_fang(name: str, loc, radius: float, height: float, yaw_z: float, parent, point_up: bool = False) -> None:
+        """Build a fierce smooth-shaded 3-ring curved hot-rod skull fang curving inward (-Y)."""
         bm = bmesh.new()
-        hw, hd, hh = width * 0.5, depth * 0.5, height * 0.5
-        taper = 0.22 if pointed else 0.72
-        top_verts = [
-            bm.verts.new((-hw, -hd, hh)),
-            bm.verts.new((hw, -hd, hh)),
-            bm.verts.new((hw, hd, hh)),
-            bm.verts.new((-hw, hd, hh)),
+        hh = height * 0.5
+        s = 1.0 if point_up else -1.0
+        segs = 8
+        stops = [
+            (-s * hh, radius, 0.0, 1.0),              # rooted base embedded cleanly in bone
+            (s * hh * 0.08, radius * 0.78, -0.024, 1.05),  # thick mid-shaft hooking back into mouth
+            (s * hh, radius * 0.14, -0.052, 1.0),     # sharp rounded fang tip
         ]
-        bot_verts = [
-            bm.verts.new((-hw * taper, -hd * taper, -hh)),
-            bm.verts.new((hw * taper, -hd * taper, -hh)),
-            bm.verts.new((hw * taper, hd * (taper * 0.85), -hh)),
-            bm.verts.new((-hw * taper, hd * (taper * 0.85), -hh)),
-        ]
-        bm.faces.new(top_verts)
-        bm.faces.new(list(reversed(bot_verts)))
-        for k in range(4):
-            kn = (k + 1) % 4
-            bm.faces.new((top_verts[k], bot_verts[k], bot_verts[kn], top_verts[kn]))
+        rings = []
+        for z_off, rad, y_off, y_stretch in stops:
+            ring = []
+            for k in range(segs):
+                a = (k / segs) * math.tau
+                ring.append(bm.verts.new((math.cos(a) * rad, y_off + math.sin(a) * rad * y_stretch, z_off)))
+            rings.append(ring)
+        for r_i in range(len(rings) - 1):
+            r0, r1 = rings[r_i], rings[r_i + 1]
+            for k in range(segs):
+                kn = (k + 1) % segs
+                bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+        bm.faces.new(list(reversed(rings[0])))
+        bm.faces.new(rings[-1])
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         mesh = bpy.data.meshes.new(f"{name}Mesh")
         bm.to_mesh(mesh)
@@ -733,14 +737,7 @@ def build_sorry_truck() -> None:
         obj = bpy.data.objects.new(name, mesh)
         bpy.context.collection.objects.link(obj)
         obj.location = loc
-        obj.rotation_euler = rot
-        bev = obj.modifiers.new("Bevel", "BEVEL")
-        bev.width = min(width, depth) * 0.16
-        bev.segments = 1
-        bpy.ops.object.select_all(action="DESELECT")
-        obj.select_set(True)
-        bpy.context.view_layer.objects.active = obj
-        bpy.ops.object.modifier_apply(modifier=bev.name)
+        obj.rotation_euler = (0.0, 0.0, yaw_z)
         for p in obj.data.polygons:
             p.use_smooth = True
         normalize_uv_layer_name(obj)
@@ -813,34 +810,33 @@ def build_sorry_truck() -> None:
     add_cone("NoseCavity", (0.0, 2.32, 1.94), 0.19, 0.03, 0.28, mat_cavity, root, rot=(-0.22, 0.0, 0.0), verts=6)
     add_sphere("EyeSocketL", (-0.46, 2.08, 2.20), (0.31, 0.26, 0.26), mat_cavity, root)
     add_sphere("EyeSocketR", (0.46, 2.08, 2.20), (0.31, 0.26, 0.26), mat_cavity, root)
-    add_sphere("UpperGumRidge", (0.0, 1.94, 1.50), (0.56, 0.34, 0.075), mat_gum, root)
 
-    # Sculpted hot-rod upper teeth: chiseled beveled incisors, longer sharp canines, solid receding molars
+    # Fierce curved 3-ring monster fangs emerging straight out of the sculpted bone maxilla (zero pink gum strip!)
     for i in range(10):
         t = (i - 4.5) / 4.5
         ang = t * 0.96
         tx = math.sin(ang) * 0.65
         ty = 1.92 + math.cos(ang) * 0.46
-        is_canine = i in (2, 7)
-        is_incisor = i in (3, 4, 5, 6)
-        tw = 0.135 if is_incisor else (0.125 if is_canine else 0.13)
-        td = 0.11 if is_incisor else 0.125
-        th = 0.29 if is_canine else (0.23 if is_incisor else 0.18)
-        add_tooth(
+        if i in (2, 7):
+            fr, fh = 0.072, 0.31
+        elif i in (3, 4, 5, 6):
+            fr, fh = 0.064, 0.23
+        else:
+            fr, fh = 0.058, 0.19
+        add_fang(
             f"UpperFang_{i}",
-            (tx, ty, 1.44 - th * 0.26),
-            tw,
-            td,
-            th,
-            (-0.10 if is_canine else -0.05, 0.0, -ang * 0.85),
+            (tx, ty, 1.48 - fh * 0.38),
+            fr,
+            fh,
+            -ang * 0.85,
             root,
-            pointed=is_canine,
+            point_up=False,
         )
 
     # --- ARTICULATED JAW PIVOT (opens dynamically with live Web Audio RMS!) ---
     jaw_pivot = add_empty("JawPivot", (0.0, 1.25, 1.28), root)
     add_sculpted_mandible(jaw_pivot)
-    add_sphere("LowerGumRidge", (0.0, 0.62, -0.09), (0.60, 0.44, 0.10), mat_gum, jaw_pivot)
+    add_sphere("LowerGumRidge", (0.0, 0.56, -0.14), (0.52, 0.36, 0.08), mat_gum, jaw_pivot)
     for sgn in (-1.0, 1.0):
         add_cyl(f"JawPiston_{sgn}", (sgn * 0.72, 0.08, 0.18), 0.052, 0.38, mat_chrome, jaw_pivot, rot=(0.45, 0.0, 0.0), verts=10)
     add_sphere("PinkTongue", (0.0, 0.56, -0.04), (0.44, 0.42, 0.14), mat_tongue, jaw_pivot)
@@ -850,16 +846,15 @@ def build_sorry_truck() -> None:
         tx = math.sin(ang) * 0.56
         ty = 0.56 + math.cos(ang) * 0.44
         is_canine = i in (1, 6)
-        th = 0.23 if is_canine else 0.17
-        add_tooth(
+        fr, fh = (0.062, 0.24) if is_canine else (0.054, 0.18)
+        add_fang(
             f"LowerFang_{i}",
-            (tx, ty, -0.01),
-            0.12,
-            0.105,
-            th,
-            (math.pi - 0.06, 0.0, -ang * 0.82),
+            (tx, ty, 0.02 + fh * 0.26),
+            fr,
+            fh,
+            -ang * 0.82,
             jaw_pivot,
-            pointed=is_canine,
+            point_up=True,
         )
 
     # --- 4. SCULPTED WAYFARER SUNGLASSES (swept flared corners, keyhole bridge, wrap-around cant, fierce glowing eyes) ---
