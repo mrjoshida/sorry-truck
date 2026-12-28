@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import { PLANET_RADIUS } from './PlanetMath';
 import {
   ROAD_EQUATORIAL_HALF_WIDTH,
@@ -212,6 +213,32 @@ export function buildSmallEarth(
   world.createCollider(colDesc, body);
 
   return planetMesh;
+}
+
+/** Boosts terrain texture anisotropy & bump crispness in ULTRA graphics mode. */
+export function applyPlanetGraphicsQuality(
+  planetMesh: THREE.Mesh,
+  quality: GraphicsQuality,
+  maxAnisotropy = 8,
+): void {
+  const mat = planetMesh.material as THREE.MeshStandardMaterial;
+  const isUltra = quality === 'ultra';
+  const aniso = isUltra ? Math.max(4, maxAnisotropy) : 4;
+  if (mat.map) {
+    mat.map.anisotropy = aniso;
+    mat.map.needsUpdate = true;
+  }
+  if (mat.roughnessMap) {
+    mat.roughnessMap.anisotropy = aniso;
+    mat.roughnessMap.needsUpdate = true;
+  }
+  if (mat.bumpMap) {
+    mat.bumpMap.anisotropy = aniso;
+    mat.bumpMap.needsUpdate = true;
+  }
+  mat.bumpScale = isUltra ? 0.36 : 0.26;
+  mat.roughness = isUltra ? 0.84 : 0.88;
+  mat.needsUpdate = true;
 }
 
 /**

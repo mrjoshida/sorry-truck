@@ -9,7 +9,13 @@ import { SkidMarkRibbon } from './render/SkidMarkRibbon';
 import { ChaseCamera } from './render/ChaseCamera';
 import { DuskLightPools } from './render/DuskLightPools';
 import { JuiceOverlay } from './render/JuiceOverlay';
-import { buildSmallEarth } from './world/PlanetBuilder';
+import { buildSmallEarth, applyPlanetGraphicsQuality } from './world/PlanetBuilder';
+import { HarborWater } from './world/HarborWater';
+import {
+  type GraphicsQuality,
+  loadSavedGraphicsQuality,
+  saveGraphicsQuality,
+} from './core/GraphicsQuality';
 import { PropPhysicsPool } from './world/PropPhysicsPool';
 import { populateSmallEarth } from './world/DistrictSpawner';
 import { CanopyCollapse } from './world/CanopyCollapse';
@@ -41,7 +47,12 @@ import { PowerupSystem } from './world/PowerupSystem';
 import { HighwayGuardrails } from './world/HighwayGuardrails';
 import type { BuildingDestructionEvent } from './world/BuildingArchitect';
 import { BystanderCrowd } from './entities/BystanderCrowd';
-import { SorryTruck } from './entities/SorryTruck';
+import {
+  SorryTruck,
+  loadSavedTruckVariant,
+  saveTruckVariant,
+  type TruckVariant,
+} from './entities/SorryTruck';
 import { PoliceDirector, type CruiserWreckCause } from './entities/PoliceDirector';
 import {
   CivilianTraffic,
@@ -96,7 +107,9 @@ async function bootstrap(): Promise<void> {
   const duskPools = new DuskLightPools(renderer.scene);
 
   // Build 110m Small Earth globe + 5 lived-in districts + bystanders + planar wet-road reflector
-  buildSmallEarth(renderer.scene, world, RAPIER);
+  const planetMesh = buildSmallEarth(renderer.scene, world, RAPIER);
+  const harborWater = new HarborWater(renderer.scene);
+  const tmpWaterSunDir = new THREE.Vector3(0.36, 0.42, -0.83).normalize();
   const props = new PropPhysicsPool(world, RAPIER);
   const worldHandle = populateSmallEarth(renderer.scene, world, RAPIER, props, sharedVehicleKit);
   duskPools.setStreetlampPositions(worldHandle.streetlampPositions);
@@ -144,7 +157,7 @@ async function bootstrap(): Promise<void> {
   const powerupSystem = new PowerupSystem(renderer.scene);
   const guardrails = new HighwayGuardrails(renderer.scene);
   await Promise.all([
-    truck.load(world, RAPIER),
+    truck.load(world, RAPIER, loadSavedTruckVariant()),
     police.load(),
     chopper.load(),
     worldHandle.loadWorldProps(),
@@ -380,7 +393,32 @@ async function bootstrap(): Promise<void> {
         modal.toggleInfo();
       }
     },
+    onSelectTruck: (variant: TruckVariant) => {
+      truck.setVariant(variant);
+      saveTruckVariant(variant);
+      truck.triggerHornBounce();
+      truck.triggerApologyVisual();
+    },
+    onSelectGraphics: (quality: GraphicsQuality) => {
+      applyGraphicsQuality(quality);
+    },
   });
+  hud.setSelectedTruck(truck.getVariant());
+
+  let activeGraphicsQuality: GraphicsQuality = loadSavedGraphicsQuality();
+  const maxAnisotropy = Math.min(16, renderer.renderer.capabilities.getMaxAnisotropy());
+  const applyGraphicsQuality = (quality: GraphicsQuality): void => {
+    activeGraphicsQuality = quality;
+    saveGraphicsQuality(quality);
+    renderer.setGraphicsQuality(quality);
+    roadReflector.setGraphicsQuality(quality);
+    worldHandle.treeForest.setGraphicsQuality(quality);
+    worldHandle.buildingArchitect.setGraphicsQuality(quality, maxAnisotropy);
+    applyPlanetGraphicsQuality(planetMesh, quality, maxAnisotropy);
+    harborWater.setGraphicsQuality(quality);
+    hud.setGraphicsQuality(quality);
+  };
+  applyGraphicsQuality(activeGraphicsQuality);
   const handleToggleMute = (): boolean => {
     const muted = audio.toggleMute();
     hud.setMuted(muted);
@@ -892,6 +930,18 @@ async function bootstrap(): Promise<void> {
   // Expose lightweight debug + telemetry handle on window for automated QA & perf soak checks
   (window as unknown as Record<string, unknown>).__sorryTruck = {
     getState: () => state.getSnapshot(),
+    getGraphicsQuality: () => activeGraphicsQuality,
+    setGraphicsQuality: (q: GraphicsQuality) => {
+      if (q === 'classic' || q === 'ultra') applyGraphicsQuality(q);
+      return activeGraphicsQuality;
+    },
+    teleportTo: (lat: number, lon: number, headingRad = 0) => {
+      truck.teleportTo(lat, lon, headingRad);
+      chaseCam.snapNextFrame();
+      const p = truck.getPosition();
+      worldHandle.updateVisibility(p);
+      props.updateVisibilityOnly(p);
+    },
     getBuildInfo: () => ({ buildId: BUILD_ID, updateAvailable: versionWatcher.isUpdateAvailable() }),
     toggleInfoModal: () => modal.toggleInfo(),
     isInfoOpen: () => modal.isInfoOpen(),
@@ -2201,6 +2251,7 @@ async function bootstrap(): Promise<void> {
     }
     const shadowInterval = perfTier === 'low' ? 6 : perfTier === 'medium' ? 4 : 2;
     renderer.focusShadowsOn(truckPos, isPhoto || frameIndex % shadowInterval === 0);
+    harborWater.update(elapsedSec, renderer.getSunDir(tmpWaterSunDir));
     renderer.renderer.info.reset();
     renderer.render();
     lastMainDrawCalls = renderer.renderer.info.render.calls;

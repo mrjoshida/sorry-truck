@@ -11,6 +11,32 @@ import {
 import type { StaticBuildingCollider } from '../world/DistrictSpawner';
 import { computeWallSlideResponse, resolveTruckCapsuleBuilding } from '../world/CollisionMath';
 import type { ParticleSystem } from '../render/ParticleSystem';
+import { buildPitViperTruckModel } from './PitViperTruckModel';
+
+export type TruckVariant = 'skull' | 'pit-viper';
+
+export const TRUCK_VARIANT_STORAGE_KEY = 'sorry_truck_rig';
+
+export function isValidTruckVariant(value: unknown): value is TruckVariant {
+  return value === 'skull' || value === 'pit-viper';
+}
+
+export function loadSavedTruckVariant(): TruckVariant {
+  try {
+    const raw = localStorage.getItem(TRUCK_VARIANT_STORAGE_KEY);
+    return isValidTruckVariant(raw) ? raw : 'skull';
+  } catch {
+    return 'skull';
+  }
+}
+
+export function saveTruckVariant(variant: TruckVariant): void {
+  try {
+    localStorage.setItem(TRUCK_VARIANT_STORAGE_KEY, variant);
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
 
 export interface DriveInput {
   throttle: number; // -1..1
@@ -54,6 +80,8 @@ export class SorryTruck {
   }> = [];
   private stackTipL: THREE.Object3D | null = null;
   private stackTipR: THREE.Object3D | null = null;
+  private readonly variantModels = new Map<TruckVariant, THREE.Object3D>();
+  private activeVariant: TruckVariant = 'skull';
 
   // Star Fox / Doom Facecam wince & impact state
   private winceTimer = 0;
@@ -111,12 +139,8 @@ export class SorryTruck {
     this.group.add(this.shockwaveRing);
   }
 
-  async load(world: RAPIER.World, rapier: typeof RAPIER): Promise<void> {
-    const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(versionedAssetUrl('/assets/models/sorry_truck.glb'));
-    const model = gltf.scene;
+  private prepareModel(model: THREE.Object3D): void {
     model.scale.setScalar(0.95);
-
     model.traverse((obj) => {
       // Enable Layer 1 so the layer-scoped Facecam inset renders ONLY the hero truck + sky + lights!
       obj.layers.enable(1);
@@ -124,13 +148,43 @@ export class SorryTruck {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        if (mat && (mat.name === 'SunglassesLens' || mat.name === 'GlowingEyePupil')) {
-          this.glowMats.push({
-            mat,
-            origColor: mat.color.clone(),
-            origEmissive: mat.emissive.clone(),
-          });
+      }
+    });
+  }
+
+  private bindActiveModelNodes(model: THREE.Object3D): void {
+    this.jawPivot = null;
+    this.sunglassesRoot = null;
+    this.damageStage1 = null;
+    this.damageStage2 = null;
+    this.tireFL = null;
+    this.tireFR = null;
+    this.rimFL = null;
+    this.rimFR = null;
+    this.wheelPivotFL = null;
+    this.wheelPivotFR = null;
+    this.headlightsIntact = null;
+    this.headlightsBroken = null;
+    this.stackTipL = null;
+    this.stackTipR = null;
+    this.wheelNodes = [];
+    this.glowMats = [];
+
+    model.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const rawMat of materials) {
+          const mat = rawMat as THREE.MeshStandardMaterial;
+          if (mat && (mat.name === 'SunglassesLens' || mat.name === 'GlowingEyePupil')) {
+            if (!this.glowMats.some((entry) => entry.mat === mat)) {
+              this.glowMats.push({
+                mat,
+                origColor: mat.color.clone(),
+                origEmissive: mat.emissive.clone(),
+              });
+            }
+          }
         }
       }
       if (obj.name === 'JawPivot') this.jawPivot = obj;
@@ -151,14 +205,69 @@ export class SorryTruck {
         this.wheelNodes.push(obj);
       }
     });
+  }
 
-    this.group.add(model);
+  async load(
+    world: RAPIER.World,
+    rapier: typeof RAPIER,
+    initialVariant: TruckVariant = loadSavedTruckVariant(),
+  ): Promise<void> {
+    const loader = new GLTFLoader();
+    const gltf = await loader.loadAsync(versionedAssetUrl('/assets/models/sorry_truck.glb'));
+    const skullModel = gltf.scene;
+    this.prepareModel(skullModel);
+    this.variantModels.set('skull', skullModel);
+    this.group.add(skullModel);
+
+    const pitViperModel = buildPitViperTruckModel();
+    this.prepareModel(pitViperModel);
+    this.variantModels.set('pit-viper', pitViperModel);
+    this.group.add(pitViperModel);
+
+    this.setVariant(initialVariant);
 
     // Create kinematic Rapier rigid body synced every step
     this.body = world.createRigidBody(rapier.RigidBodyDesc.kinematicPositionBased());
     world.createCollider(rapier.ColliderDesc.cuboid(1.45, 1.85, 3.1), this.body);
 
     this.reset();
+  }
+
+  getVariant(): TruckVariant {
+    return this.activeVariant;
+  }
+
+  setVariant(variant: TruckVariant): void {
+    this.activeVariant = variant;
+    for (const [id, model] of this.variantModels) {
+      model.visible = id === variant;
+    }
+    const activeModel = this.variantModels.get(variant);
+    if (activeModel) {
+      this.bindActiveModelNodes(activeModel);
+    }
+    const ringMat = this.shockwaveRing.material as THREE.MeshBasicMaterial;
+    ringMat.color.setHex(variant === 'pit-viper' ? 0xff2bd6 : 0x39ff14);
+
+    // Sync current visual state onto the newly active rig
+    if (this.damageStage1) this.damageStage1.visible = this.currentHealth01 < 0.70 || this.bustedPoseActive;
+    if (this.damageStage2) this.damageStage2.visible = this.currentHealth01 < 0.40 || this.bustedPoseActive;
+    if (this.headlightsIntact) this.headlightsIntact.visible = this.headlightsIntactState;
+    if (this.headlightsBroken) this.headlightsBroken.visible = !this.headlightsIntactState;
+    this.setBareRims(this.currentHealth01 < 0.55 || this.bustedPoseActive);
+    this.setSunglassesHealth(this.bustedPoseActive ? 0.10 : this.currentHealth01);
+  }
+
+  teleportTo(lat: number, lon: number, headingRad = 0): void {
+    this.pos.copy(surfacePoint(lat, lon, 0));
+    const up = this.pos.clone().normalize();
+    const refDir = new THREE.Vector3(Math.sin(headingRad), 0, Math.cos(headingRad));
+    this.forward.copy(parallelTransportForward(refDir, up));
+    this.velocity.set(0, 0, 0);
+    this.speed = 0;
+    this.altitude = 0;
+    this.altVel = 0;
+    this.syncTransform();
   }
 
   reset(): void {
@@ -320,7 +429,12 @@ export class SorryTruck {
     const wince = this.getWince01();
     for (const entry of this.glowMats) {
       const { mat, origColor, origEmissive } = entry;
-      const base = mat.name === 'GlowingEyePupil' ? 9.5 : 1.3;
+      const base =
+        mat.name === 'GlowingEyePupil'
+          ? 9.5
+          : this.activeVariant === 'pit-viper'
+            ? 0.58
+            : 1.3;
       if (this.chromeInvincibleActive && !this.bustedPoseActive) {
         // Golden molten invincible shimmer tuned to preserve skull & headlight contrast
         const pulse = 1.0 + 0.18 * Math.sin(this.simTime * 16);

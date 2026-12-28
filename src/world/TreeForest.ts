@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import {
   PLANET_RADIUS,
   greatCircleDistance,
@@ -788,6 +789,169 @@ function buildBirchFoliageGeometry(): THREE.BufferGeometry {
   return mergePartGeometries(parts, true);
 }
 
+/** ULTRA Oak foliage: high-subdivision multi-layered organic canopy lobes with deep interior AO. */
+function buildOakFoliageUltraGeometry(): THREE.BufferGeometry {
+  const specs: ReadonlyArray<[number, number, number, number, number, number, number]> = [
+    [1.76, 0.12, 6.02, -0.06, 1.22, 0.70, 1.08],
+    [1.42, 1.78, 5.38, 0.34, 1.14, 0.64, 0.96],
+    [1.34, -1.32, 5.62, 0.80, 1.08, 0.66, 1.02],
+    [1.26, -0.68, 5.42, -1.28, 1.12, 0.62, 0.98],
+    [1.18, 0.88, 6.82, 0.54, 1.10, 0.58, 0.98],
+    [1.04, -0.58, 6.52, 0.24, 1.02, 0.60, 0.94],
+    [0.96, 1.48, 4.86, -0.76, 1.12, 0.54, 0.92],
+    // Extra outer crown sub-tufts for natural broken silhouette
+    [0.88, 2.28, 5.88, -0.18, 1.06, 0.52, 0.92],
+    [0.86, -1.96, 5.20, -0.22, 1.04, 0.54, 0.90],
+    [0.84, 0.18, 7.22, -0.35, 1.14, 0.50, 0.96],
+    [0.78, 0.52, 5.02, 1.38, 1.06, 0.52, 0.92],
+  ];
+  const palette = [0xb84a24, 0xd4692a, 0x9e3b1d, 0xc75626, 0xdf7c34, 0x8a3019, 0xbf5127];
+
+  const parts = specs.map(([r, tx, ty, tz, sx, sy, sz], idx) => {
+    const g = new THREE.IcosahedronGeometry(r, 2);
+    g.scale(sx, sy, sz);
+    jitterGeometry(g, r * 0.19, r * 0.15, r * 0.19, idx * 19.7 + 7.3);
+    g.translate(tx, ty, tz);
+    const baseCol = new THREE.Color(palette[idx % palette.length]);
+    return paintVertexColors(g, (x, y, z, ny, vi) => {
+      const distFromCore = Math.hypot(x, (y - 5.85) * 1.15, z);
+      const ao = THREE.MathUtils.clamp(0.46 + distFromCore * 0.22, 0.46, 1.05);
+      const sunTop = 0.64 + 0.42 * Math.max(0, ny);
+      const leafVar = (hashFloat(vi * 0.83 + idx * 3.1) - 0.5) * 0.16;
+      return baseCol.clone().multiplyScalar(THREE.MathUtils.clamp(ao * sunTop + leafVar, 0.32, 1.24));
+    });
+  });
+  return mergePartGeometries(parts, true);
+}
+
+/** ULTRA Pine foliage: 6 dense scalloped droopy Douglas Fir bough tiers with serrated needle tips. */
+function buildPineFoliageUltraGeometry(): THREE.BufferGeometry {
+  const tiers: ReadonlyArray<[number, number, number, number]> = [
+    [2.95, 2.25, 3.05, 0.0],
+    [2.56, 2.15, 4.18, 0.34],
+    [2.16, 2.05, 5.26, 0.68],
+    [1.72, 1.92, 6.28, 1.02],
+    [1.28, 1.78, 7.22, 1.36],
+    [0.86, 1.58, 8.08, 1.70],
+  ];
+  const deepPine = new THREE.Color(0x0f2519);
+  const midPine = new THREE.Color(0x183928);
+  const brightPine = new THREE.Color(0x27573c);
+  const frost = new THREE.Color(0x88aab8);
+
+  const parts = tiers.map(([r, h, cy, twist], idx) => {
+    const g = new THREE.ConeGeometry(r, h, 16, 4, false);
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const radial = Math.hypot(x, z);
+      if (radial > 0.10) {
+        const angle = Math.atan2(z, x);
+        // Natural serrated bough fronds with slight downward gravity droop at tips
+        const boughWave = 1.0 + 0.22 * Math.sin(angle * 7.0 + twist * 4.0) + 0.11 * Math.cos(angle * 13.0 - idx * 2.1);
+        const hNorm = (y + h * 0.5) / h; // 0 at skirt bottom, 1 at tip
+        const droop = (1.0 - hNorm) * (1.0 - hNorm) * 0.34 * (0.65 + 0.35 * Math.sin(angle * 7.0 + twist * 4.0));
+        pos.setXYZ(i, x * boughWave, y - droop, z * boughWave);
+      }
+    }
+    g.rotateY(twist);
+    g.translate(0, cy, 0);
+    g.computeVertexNormals();
+    return paintVertexColors(g, (_x, y, _z, ny, vi) => {
+      const localH = THREE.MathUtils.clamp((y - (cy - h * 0.5)) / h, 0, 1);
+      const c = deepPine.clone().lerp(midPine, THREE.MathUtils.clamp(localH * 1.15, 0, 1));
+      if (ny > 0.25) c.lerp(brightPine, (ny - 0.25) * 0.72);
+      if (localH > 0.78 && ny > 0.45) c.lerp(frost, (localH - 0.78) * 1.4);
+      const vVar = 0.92 + hashFloat(vi * 0.71 + idx) * 0.16;
+      return c.multiplyScalar(vVar);
+    });
+  });
+
+  const spire = new THREE.ConeGeometry(0.46, 1.48, 12, 3);
+  spire.translate(0, 8.95, 0);
+  parts.push(
+    paintVertexColors(spire, (_x, _y, _z, ny) =>
+      midPine.clone().lerp(frost, THREE.MathUtils.clamp(ny * 0.55, 0, 0.45)),
+    ),
+  );
+  return mergePartGeometries(parts, true);
+}
+
+/** ULTRA Birch foliage: airy higher-subdivision golden autumn leaf clusters. */
+function buildBirchFoliageUltraGeometry(): THREE.BufferGeometry {
+  const specs: ReadonlyArray<[number, number, number, number]> = [
+    [0.96, 0.02, 7.28, 0.12],
+    [0.86, 1.22, 6.22, 0.46],
+    [0.82, -0.98, 6.40, 0.62],
+    [0.74, -0.36, 6.76, -0.88],
+    [0.70, 0.94, 5.42, -0.62],
+    [0.64, -0.64, 5.56, 0.28],
+    [0.60, 0.48, 7.62, -0.24],
+    [0.58, -1.24, 5.82, -0.18],
+    [0.56, 1.46, 6.72, -0.08],
+  ];
+  const palette = [0xd99b2c, 0xe8b648, 0xc48220, 0xd4692a, 0xd69b2c, 0xb8761f];
+
+  const parts = specs.map(([r, tx, ty, tz], idx) => {
+    const g = new THREE.IcosahedronGeometry(r, 2);
+    g.scale(1.14, 0.72, 0.96);
+    jitterGeometry(g, r * 0.22, r * 0.16, r * 0.22, idx * 23.1 + 3.7);
+    g.translate(tx, ty, tz);
+    const base = new THREE.Color(palette[idx % palette.length]);
+    return paintVertexColors(g, (_x, _y, _z, ny, vi) => {
+      const lit = 0.68 + 0.38 * Math.max(0, ny) + (hashFloat(vi * 0.61 + idx) - 0.5) * 0.18;
+      return base.clone().multiplyScalar(lit);
+    });
+  });
+  return mergePartGeometries(parts, true);
+}
+
+/** Procedural crisp leaf-cluster detail texture (used as subtle albedo + bump map in ULTRA). */
+function createFoliageDetailTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#c8c8c8';
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 42917;
+  const next = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return (seed >>> 16) / 65535;
+  };
+
+  for (let i = 0; i < 420; i++) {
+    const x = next() * size;
+    const y = next() * size;
+    const rx = 5 + next() * 11;
+    const ry = 3 + next() * 6;
+    const ang = next() * Math.PI;
+    const shade = Math.round(135 + next() * 115);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /** Procedural pale white-striped Silver Birch bark texture (returns null outside DOM). */
 function createBirchBarkTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
@@ -936,6 +1100,15 @@ export class TreeForest {
     TreeSpecies,
     { bark: THREE.InstancedMesh; foliage: THREE.InstancedMesh }
   >;
+  private readonly classicFoliageGeos: Record<TreeSpecies, THREE.BufferGeometry>;
+  private ultraFoliageGeos: Record<TreeSpecies, THREE.BufferGeometry> | null = null;
+  private readonly matOakBark: THREE.MeshStandardMaterial;
+  private readonly matPineBark: THREE.MeshStandardMaterial;
+  private readonly matBirchBark: THREE.MeshStandardMaterial;
+  private readonly matFoliage: THREE.MeshStandardMaterial;
+  private readonly furrowedBarkTex: THREE.CanvasTexture | null;
+  private readonly birchBarkTex: THREE.CanvasTexture | null;
+  private foliageDetailTex: THREE.CanvasTexture | null = null;
   private readonly dirtySpecies: Record<TreeSpecies, boolean> = {
     oak: false,
     pine: false,
@@ -1003,8 +1176,8 @@ export class TreeForest {
     }
 
     // Shared textures & materials (created once across the entire planet!)
-    const furrowedBarkTex = createFurrowedBarkTexture();
-    const birchBarkTex = createBirchBarkTexture();
+    this.furrowedBarkTex = createFurrowedBarkTexture();
+    this.birchBarkTex = createBirchBarkTexture();
     const leafTex = createLeafParticleTexture();
 
     const matStump = new THREE.MeshStandardMaterial({
@@ -1012,25 +1185,25 @@ export class TreeForest {
       roughness: 0.94,
       metalness: 0.0,
     });
-    const matOakBark = new THREE.MeshStandardMaterial({
+    this.matOakBark = new THREE.MeshStandardMaterial({
       color: 0x463226,
-      map: furrowedBarkTex,
+      map: this.furrowedBarkTex,
       roughness: 0.94,
       metalness: 0.0,
     });
-    const matPineBark = new THREE.MeshStandardMaterial({
+    this.matPineBark = new THREE.MeshStandardMaterial({
       color: 0x2f231b,
-      map: furrowedBarkTex,
+      map: this.furrowedBarkTex,
       roughness: 0.95,
       metalness: 0.0,
     });
-    const matBirchBark = new THREE.MeshStandardMaterial({
+    this.matBirchBark = new THREE.MeshStandardMaterial({
       color: 0xd2cbc0,
-      map: birchBarkTex,
+      map: this.birchBarkTex,
       roughness: 0.88,
       metalness: 0.0,
     });
-    const matFoliage = new THREE.MeshStandardMaterial({
+    this.matFoliage = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.9,
       metalness: 0.0,
@@ -1044,6 +1217,12 @@ export class TreeForest {
     const pineFoliageGeo = buildPineFoliageGeometry();
     const birchBarkGeo = buildBirchBarkGeometry();
     const birchFoliageGeo = buildBirchFoliageGeometry();
+
+    this.classicFoliageGeos = {
+      oak: oakFoliageGeo,
+      pine: pineFoliageGeo,
+      birch: birchFoliageGeo,
+    };
 
     this.stumpInst = new THREE.InstancedMesh(stumpGeo, matStump, this.treeCount);
     this.stumpInst.castShadow = false;
@@ -1060,7 +1239,7 @@ export class TreeForest {
       bark.castShadow = true;
       bark.receiveShadow = true;
       bark.frustumCulled = false;
-      const foliage = new THREE.InstancedMesh(foliageGeo, matFoliage, count);
+      const foliage = new THREE.InstancedMesh(foliageGeo, this.matFoliage, count);
       foliage.castShadow = false;
       foliage.receiveShadow = true;
       foliage.frustumCulled = false;
@@ -1068,9 +1247,9 @@ export class TreeForest {
     };
 
     this.speciesMeshes = {
-      oak: makeSpeciesPair(oakBarkGeo, matOakBark, oakFoliageGeo, bySpecies.oak.length),
-      pine: makeSpeciesPair(pineBarkGeo, matPineBark, pineFoliageGeo, bySpecies.pine.length),
-      birch: makeSpeciesPair(birchBarkGeo, matBirchBark, birchFoliageGeo, bySpecies.birch.length),
+      oak: makeSpeciesPair(oakBarkGeo, this.matOakBark, oakFoliageGeo, bySpecies.oak.length),
+      pine: makeSpeciesPair(pineBarkGeo, this.matPineBark, pineFoliageGeo, bySpecies.pine.length),
+      birch: makeSpeciesPair(birchBarkGeo, this.matBirchBark, birchFoliageGeo, bySpecies.birch.length),
     };
 
     const speciesCursor: Record<TreeSpecies, number> = { oak: 0, pine: 0, birch: 0 };
@@ -1606,5 +1785,44 @@ export class TreeForest {
 
   setVisible(visible: boolean): void {
     this.group.visible = visible;
+  }
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    const isUltra = quality === 'ultra';
+    if (isUltra && !this.ultraFoliageGeos) {
+      this.ultraFoliageGeos = {
+        oak: buildOakFoliageUltraGeometry(),
+        pine: buildPineFoliageUltraGeometry(),
+        birch: buildBirchFoliageUltraGeometry(),
+      };
+      this.foliageDetailTex = createFoliageDetailTexture();
+    }
+
+    const geos = isUltra && this.ultraFoliageGeos ? this.ultraFoliageGeos : this.classicFoliageGeos;
+    for (const sp of ['oak', 'pine', 'birch'] as const) {
+      const pair = this.speciesMeshes[sp];
+      if (pair.foliage.geometry !== geos[sp]) {
+        pair.foliage.geometry = geos[sp];
+      }
+      pair.foliage.castShadow = isUltra;
+    }
+
+    this.matFoliage.map = isUltra ? this.foliageDetailTex : null;
+    this.matFoliage.bumpMap = isUltra ? this.foliageDetailTex : null;
+    this.matFoliage.bumpScale = isUltra ? 0.24 : 0.0;
+    this.matFoliage.roughness = isUltra ? 0.84 : 0.9;
+    this.matFoliage.needsUpdate = true;
+
+    this.matOakBark.bumpMap = isUltra ? this.furrowedBarkTex : null;
+    this.matOakBark.bumpScale = isUltra ? 0.14 : 0.0;
+    this.matOakBark.needsUpdate = true;
+
+    this.matPineBark.bumpMap = isUltra ? this.furrowedBarkTex : null;
+    this.matPineBark.bumpScale = isUltra ? 0.14 : 0.0;
+    this.matPineBark.needsUpdate = true;
+
+    this.matBirchBark.bumpMap = isUltra ? this.birchBarkTex : null;
+    this.matBirchBark.bumpScale = isUltra ? 0.10 : 0.0;
+    this.matBirchBark.needsUpdate = true;
   }
 }

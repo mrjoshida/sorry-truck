@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import { PLANET_RADIUS, parallelTransportForward } from '../world/PlanetMath';
 
 const WET_PUDDLE_SHADER = {
@@ -9,6 +10,7 @@ const WET_PUDDLE_SHADER = {
     tDiffuse: { value: null },
     textureMatrix: { value: null },
     uOpacity: { value: 0.30 },
+    uUltra: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     uniform mat4 textureMatrix;
@@ -28,6 +30,7 @@ const WET_PUDDLE_SHADER = {
     uniform vec3 color;
     uniform sampler2D tDiffuse;
     uniform float uOpacity;
+    uniform float uUltra;
     varying vec4 vRefUv;
     varying vec2 vLocalUv;
     varying vec3 vWorldPos;
@@ -61,25 +64,28 @@ const WET_PUDDLE_SHADER = {
 
       vec2 pCoord = vWorldPos.xz * 0.095 + vec2(vWorldPos.y * 0.055, -vWorldPos.y * 0.045);
       float n = fbm(pCoord);
-      float puddleMask = smoothstep(0.42, 0.72, n);
-      float dampBase = 0.07;
+      // In Ultra mode add fine asphalt micro-grain variation for crisp wet-puddle edges
+      float grain = uUltra > 0.5 ? (vnoise(pCoord * 6.5) - 0.5) * 0.14 : 0.0;
+      float puddleMask = smoothstep(0.42, 0.72, n + grain);
+      float dampBase = mix(0.07, 0.14, uUltra);
 
       vec2 ripple = vec2(
         sin(vLocalUv.y * 44.0 + vWorldPos.x * 0.45) * 0.0032,
         cos(vLocalUv.x * 38.0 + vWorldPos.z * 0.45) * 0.0022
-      ) * puddleMask;
+      ) * puddleMask * mix(1.0, 0.75, uUltra);
       vec4 projUv = vRefUv;
       projUv.xy += ripple * projUv.w;
       vec3 refl = texture2DProj(tDiffuse, projUv).rgb;
 
       vec3 viewDir = normalize(cameraPosition - vWorldPos);
       vec3 surfNorm = normalize(vWorldPos);
-      float fresnel = pow(1.0 - max(0.0, dot(viewDir, surfNorm)), 2.4);
+      float fresnel = pow(1.0 - max(0.0, dot(viewDir, surfNorm)), mix(2.4, 2.8, uUltra));
       float wetness = mix(dampBase, 1.0, puddleMask);
-      float alpha = clamp(edgeFade * wetness * (uOpacity * 0.72 + uOpacity * fresnel * 1.1), 0.0, 0.48);
+      float maxAlpha = mix(0.48, 0.64, uUltra);
+      float alpha = clamp(edgeFade * wetness * (uOpacity * 0.72 + uOpacity * fresnel * mix(1.1, 1.45, uUltra)), 0.0, maxAlpha);
       if (alpha <= 0.008) discard;
 
-      vec3 col = mix(refl * color * 1.25, refl * 1.15, 0.52);
+      vec3 col = mix(refl * color * 1.25, refl * mix(1.15, 1.26, uUltra), mix(0.52, 0.66, uUltra));
       gl_FragColor = vec4(col, alpha);
     }
   `,
@@ -99,6 +105,8 @@ export class PlanarRoadReflector {
   private readonly _pos = new THREE.Vector3();
   private shouldRenderThisFrame = true;
   private hasRenderedOnce = false;
+  private readonly isMobile: boolean;
+  private quality: GraphicsQuality = 'classic';
 
   constructor(
     scene: THREE.Scene,
@@ -106,6 +114,7 @@ export class PlanarRoadReflector {
     onBeforeReflect?: () => void,
     onAfterReflect?: () => void,
   ) {
+    this.isMobile = isMobile;
     const size = isMobile ? 192 : 256;
     const geo = new THREE.PlaneGeometry(24, 34);
     this.mesh = new Reflector(geo, {
@@ -140,9 +149,23 @@ export class PlanarRoadReflector {
     scene.add(this.mesh);
   }
 
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.quality = quality;
+    const isUltra = quality === 'ultra';
+    const targetSize = isUltra ? (this.isMobile ? 256 : 512) : (this.isMobile ? 192 : 256);
+    const rt = this.mesh.getRenderTarget();
+    if (rt && (rt.width !== targetSize || rt.height !== targetSize)) {
+      rt.setSize(targetSize, targetSize);
+    }
+    const mat = this.mesh.material as THREE.ShaderMaterial;
+    if (mat.uniforms.uUltra) mat.uniforms.uUltra.value = isUltra ? 1.0 : 0.0;
+    if (mat.uniforms.uOpacity) mat.uniforms.uOpacity.value = isUltra ? 0.42 : 0.30;
+    this.hasRenderedOnce = false;
+  }
+
   /** Align reflector plane tangent to the R=110m sphere and toggle whether this frame re-renders the mirror texture. */
   update(truckPos: THREE.Vector3, truckForward: THREE.Vector3, allowReflectRender = true): void {
-    this.shouldRenderThisFrame = allowReflectRender;
+    this.shouldRenderThisFrame = this.quality === 'ultra' ? true : allowReflectRender;
     this._up.copy(truckPos).normalize();
     this._fwd.copy(parallelTransportForward(truckForward, this._up));
     this._right.crossVectors(this._fwd, this._up).normalize();

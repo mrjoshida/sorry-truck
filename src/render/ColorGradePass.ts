@@ -8,6 +8,7 @@ const ColorGradeShader = {
     uImpact: { value: 0.0 },
     uBusted: { value: 0.0 },
     uFilterMode: { value: 0.0 },
+    uUltra: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -23,6 +24,7 @@ const ColorGradeShader = {
     uniform float uImpact;
     uniform float uBusted;
     uniform float uFilterMode;
+    uniform float uUltra;
     varying vec2 vUv;
 
     float rand(vec2 co) {
@@ -120,12 +122,13 @@ const ColorGradeShader = {
       float gray = dot(clamp(col, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
       col = mix(col, vec3(gray) * vec3(0.92, 0.98, 1.06), uBusted * 0.58);
 
-      // Crisp subtle 35mm analog film grain
-      float grain = (rand(vUv * 512.0 + fract(uTime * 1.37)) - 0.5) * 0.020;
+      // Crisp subtle 35mm analog film grain (ultra uses ultra-fine clean grain so textures stay razor sharp)
+      float grainAmp = mix(0.020, 0.007, uUltra);
+      float grain = (rand(vUv * 512.0 + fract(uTime * 1.37)) - 0.5) * grainAmp;
       col += grain;
 
       // Clean edge vignette (deepens smoothly when BUSTED)
-      float vigStrength = mix(0.32, 0.60, uBusted);
+      float vigStrength = mix(mix(0.32, 0.24, uUltra), 0.60, uBusted);
       float vig = 1.0 - smoothstep(0.46, 0.96, dist) * vigStrength;
       col *= vig;
 
@@ -155,5 +158,9 @@ export class ColorGradePass extends ShaderPass {
 
   setFilterMode(filterMode: number): void {
     this.uniforms.uFilterMode.value = filterMode;
+  }
+
+  setUltra(ultra: boolean): void {
+    this.uniforms.uUltra.value = ultra ? 1.0 : 0.0;
   }
 }

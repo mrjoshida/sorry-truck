@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import { PLANET_RADIUS, surfacePoint, surfaceTransformMatrix } from './PlanetMath';
 
 export type BuildingStyle = 'brick' | 'commercial' | 'slate' | 'house';
@@ -852,6 +853,118 @@ function makeFacadeTexturePair(style: BuildingStyle, palette: FacadePalette): Fa
   emissiveMap.anisotropy = 2;
 
   return { map, emissiveMap };
+}
+
+interface FacadePbrMaps {
+  bumpMap: THREE.Texture;
+  roughnessMap: THREE.Texture;
+}
+
+/** Generates paired architectural bumpMap (mortar/siding relief + recessed glass) & roughnessMap (glossy windows vs matte walls). */
+function makeFacadePbrMaps(style: BuildingStyle): FacadePbrMaps | null {
+  if (typeof document === 'undefined') return null;
+  const size = 512;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  // Base wall height & matte roughness
+  bCtx.fillStyle = '#c4c4c4';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = style === 'slate' ? '#b8b8b8' : style === 'commercial' ? '#c8c8c8' : '#e2e2e2';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Masonry / panel / clapboard surface relief
+  if (style === 'brick') {
+    const rowH = 16;
+    const brickW = 48;
+    bCtx.fillStyle = '#6c6c6c';
+    for (let y = 0; y < size; y += rowH) {
+      bCtx.fillRect(0, y, size, 2);
+      const offset = ((y / rowH) % 2) * (brickW / 2);
+      for (let x = -offset; x < size; x += brickW) {
+        bCtx.fillRect(x, y, 2, rowH);
+      }
+    }
+  } else if (style === 'commercial' || style === 'slate') {
+    bCtx.fillStyle = '#7c7c7c';
+    for (let y = 0; y < size; y += 64) bCtx.fillRect(0, y, size, 3);
+    for (let x = 0; x < size; x += 128) bCtx.fillRect(x, 0, 3, size);
+  } else {
+    // House clapboard horizontal bevels
+    bCtx.fillStyle = '#888888';
+    for (let y = 0; y < size - 68; y += 16) bCtx.fillRect(0, y, size, 3);
+  }
+
+  // Upper floor windows: raised lintel/sill in bump, deep recessed glass in bump, ultra-glossy glass in roughnessMap
+  const rows = style === 'house' ? 2 : 3;
+  const cols = style === 'house' ? 3 : 4;
+  const cellW = size / cols;
+  const topStart = style === 'house' ? 54 : 34;
+  const rowStep = style === 'house' ? 148 : 112;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (style === 'house' && r === 1 && c === 1) continue;
+      const wx = Math.round(c * cellW + 30);
+      const wy = Math.round(topStart + r * rowStep);
+      const ww = Math.round(cellW - 60);
+      const wh = style === 'house' ? 84 : 70;
+
+      // Raised sill & lintel
+      bCtx.fillStyle = '#f8f8f8';
+      bCtx.fillRect(wx - 8, wy - 10, ww + 16, 10);
+      bCtx.fillRect(wx - 9, wy + wh + 2, ww + 18, 9);
+
+      // Deep recessed glass pane
+      bCtx.fillStyle = '#181818';
+      bCtx.fillRect(wx, wy, ww, wh);
+      // Raised mullions
+      bCtx.fillStyle = '#d8d8d8';
+      bCtx.fillRect(wx + ww / 2 - 2, wy, 4, wh);
+      bCtx.fillRect(wx, wy + wh / 2 - 2, ww, 4);
+
+      // Glossy reflective glass in roughnessMap (low roughness = specular sunset reflection!)
+      rCtx.fillStyle = '#1a1a1a';
+      rCtx.fillRect(wx, wy, ww, wh);
+      rCtx.fillStyle = '#9e9e9e';
+      rCtx.fillRect(wx + ww / 2 - 2, wy, 4, wh);
+      rCtx.fillRect(wx, wy + wh / 2 - 2, ww, 4);
+    }
+  }
+
+  // Ground-floor storefront glass bays
+  if (style !== 'house') {
+    const bayXs = [28, 190, 366];
+    const bayWs = [122, 134, 118];
+    for (let i = 0; i < 3; i++) {
+      const bx = bayXs[i];
+      const bw = bayWs[i];
+      const by = 402;
+      const bh = 98;
+      bCtx.fillStyle = '#202020';
+      bCtx.fillRect(bx, by, bw, bh);
+      rCtx.fillStyle = '#161616';
+      rCtx.fillRect(bx, by, bw, bh);
+    }
+  }
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.anisotropy = 4;
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.anisotropy = 4;
+
+  return { bumpMap, roughnessMap };
 }
 
 function makeScorchCrackTexture(): THREE.Texture {
@@ -1955,5 +2068,52 @@ export class BuildingArchitect {
     this.rubbleMoundMesh.instanceMatrix.needsUpdate = true;
     this.debrisMesh.visible = false;
     this.rubbleMoundMesh.visible = false;
+  }
+
+  private ultraPbrMaps: Partial<Record<BuildingStyle, FacadePbrMaps | null>> | null = null;
+
+  setGraphicsQuality(quality: GraphicsQuality, maxAnisotropy = 8): void {
+    const isUltra = quality === 'ultra';
+    const aniso = isUltra ? Math.max(4, maxAnisotropy) : 4;
+
+    if (isUltra && !this.ultraPbrMaps) {
+      this.ultraPbrMaps = {
+        brick: makeFacadePbrMaps('brick'),
+        commercial: makeFacadePbrMaps('commercial'),
+        slate: makeFacadePbrMaps('slate'),
+        house: makeFacadePbrMaps('house'),
+      };
+    }
+
+    const applyToMat = (
+      mat: THREE.MeshStandardMaterial,
+      style: BuildingStyle,
+      classicRough: number,
+      classicMetal: number,
+    ) => {
+      const pbr = isUltra ? this.ultraPbrMaps?.[style] ?? null : null;
+      mat.bumpMap = pbr ? pbr.bumpMap : null;
+      mat.bumpScale = pbr ? 0.14 : 0.0;
+      mat.roughnessMap = pbr ? pbr.roughnessMap : null;
+      mat.roughness = pbr ? 1.0 : classicRough;
+      mat.metalness = isUltra ? Math.min(0.32, classicMetal + 0.10) : classicMetal;
+      mat.emissiveIntensity = isUltra ? 1.18 : 0.95;
+      if (mat.map) {
+        mat.map.anisotropy = aniso;
+        mat.map.needsUpdate = true;
+      }
+      if (pbr) {
+        pbr.bumpMap.anisotropy = aniso;
+        pbr.roughnessMap.anisotropy = aniso;
+      }
+      mat.needsUpdate = true;
+    };
+
+    applyToMat(this.mats.facades.brick, 'brick', 0.86, 0.04);
+    applyToMat(this.mats.facades.commercial, 'commercial', 0.76, 0.1);
+    applyToMat(this.mats.facades.slate, 'slate', 0.66, 0.22);
+    for (const hMat of this.mats.houseFacades) {
+      applyToMat(hMat, 'house', 0.88, 0.02);
+    }
   }
 }

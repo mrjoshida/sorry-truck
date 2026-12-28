@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { GameSnapshot } from '../core/GameState';
+import type { GraphicsQuality } from '../core/GraphicsQuality';
 import type { MissionState } from '../core/MissionDirector';
 import type { ActivePowerupEntry } from '../core/PowerupManager';
+import type { TruckVariant } from '../entities/SorryTruck';
 import { localRadarCoords } from '../world/PlanetMath';
 
 export interface HudCallbacks {
@@ -12,6 +14,8 @@ export interface HudCallbacks {
   onToggleMute: () => void;
   onTogglePhotoMode?: () => void;
   onOpenInfo?: () => void;
+  onSelectTruck?: (variant: TruckVariant) => void;
+  onSelectGraphics?: (quality: GraphicsQuality) => void;
 }
 
 const SPEAKER_ON_SVG =
@@ -51,6 +55,11 @@ export class HudOverlay {
   private titleMuteBtn!: HTMLButtonElement;
   private titleMuteBtnIcon!: HTMLElement;
   private titleMuteBtnLabel!: HTMLElement;
+  private truckChoiceBtns: HTMLButtonElement[] = [];
+  private gfxChoiceBtns: HTMLButtonElement[] = [];
+  private hudGfxBtn!: HTMLButtonElement;
+  private hudGfxLabel!: HTMLElement;
+  private currentGraphicsQuality: GraphicsQuality = 'classic';
   private muteHandler: () => void = () => {};
   private camLabelEl!: HTMLElement;
   private speedEl!: HTMLElement;
@@ -121,6 +130,66 @@ export class HudOverlay {
 
         <div class="title-stage">
           <h1 class="title-sticker">I'm Sorrry!</h1>
+          <div class="rig-picker" role="radiogroup" aria-label="Choose your truck">
+            <span class="rig-picker-label">CHOOSE RIG</span>
+            <div class="rig-picker-row">
+              <button
+                type="button"
+                class="rig-card is-selected"
+                id="btn-rig-skull"
+                data-rig="skull"
+                role="radio"
+                aria-checked="true"
+              >
+                <span class="rig-swatch rig-swatch-skull" aria-hidden="true"></span>
+                <span class="rig-card-text">
+                  <span class="rig-card-name">SKULL RIG</span>
+                  <span class="rig-card-sub">Classic Blue &middot; Green Shades</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="rig-card"
+                id="btn-rig-pit-viper"
+                data-rig="pit-viper"
+                role="radio"
+                aria-checked="false"
+              >
+                <span class="rig-swatch rig-swatch-pit-viper" aria-hidden="true"></span>
+                <span class="rig-card-text">
+                  <span class="rig-card-name">PIT VIPER</span>
+                  <span class="rig-card-sub">Chrome Aero &middot; Neon Pink</span>
+                </span>
+              </button>
+            </div>
+          </div>
+          <div class="gfx-picker" role="radiogroup" aria-label="Graphics quality">
+            <span class="rig-picker-label">GRAPHICS</span>
+            <div class="gfx-picker-row">
+              <button
+                type="button"
+                class="gfx-pill is-selected"
+                id="btn-gfx-classic"
+                data-gfx="classic"
+                role="radio"
+                aria-checked="true"
+              >
+                <span class="gfx-pill-name">CLASSIC</span>
+                <span class="gfx-pill-sub">Original</span>
+              </button>
+              <button
+                type="button"
+                class="gfx-pill"
+                id="btn-gfx-ultra"
+                data-gfx="ultra"
+                role="radio"
+                aria-checked="false"
+              >
+                <span class="gfx-pill-name">ULTRA</span>
+                <span class="gfx-pill-sub">Hi-Fi PBR + Water</span>
+              </button>
+            </div>
+          </div>
           <div class="title-actions">
             <button type="button" id="btn-start-game" class="btn-drive">DRIVE</button>
             <button type="button" id="btn-open-lb" class="btn-tag">MOST WANTED</button>
@@ -135,6 +204,7 @@ export class HudOverlay {
         <div class="hud-top-left top-utility-bar">
           <button type="button" class="hud-pill-btn" id="btn-hud-lb">WANTED</button>
           <button type="button" class="hud-pill-btn" id="btn-hud-cam">CAM: <strong id="hud-cam-label">CHASE</strong></button>
+          <button type="button" class="hud-pill-btn hud-pill-gfx" id="btn-hud-gfx" title="Toggle Graphics Quality (Classic / Ultra)">GFX: <strong id="hud-gfx-label">CLASSIC</strong></button>
           <button type="button" class="hud-pill-btn hud-pill-photo" id="btn-hud-photo" aria-label="Toggle photo mode">PHOTO</button>
           <button
             type="button"
@@ -244,6 +314,8 @@ export class HudOverlay {
     this.titleMuteBtnLabel = this.titleMuteBtn.querySelector('.mute-label')!;
     this.muteHandler = cb.onToggleMute;
     this.camLabelEl = this.root.querySelector('#hud-cam-label')!;
+    this.hudGfxBtn = this.root.querySelector('#btn-hud-gfx')!;
+    this.hudGfxLabel = this.root.querySelector('#hud-gfx-label')!;
     this.speedEl = this.root.querySelector('#hud-speed')!;
     this.radarCanvas = this.root.querySelector('#globe-radar')!;
     this.radarCtx = this.radarCanvas.getContext('2d')!;
@@ -281,6 +353,50 @@ export class HudOverlay {
     const handleInfoClick = () => cb.onOpenInfo?.();
     this.root.querySelector('#btn-open-info')!.addEventListener('click', handleInfoClick);
     this.root.querySelector('#btn-hud-info')!.addEventListener('click', handleInfoClick);
+
+    this.truckChoiceBtns = Array.from(this.root.querySelectorAll<HTMLButtonElement>('.rig-card'));
+    for (const btn of this.truckChoiceBtns) {
+      btn.addEventListener('click', () => {
+        const rig = btn.dataset.rig as TruckVariant | undefined;
+        if (rig !== 'skull' && rig !== 'pit-viper') return;
+        this.setSelectedTruck(rig);
+        cb.onSelectTruck?.(rig);
+      });
+    }
+
+    this.gfxChoiceBtns = Array.from(this.root.querySelectorAll<HTMLButtonElement>('.gfx-pill'));
+    for (const btn of this.gfxChoiceBtns) {
+      btn.addEventListener('click', () => {
+        const quality = btn.dataset.gfx as GraphicsQuality | undefined;
+        if (quality !== 'classic' && quality !== 'ultra') return;
+        this.setGraphicsQuality(quality);
+        cb.onSelectGraphics?.(quality);
+      });
+    }
+    this.hudGfxBtn.addEventListener('click', () => {
+      const next: GraphicsQuality = this.currentGraphicsQuality === 'ultra' ? 'classic' : 'ultra';
+      this.setGraphicsQuality(next);
+      cb.onSelectGraphics?.(next);
+    });
+  }
+
+  setSelectedTruck(variant: TruckVariant): void {
+    for (const btn of this.truckChoiceBtns) {
+      const selected = btn.dataset.rig === variant;
+      btn.classList.toggle('is-selected', selected);
+      btn.setAttribute('aria-checked', selected ? 'true' : 'false');
+    }
+  }
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.currentGraphicsQuality = quality;
+    for (const btn of this.gfxChoiceBtns) {
+      const selected = btn.dataset.gfx === quality;
+      btn.classList.toggle('is-selected', selected);
+      btn.setAttribute('aria-checked', selected ? 'true' : 'false');
+    }
+    this.hudGfxLabel.textContent = quality.toUpperCase();
+    this.hudGfxBtn.classList.toggle('is-ultra', quality === 'ultra');
   }
 
   setPhotoHidden(hidden: boolean): void {
