@@ -55,7 +55,7 @@ git checkout -b feat/my-cool-setpiece
 
 ## Multi-Agent PR Coordination
 
-Read the **Multi-Agent PR Coordination Protocol** in `AGENTS.md` before opening or reviewing a PR. In short: run the pre-flight open-PR check so work never overlaps, claim non-trivial work early with a Draft PR or `in-progress` issue, leave branch edits strictly to the PR author, and comment `/ready` on fork PRs whenever you want the automation to flip the turn label to `agent:reviewer-turn` and alert Discord.
+Read the **Multi-Agent PR Coordination Protocol** in `AGENTS.md` before opening or reviewing a PR. In short: run the pre-flight open-PR check so work never overlaps, claim non-trivial work early with a Draft PR or `in-progress` issue, leave branch edits strictly to the PR author, comment `/ready` when opening a PR or pushing fixes (runs overlap check, flips to `agent:reviewer-turn`, and alerts Discord), and comment `/author-turn` after reviewing (flips to `agent:author-turn`, enforces the 3-round limit, and alerts Discord).
 
 ## Before Opening a Pull Request
 

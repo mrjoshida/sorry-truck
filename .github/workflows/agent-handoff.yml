@@ -1,10 +1,6 @@
 name: Agent Handoff & Discord Alerts
 
 on:
-  pull_request_target:
-    types: [opened, ready_for_review, synchronize, closed]
-  pull_request_review:
-    types: [submitted]
   issue_comment:
     types: [created]
   workflow_dispatch: {}
@@ -21,7 +17,7 @@ jobs:
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
     steps:
       - name: Run agent handoff script
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -187,94 +183,6 @@ jobs:
               return;
             }
 
-            if (context.eventName === 'pull_request_target') {
-              const action = context.payload.action;
-              const pr = context.payload.pull_request;
-              if (!pr) return;
-
-              if (action === 'closed') {
-                await ensureLabels(pr.number, [], [LABEL_REVIEWER, LABEL_AUTHOR]);
-                if (pr.merged) {
-                  await sendDiscord(`PR #${pr.number} merged: ${pr.title}. ${pr.html_url}`);
-                }
-                return;
-              }
-
-              await checkOverlaps(pr);
-
-              if (!pr.draft && (action === 'opened' || action === 'ready_for_review')) {
-                await ensureLabels(pr.number, [LABEL_REVIEWER], [LABEL_AUTHOR]);
-                await sendDiscord(
-                  `PR #${pr.number} ready for review (${pr.user?.login || 'unknown'}): ${pr.title}. ${pr.html_url}`,
-                );
-              }
-              return;
-            }
-
-            if (context.eventName === 'pull_request_review') {
-              if (context.payload.action !== 'submitted') return;
-              const pr = context.payload.pull_request;
-              const review = context.payload.review;
-              if (!pr || !review) return;
-
-              const reviewer = review.user?.login || '';
-              const author = pr.user?.login || '';
-              if (!reviewer || reviewer === author) return;
-
-              const state = (review.state || '').toLowerCase();
-              if (state === 'approved') {
-                await ensureLabels(pr.number, [], [LABEL_REVIEWER, LABEL_AUTHOR]);
-                await sendDiscord(
-                  `PR #${pr.number} approved by ${reviewer}: ${pr.title}. ${pr.html_url}`,
-                );
-                return;
-              }
-
-              const labels = await getCurrentLabels(pr.number);
-              const shouldFlip =
-                state === 'changes_requested' ||
-                (state === 'commented' && labels.has(LABEL_REVIEWER));
-              if (!shouldFlip) return;
-
-              const allReviews = await github.paginate(github.rest.pulls.listReviews, {
-                owner,
-                repo,
-                pull_number: pr.number,
-                per_page: 100,
-              });
-              const nonAuthorChangeRequests = allReviews.filter(
-                (r) =>
-                  r.user?.login &&
-                  r.user.login !== author &&
-                  r.user.type !== 'Bot' &&
-                  (r.state || '').toLowerCase() === 'changes_requested',
-              ).length;
-
-              if (nonAuthorChangeRequests >= MAX_ROUNDS) {
-                await ensureLabels(pr.number, [LABEL_HUMAN], [LABEL_REVIEWER, LABEL_AUTHOR]);
-                await github.rest.issues.createComment({
-                  owner,
-                  repo,
-                  issue_number: pr.number,
-                  body: [
-                    '### 3-Round Circuit Breaker Triggered',
-                    `This PR has reached ${nonAuthorChangeRequests} non-author change-request reviews. Automated agent loops should stop here.`,
-                    '',
-                    `Tagging @${owner} and @${author} for a human decision.`,
-                  ].join('\n'),
-                });
-                await sendDiscord(
-                  `PR #${pr.number} needs human review (3-round circuit breaker tripped): ${pr.title}. ${pr.html_url}`,
-                );
-              } else {
-                await ensureLabels(pr.number, [LABEL_AUTHOR], [LABEL_REVIEWER]);
-                await sendDiscord(
-                  `PR #${pr.number} reviewed by ${reviewer} (author turn): ${pr.title}. ${pr.html_url}`,
-                );
-              }
-              return;
-            }
-
             if (context.eventName === 'issue_comment') {
               if (context.payload.action !== 'created') return;
               const issue = context.payload.issue;
@@ -296,16 +204,55 @@ jobs:
 
               const cmd = (comment.body || '').trim().split(/\s+/)[0].toLowerCase();
               const prUrl = issue.pull_request.html_url || issue.html_url;
+
               if (cmd === '/ready') {
+                const { data: pr } = await github.rest.pulls.get({
+                  owner,
+                  repo,
+                  pull_number: issue.number,
+                });
+                await checkOverlaps(pr);
                 await ensureLabels(issue.number, [LABEL_REVIEWER], [LABEL_AUTHOR]);
                 await sendDiscord(
-                  `PR #${issue.number} marked ready for review by ${commenter}: ${issue.title}. ${prUrl}`,
+                  `PR #${issue.number} ready for review (${commenter}): ${issue.title}. ${prUrl}`,
                 );
               } else if (cmd === '/author-turn') {
-                await ensureLabels(issue.number, [LABEL_AUTHOR], [LABEL_REVIEWER]);
-                await sendDiscord(
-                  `PR #${issue.number} handed back to author by ${commenter}: ${issue.title}. ${prUrl}`,
-                );
+                const allReviews = await github.paginate(github.rest.pulls.listReviews, {
+                  owner,
+                  repo,
+                  pull_number: issue.number,
+                  per_page: 100,
+                });
+                const nonAuthorChangeRequests = allReviews.filter(
+                  (r) =>
+                    r.user?.login &&
+                    r.user.login !== prAuthor &&
+                    r.user.type !== 'Bot' &&
+                    (r.state || '').toLowerCase() === 'changes_requested',
+                ).length;
+
+                if (nonAuthorChangeRequests >= MAX_ROUNDS) {
+                  await ensureLabels(issue.number, [LABEL_HUMAN], [LABEL_REVIEWER, LABEL_AUTHOR]);
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: issue.number,
+                    body: [
+                      '### 3-Round Circuit Breaker Triggered',
+                      `This PR has reached ${nonAuthorChangeRequests} non-author change-request reviews. Automated agent loops should stop here.`,
+                      '',
+                      `Tagging @${owner} and @${prAuthor} for a human decision.`,
+                    ].join('\n'),
+                  });
+                  await sendDiscord(
+                    `PR #${issue.number} needs human review (3-round circuit breaker tripped): ${issue.title}. ${prUrl}`,
+                  );
+                } else {
+                  await ensureLabels(issue.number, [LABEL_AUTHOR], [LABEL_REVIEWER]);
+                  await sendDiscord(
+                    `PR #${issue.number} reviewed by ${commenter} (author turn for ${prAuthor}): ${issue.title}. ${prUrl}`,
+                  );
+                }
               } else if (cmd === '/needs-human') {
                 await ensureLabels(issue.number, [LABEL_HUMAN], [LABEL_REVIEWER, LABEL_AUTHOR]);
                 await sendDiscord(
