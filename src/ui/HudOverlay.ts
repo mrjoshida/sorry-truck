@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { GameSnapshot } from '../core/GameState';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
+import type { WeatherZoneId } from '../core/WeatherDirector';
 import { computePoliceHeat, type PoliceHeatTier } from '../core/PoliceEscalation';
 import type { MissionState } from '../core/MissionDirector';
 import type { ActivePowerupEntry } from '../core/PowerupManager';
@@ -78,8 +79,10 @@ export class HudOverlay {
   private jobBadgeEl!: HTMLButtonElement;
   private jobBadgeNameEl!: HTMLElement;
   private jobBadgePerkEl!: HTMLElement;
+  private weatherChipEl!: HTMLElement;
   private wheelPipEls: HTMLElement[] = [];
   private prevJobFormKey = '';
+  private prevWeatherKey = '';
   private prevWheelKey = '';
   private prevBlownCount = 0;
   private facecamHeaderLabel!: HTMLElement;
@@ -328,6 +331,7 @@ export class HudOverlay {
             <span class="job-form-name" id="hud-job-name"></span>
             <span class="job-form-perk" id="hud-job-perk"></span>
           </button>
+          <div class="hud-weather-chip hidden" id="hud-weather-chip" aria-live="polite"></div>
           <div class="powerup-tray hidden" id="powerup-tray" aria-live="polite"></div>
         </div>
 
@@ -392,6 +396,7 @@ export class HudOverlay {
     this.jobBadgeEl = this.root.querySelector('#hud-job-badge')!;
     this.jobBadgeNameEl = this.root.querySelector('#hud-job-name')!;
     this.jobBadgePerkEl = this.root.querySelector('#hud-job-perk')!;
+    this.weatherChipEl = this.root.querySelector('#hud-weather-chip')!;
     this.wheelPipEls = Array.from(this.root.querySelectorAll<HTMLElement>('#hud-wheel-pips span'));
     this.speedEl = this.root.querySelector('#hud-speed')!;
     this.radarCanvas = this.root.querySelector('#globe-radar')!;
@@ -511,6 +516,21 @@ export class HudOverlay {
     }
     if (focusedInside && selectedBtn && selectedBtn !== document.activeElement) {
       selectedBtn.focus();
+    }
+  }
+
+  setWeather(zone: WeatherZoneId, label: string): void {
+    const show = zone !== 'dusk' && label.length > 0;
+    const key = show ? `${zone}:${label}` : '';
+    if (key === this.prevWeatherKey) return;
+    this.prevWeatherKey = key;
+    this.weatherChipEl.classList.toggle('hidden', !show);
+    if (show) {
+      this.weatherChipEl.dataset.weather = zone;
+      this.weatherChipEl.textContent = label;
+    } else {
+      delete this.weatherChipEl.dataset.weather;
+      this.weatherChipEl.textContent = '';
     }
   }
 

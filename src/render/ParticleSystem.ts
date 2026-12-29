@@ -226,6 +226,7 @@ export class ParticleSystem {
   private readonly sleetOffsets: THREE.Vector3[] = [];
   private readonly sleetPos: Float32Array;
   private readonly sleetGeo: THREE.BufferGeometry;
+  private readonly sleetMat: THREE.PointsMaterial;
   private readonly sleetPoints: THREE.Points;
 
   constructor(scene: THREE.Scene) {
@@ -252,7 +253,7 @@ export class ParticleSystem {
     }
     this.sleetGeo = new THREE.BufferGeometry();
     this.sleetGeo.setAttribute('position', new THREE.BufferAttribute(this.sleetPos, 3));
-    const sleetMat = new THREE.PointsMaterial({
+    this.sleetMat = new THREE.PointsMaterial({
       map: softPuff,
       color: 0xe6f0fa,
       size: 0.34,
@@ -260,7 +261,7 @@ export class ParticleSystem {
       opacity: 0.42,
       depthWrite: false,
     });
-    this.sleetPoints = new THREE.Points(this.sleetGeo, sleetMat);
+    this.sleetPoints = new THREE.Points(this.sleetGeo, this.sleetMat);
     this.sleetPoints.frustumCulled = false;
     scene.add(this.sleetPoints);
   }
@@ -432,13 +433,33 @@ export class ParticleSystem {
     anchorPos: THREE.Vector3,
     anchorUp: THREE.Vector3,
     anchorForward: THREE.Vector3,
+    weather?: { rain01: number; fog01: number; night01: number },
   ): void {
+    const clamp01 = (v: number): number =>
+      Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+    const rain01 = weather ? clamp01(weather.rain01) : 0;
+    const fog01 = weather ? clamp01(weather.fog01) : 0;
+    const night01 = weather ? clamp01(weather.night01) : 0;
+    const fallScale = 1 + rain01 * 1.45 - fog01 * 0.52;
+    const slantX = 2.4 + rain01 * 3.8 + fog01 * 0.6;
+    const slantZ = 4.0 + rain01 * 6.5 - fog01 * 1.2;
+
+    this.sleetMat.size = 0.34 - rain01 * 0.08 + fog01 * 0.48;
+    this.sleetMat.opacity = clamp01(0.42 + rain01 * 0.22 - fog01 * 0.14);
+    this.sleetMat.opacity = Math.max(0.18, Math.min(0.68, this.sleetMat.opacity));
+    this.sleetMat.color.setRGB(
+      clamp01(0xe6 / 255 - rain01 * 0.18 - night01 * 0.08),
+      clamp01(0xf0 / 255 - rain01 * 0.08 - night01 * 0.08),
+      clamp01(0xfa / 255 + rain01 * 0.02 + night01 * 0.02),
+      THREE.SRGBColorSpace,
+    );
+
     this._right.crossVectors(anchorForward, anchorUp).normalize();
     for (let i = 0; i < this.sleetCount; i++) {
       const o = this.sleetOffsets[i];
-      o.y -= (6.2 + (i % 5) * 0.7) * dt;
-      o.x -= 2.4 * dt;
-      o.z -= 4.0 * dt;
+      o.y -= (6.2 + (i % 5) * 0.7) * Math.max(0.35, fallScale) * dt;
+      o.x -= slantX * dt;
+      o.z -= slantZ * dt;
       if (o.y < 0.2) o.y += 20;
       if (o.x < -29) o.x += 58;
       if (o.z < -29) o.z += 58;

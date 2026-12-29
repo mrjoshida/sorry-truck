@@ -16,6 +16,7 @@ import {
   loadSavedGraphicsQuality,
   saveGraphicsQuality,
 } from './core/GraphicsQuality';
+import { WeatherDirector } from './core/WeatherDirector';
 import { PropPhysicsPool } from './world/PropPhysicsPool';
 import { populateSmallEarth } from './world/DistrictSpawner';
 import { sampleRoadAtUnit } from './world/RoadNetwork';
@@ -181,6 +182,7 @@ async function bootstrap(): Promise<void> {
   const versionWatcher = new VersionWatcher(BUILD_ID);
   versionWatcher.attachWindowListeners(() => state.getSnapshot().phase === 'title');
   const missions = new MissionDirector();
+  const weatherDirector = new WeatherDirector();
   const audio = new AudioEngine();
 
   let bustedReceiptTimeout: number | null = null;
@@ -372,6 +374,9 @@ async function bootstrap(): Promise<void> {
     qualityGraceFrames = 6;
     renderer.setPerformanceTier('high');
     state.startRun(isTouchDevice);
+    weatherDirector.reset();
+    renderer.setWeatherAtmosphere(weatherDirector.getSnapshot());
+    hud.setWeather('dusk', '');
     hud.setMissionState(missions.getCurrentMission());
     bustedBlend = 0;
     impactFlash = 0;
@@ -1008,6 +1013,13 @@ async function bootstrap(): Promise<void> {
     setpieces,
     getGraphicsQuality: () => activeGraphicsQuality,
     applyGraphicsQuality,
+    getWeatherState: () => weatherDirector.getSnapshot(),
+    setWeatherOverride: (zone, instant) => {
+      const ws = weatherDirector.setOverride(zone, instant);
+      renderer.setWeatherAtmosphere(ws);
+      hud.setWeather(ws.zone, ws.label);
+      return ws;
+    },
     getBroadcastLook: () => activeBroadcastLook,
     applyBroadcastLook,
     setManualDamageOverride: (v) => {
@@ -2158,7 +2170,7 @@ async function bootstrap(): Promise<void> {
     // Step Rapier3D dynamic flying debris world, breakable chunks & lively crowd
     world.step();
     breakableDebris.update(dt);
-    particles.updateSleet(dt, truckPos, upNow, truckFwd);
+    particles.updateSleet(dt, truckPos, upNow, truckFwd, weatherDirector.peekState());
     particles.update(dt, window.innerHeight * renderer.renderer.getPixelRatio());
     bystanders.update(dt, truckPos, elapsedSec, truck.getVelocity());
     worldHandle.updateAnimatedProps(elapsedSec);
@@ -2332,6 +2344,18 @@ async function bootstrap(): Promise<void> {
     if (showReflector) {
       const reflectCadence = activeGraphicsQuality === 'ultra' ? 2 : 3;
       roadReflector.update(truckPos, truckFwd, isPhoto || frameIndex % reflectCadence === 1);
+    }
+
+    if (snap.phase !== 'title') {
+      const ws = weatherDirector.update(
+        isPhoto ? 0 : dt,
+        truckPos.x,
+        truckPos.y,
+        truckPos.z,
+        snap.wantedStars,
+      );
+      renderer.setWeatherAtmosphere(ws);
+      hud.setWeather(ws.zone, ws.label);
     }
 
     renderer.setGradingState(

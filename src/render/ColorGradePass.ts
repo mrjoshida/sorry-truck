@@ -9,6 +9,9 @@ const ColorGradeShader = {
     uBusted: { value: 0.0 },
     uFilterMode: { value: 0.0 },
     uUltra: { value: 0.0 },
+    uRain: { value: 0.0 },
+    uFog: { value: 0.0 },
+    uNight: { value: 0.0 },
     uInvRes: { value: { x: 1 / 1280, y: 1 / 720 } },
   },
   vertexShader: /* glsl */ `
@@ -26,6 +29,9 @@ const ColorGradeShader = {
     uniform float uBusted;
     uniform float uFilterMode;
     uniform float uUltra;
+    uniform float uRain;
+    uniform float uFog;
+    uniform float uNight;
     uniform vec2 uInvRes;
     varying vec2 vUv;
 
@@ -136,7 +142,7 @@ const ColorGradeShader = {
       }
 
       // ARCADE CRT mode (6): vibrant phosphor RGB aperture grille + crisp scanlines
-      if (uFilterMode > 5.5) {
+      if (uFilterMode > 5.5 && uFilterMode < 6.5) {
         vec2 crtUv = sampleUv;
         vec2 off = crtUv - 0.5;
         crtUv = 0.5 + off * (1.0 + dot(off, off) * 0.09);
@@ -160,6 +166,45 @@ const ColorGradeShader = {
         float aVig = 1.0 - smoothstep(0.42, 0.94, dist) * 0.36;
         arc *= aVig * edgeCut;
         gl_FragColor = vec4(safeRgb(arc), 1.0);
+        return;
+      }
+
+      // DASHCAM 98 mode (7): cool CCD patrol cam, gentle interlacing, corner brackets
+      if (uFilterMode > 6.5) {
+        vec2 dcUv = 0.5 + centered * (1.0 + dot(centered, centered) * 0.045);
+        vec2 cShift = vec2(0.0011, 0.0);
+        vec3 dc;
+        dc.r = safeChannel(texture2D(tDiffuse, clamp(dcUv + cShift, 0.0, 1.0)).r);
+        dc.g = safeChannel(texture2D(tDiffuse, clamp(dcUv, 0.0, 1.0)).g);
+        dc.b = safeChannel(texture2D(tDiffuse, clamp(dcUv - cShift, 0.0, 1.0)).b);
+        float dcLum = dot(dc, vec3(0.2126, 0.7152, 0.0722));
+        dc = mix(vec3(dcLum), dc, 0.78);
+        dc = (dc - 0.5) * 1.06 + 0.51;
+        // Cool sodium/teal 1998 CCD response
+        dc *= mix(vec3(0.84, 0.96, 1.04), vec3(1.04, 1.02, 0.94), smoothstep(0.20, 0.85, dcLum));
+        float interlace = 0.94 + 0.06 * sin(vUv.y * 480.0 + uTime * 3.0);
+        dc *= interlace;
+        float dcGrain = (rand(dcUv * 360.0 + fract(uTime * 2.7)) - 0.5) * 0.036;
+        dc += dcGrain;
+        // Subtle pixel-uniform patrol dashcam frame corner brackets
+        vec2 invSafe = max(uInvRes, vec2(1e-5));
+        vec2 pxDist = abs(vUv - 0.5) / invSafe;
+        vec2 halfRes = 0.5 / invSafe;
+        vec2 edgeDist = halfRes - pxDist;
+        float thick = 3.5;
+        float armLen = 36.0;
+        float margin = 28.0;
+        float inX = step(margin, edgeDist.x) * step(edgeDist.x, margin + armLen);
+        float inY = step(margin, edgeDist.y) * step(edgeDist.y, margin + armLen);
+        float barX = inX * step(margin, edgeDist.y) * step(edgeDist.y, margin + thick);
+        float barY = inY * step(margin, edgeDist.x) * step(edgeDist.x, margin + thick);
+        float brackets = clamp(barX + barY, 0.0, 1.0);
+        dc = mix(dc, vec3(0.88, 0.98, 0.96), brackets * 0.34);
+        dc += vec3(0.10, 0.12, 0.14) * uImpact;
+        float dVig = 1.0 - smoothstep(0.40, 0.95, dist) * 0.38;
+        dc *= dVig;
+        dc += (ign(gl_FragCoord.xy) - 0.5) * (1.35 / 255.0);
+        gl_FragColor = vec4(safeRgb(dc), 1.0);
         return;
       }
 
@@ -250,6 +295,30 @@ const ColorGradeShader = {
       // Impact punch flash
       col += vec3(0.16, 0.09, 0.03) * uImpact * (0.45 + 0.55 * dist);
 
+      // Ultra-gated subtle dynamic weather shifts (zero effect when weather uniforms are 0)
+      if (uUltra > 0.5) {
+        if (uRain > 0.01) {
+          float rainEdge = smoothstep(0.18, 0.72, dist);
+          float colId = floor((vUv.x + vUv.y * 0.14) * 140.0);
+          float colSeed = fract(sin(colId * 127.1) * 43758.5453);
+          float colX = fract((vUv.x + vUv.y * 0.14) * 140.0);
+          float thinCol = (1.0 - smoothstep(0.08, 0.24, abs(colX - 0.5))) * step(0.62, colSeed);
+          float fall = fract(vUv.y * 2.4 + uTime * (2.6 + colSeed * 1.4) + colSeed * 13.0);
+          float streakMask = thinCol * smoothstep(0.0, 0.25, fall) * (1.0 - smoothstep(0.68, 0.98, fall)) * rainEdge;
+          col = mix(col, col * vec3(0.90, 0.97, 1.06), uRain * 0.24);
+          col += vec3(0.24, 0.32, 0.42) * streakMask * uRain * 0.28;
+        }
+        if (uFog > 0.01) {
+          col = mix(col, vec3(0.56, 0.64, 0.72), clamp(uFog * 0.14, 0.0, 0.14));
+        }
+        if (uNight > 0.01) {
+          float nLuma = dot(safeRgb(col), vec3(0.2126, 0.7152, 0.0722));
+          vec3 nightShadow = vec3(0.76, 0.80, 1.12);
+          vec3 nightGlow = vec3(1.14, 0.92, 1.18);
+          col *= mix(vec3(1.0), mix(nightShadow, nightGlow, smoothstep(0.28, 0.82, nLuma)), uNight * 0.42);
+        }
+      }
+
       // Smooth twilight highlight roll-off (C1 soft shoulder, Metal-safe without pow)
       col = max(col, vec3(0.0));
       vec3 hiOver = max(col - vec3(0.78), vec3(0.0));
@@ -306,6 +375,12 @@ export class ColorGradePass extends ShaderPass {
 
   setUltra(ultra: boolean): void {
     this.uniforms.uUltra.value = ultra ? 1.0 : 0.0;
+  }
+
+  setWeather(rain01: number, fog01: number, night01: number): void {
+    this.uniforms.uRain.value = Number.isFinite(rain01) ? Math.max(0, Math.min(1, rain01)) : 0;
+    this.uniforms.uFog.value = Number.isFinite(fog01) ? Math.max(0, Math.min(1, fog01)) : 0;
+    this.uniforms.uNight.value = Number.isFinite(night01) ? Math.max(0, Math.min(1, night01)) : 0;
   }
 
   setResolution(width: number, height: number): void {
