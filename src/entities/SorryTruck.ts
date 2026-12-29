@@ -83,6 +83,15 @@ export interface TruckSavedReplayState {
   stackRotZ: number;
   wheeliePitchRad: number;
   clibbinsWobble: number;
+  damageStage1Visible: boolean;
+  damageStage2Visible: boolean;
+  headlightsIntactState: boolean;
+  headlightIntactLVisible: boolean;
+  headlightIntactRVisible: boolean;
+  headlightBrokenLVisible: boolean;
+  headlightBrokenRVisible: boolean;
+  headlightsIntactVisible: boolean;
+  headlightsBrokenVisible: boolean;
   tireVis: Partial<Record<WheelId, boolean>>;
   rimEmissive: Partial<Record<WheelId, { color: number; intensity: number }>>;
 }
@@ -782,8 +791,19 @@ export class SorryTruck {
     // Sync current visual state onto the newly active rig
     if (this.damageStage1) this.damageStage1.visible = this.currentHealth01 < 0.70 || this.bustedPoseActive;
     if (this.damageStage2) this.damageStage2.visible = this.currentHealth01 < 0.40 || this.bustedPoseActive;
-    if (this.headlightsIntact) this.headlightsIntact.visible = this.headlightsIntactState;
-    if (this.headlightsBroken) this.headlightsBroken.visible = !this.headlightsIntactState;
+    const hasSplitLights = Boolean(
+      this.headlightIntactL || this.headlightIntactR || this.headlightBrokenL || this.headlightBrokenR,
+    );
+    if (this.headlightsIntact) {
+      this.headlightsIntact.visible = hasSplitLights ? true : this.headlightsIntactState;
+    }
+    if (this.headlightsBroken) {
+      this.headlightsBroken.visible = hasSplitLights ? true : !this.headlightsIntactState;
+    }
+    if (this.headlightIntactL) this.headlightIntactL.visible = this.headlightsIntactState;
+    if (this.headlightIntactR) this.headlightIntactR.visible = this.headlightsIntactState;
+    if (this.headlightBrokenL) this.headlightBrokenL.visible = !this.headlightsIntactState;
+    if (this.headlightBrokenR) this.headlightBrokenR.visible = !this.headlightsIntactState;
     this.setBareRims(this.currentHealth01 < 0.55 || this.bustedPoseActive);
     this.setSunglassesHealth(this.bustedPoseActive ? 0.10 : this.currentHealth01);
     if (this.activeJobForm === 'logging' && this.activeJobTier === 2) {
@@ -880,8 +900,11 @@ export class SorryTruck {
     }
     if (this.damageStage1) this.damageStage1.visible = false;
     if (this.damageStage2) this.damageStage2.visible = false;
+    const hasSplitLights = Boolean(
+      this.headlightIntactL || this.headlightIntactR || this.headlightBrokenL || this.headlightBrokenR,
+    );
     if (this.headlightsIntact) this.headlightsIntact.visible = true;
-    if (this.headlightsBroken) this.headlightsBroken.visible = false;
+    if (this.headlightsBroken) this.headlightsBroken.visible = hasSplitLights;
     if (this.headlightIntactL) this.headlightIntactL.visible = true;
     if (this.headlightIntactR) this.headlightIntactR.visible = true;
     if (this.headlightBrokenL) this.headlightBrokenL.visible = false;
@@ -1091,12 +1114,15 @@ export class SorryTruck {
     const lOn = evalLight(dmg.headlightL, 0);
     const rOn = evalLight(dmg.headlightR, 1.7);
     this.headlightsIntactState = lOn || rOn;
+    const hasSplitLights = Boolean(
+      this.headlightIntactL || this.headlightIntactR || this.headlightBrokenL || this.headlightBrokenR,
+    );
     if (this.headlightIntactL) this.headlightIntactL.visible = lOn;
     if (this.headlightBrokenL) this.headlightBrokenL.visible = !lOn;
     if (this.headlightIntactR) this.headlightIntactR.visible = rOn;
     if (this.headlightBrokenR) this.headlightBrokenR.visible = !rOn;
-    if (this.headlightsIntact) this.headlightsIntact.visible = lOn || rOn;
-    if (this.headlightsBroken) this.headlightsBroken.visible = !(lOn || rOn);
+    if (this.headlightsIntact) this.headlightsIntact.visible = hasSplitLights ? true : (lOn || rOn);
+    if (this.headlightsBroken) this.headlightsBroken.visible = hasSplitLights ? true : !(lOn || rOn);
 
     for (const hm of this.headlightMats) {
       hm.emissiveIntensity = 3.2 + dmg.headlightFlash01 * 9.5;
@@ -1670,6 +1696,15 @@ export class SorryTruck {
       stackRotZ: this.stackRightPivot?.rotation.z ?? 0,
       wheeliePitchRad: this.wheeliePitchRad,
       clibbinsWobble: this.clibbinsWobble,
+      damageStage1Visible: this.damageStage1?.visible ?? false,
+      damageStage2Visible: this.damageStage2?.visible ?? false,
+      headlightsIntactState: this.headlightsIntactState,
+      headlightIntactLVisible: this.headlightIntactL?.visible ?? true,
+      headlightIntactRVisible: this.headlightIntactR?.visible ?? true,
+      headlightBrokenLVisible: this.headlightBrokenL?.visible ?? false,
+      headlightBrokenRVisible: this.headlightBrokenR?.visible ?? false,
+      headlightsIntactVisible: this.headlightsIntact?.visible ?? true,
+      headlightsBrokenVisible: this.headlightsBroken?.visible ?? false,
       tireVis,
       rimEmissive,
     };
@@ -1767,6 +1802,15 @@ export class SorryTruck {
     }
     this.wheeliePitchRad = saved.wheeliePitchRad;
     this.clibbinsWobble = saved.clibbinsWobble;
+    if (this.damageStage1) this.damageStage1.visible = saved.damageStage1Visible;
+    if (this.damageStage2) this.damageStage2.visible = saved.damageStage2Visible;
+    this.headlightsIntactState = saved.headlightsIntactState;
+    if (this.headlightIntactL) this.headlightIntactL.visible = saved.headlightIntactLVisible;
+    if (this.headlightIntactR) this.headlightIntactR.visible = saved.headlightIntactRVisible;
+    if (this.headlightBrokenL) this.headlightBrokenL.visible = saved.headlightBrokenLVisible;
+    if (this.headlightBrokenR) this.headlightBrokenR.visible = saved.headlightBrokenRVisible;
+    if (this.headlightsIntact) this.headlightsIntact.visible = saved.headlightsIntactVisible;
+    if (this.headlightsBroken) this.headlightsBroken.visible = saved.headlightsBrokenVisible;
     for (const w of this.wheelNodes) w.rotation.x = -this.wheelSpin;
 
     this.setSunglassesHealth(saved.bustedPoseActive ? 0.1 : saved.currentHealth01);

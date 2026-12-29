@@ -288,7 +288,8 @@ def build_pit_viper_truck() -> None:
         add_box(f"RoofWingTip_{sgn}", (sgn * 1.22, 0.32, 3.55), (0.08, 0.94, 0.28), mat_orange, root, rot=(-0.18, 0.0, 0.0), bevel=0.02)
         add_box(f"RoofWingStrake_{sgn}", (sgn * 0.46, 0.32, 3.46), (0.04, 0.72, 0.08), mat_blue, root, rot=(-0.18, 0.0, 0.0))
 
-    # --- 3. EXPOSED JET TURBINES & TWIN CHROME EXHAUST STACKS ---
+    # Right stack pivots on StackRightPivot at the elbow so heavy side slams bend it outward cleanly!
+    stack_right_pivot = add_empty("StackRightPivot", (1.18, -0.92, 1.06), root)
     for side, sgn in (("L", -1.0), ("R", 1.0)):
         t_grp = add_empty(f"TurbinePod{side}", (sgn * 1.06, 1.28, 2.08), root)
         t_grp.rotation_euler = (-0.18, 0.0, sgn * 0.20)
@@ -308,13 +309,15 @@ def build_pit_viper_truck() -> None:
         bpy.data.objects.remove(t_grp, do_unlink=True)
 
         # Tall rear stacks + lower curved elbow + chrome clamps
-        add_cyl(f"StackPipe{side}", (sgn * 1.24, -0.92, 2.42), 0.11, 2.75, mat_chrome, root, verts=16)
-        add_cyl(f"StackElbow{side}", (sgn * 1.06, -0.92, 1.06), 0.095, 0.42, mat_chrome, root, rot=(0.0, math.pi / 2, 0.0), verts=14)
-        add_cyl(f"StackShield{side}", (sgn * 1.24, -0.92, 1.98), 0.155, 1.28, mat_steel, root, verts=16)
+        st_parent = stack_right_pivot if side == "R" else root
+        ox, oy, oz = (1.18, -0.92, 1.06) if side == "R" else (0.0, 0.0, 0.0)
+        add_cyl(f"StackPipe{side}", (sgn * 1.24 - ox, -0.92 - oy, 2.42 - oz), 0.11, 2.75, mat_chrome, st_parent, verts=16)
+        add_cyl(f"StackElbow{side}", (sgn * 1.06 - ox, -0.92 - oy, 1.06 - oz), 0.095, 0.42, mat_chrome, st_parent, rot=(0.0, math.pi / 2, 0.0), verts=14)
+        add_cyl(f"StackShield{side}", (sgn * 1.24 - ox, -0.92 - oy, 1.98 - oz), 0.155, 1.28, mat_steel, st_parent, verts=16)
         for cz in (1.40, 2.02, 2.58):
-            add_torus(f"StackClamp{side}_{cz}", (sgn * 1.24, -0.92, cz), 0.16, 0.022, mat_chrome, root, maj_segs=14, min_segs=6)
-        add_cyl(f"StackTipMesh{side}", (sgn * 1.24, -0.98, 3.84), 0.115, 0.26, mat_chrome, root, rot=(0.32, 0.0, 0.0), verts=16)
-        add_empty(f"StackTip{side}", (sgn * 1.24, -1.02, 3.96), root)
+            add_torus(f"StackClamp{side}_{cz}", (sgn * 1.24 - ox, -0.92 - oy, cz - oz), 0.16, 0.022, mat_chrome, st_parent, maj_segs=14, min_segs=6)
+        add_cyl(f"StackTipMesh{side}", (sgn * 1.24 - ox, -0.98 - oy, 3.84 - oz), 0.115, 0.26, mat_chrome, st_parent, rot=(0.32, 0.0, 0.0), verts=16)
+        add_empty(f"StackTip{side}", (sgn * 1.24 - ox, -1.02 - oy, 3.96 - oz), st_parent)
 
     # --- 4. ARTICULATED VOCALIZER GRILLE / JAW (JawPivot) ---
     add_box("UpperGrilleBacking", (0.0, 2.00, 2.18), (1.18, 0.22, 0.30), mat_steel, root, bevel=0.02)
@@ -327,7 +330,7 @@ def build_pit_viper_truck() -> None:
     add_box("JawVocalizerBar", (0.0, 0.24, 0.02), (0.98, 0.10, 0.10), mat_vocal, jaw_pivot, bevel=0.015)
     for i in range(7):
         gx = -0.39 + i * 0.13
-        add_box(f"JawRib_{i}", (gx, 0.35, -0.06), (0.05, 0.06, 0.12), mat_steel, jaw_pivot)
+        add_box(f"JawRib_{i}", (gx, 0.35, -0.06), (0.05, 0.06, 0.12), mat_chrome, jaw_pivot)
     for sgn in (-1.0, 1.0):
         add_cyl(f"JawHinge_{sgn}", (sgn * 0.64, 0.08, -0.02), 0.05, 0.22, mat_chrome, jaw_pivot, rot=(0.45, 0.0, 0.0), verts=10)
 
@@ -338,25 +341,37 @@ def build_pit_viper_truck() -> None:
     add_box("PitViperBrowCap", (0.0, -0.08, 0.44), (2.56, 0.18, 0.16), mat_frame, shades_root, bevel=0.035)
     for side, sgn in (("L", -1.0), ("R", 1.0)):
         add_box(f"PitViperHinge{side}", (sgn * 1.26, -0.14, 0.26), (0.18, 0.26, 0.30), mat_frame, shades_root, bevel=0.03)
-        add_cyl(f"PitViperPin{side}", (sgn * 1.32, -0.14, 0.26), 0.04, 0.18, mat_chrome, shades_root, verts=10)
+        add_cyl(f"PitViperPin{side}", (sgn * 1.32, -0.14, 0.26), 0.04, 0.18, mat_frame, shades_root, verts=10)
         add_box(f"PitViperArm{side}", (sgn * 1.27, -1.12, 0.16), (0.12, 1.98, 0.22), mat_frame, shades_root, rot=(0.14, 0.0, 0.0), bevel=0.03)
         add_box(f"PitViperHook{side}", (sgn * 1.27, -2.04, -0.14), (0.11, 0.18, 0.48), mat_frame, shades_root, rot=(-0.24, 0.0, 0.0), bevel=0.03)
 
-    # --- 6. AERO FENDERS, QUAD PROJECTOR HEADLIGHTS & NEON "I'm sorry" BUMPER ---
-    headlights_intact = add_empty("HeadlightsIntact", (0.0, 0.0, 0.0), root)
-    headlights_broken = add_empty("HeadlightsBroken", (0.0, 0.0, 0.0), root)
+    # --- 6. AERO FENDERS, HINGED FRONT BUMPER (FrontBumperPivot) & SPLIT L/R HEADLIGHTS ---
+    # Centered at x = 0.0 so the low-slung aero chin splitter stays above ground (Y >= 0.008m) at full -0.17 rad droop
+    bp_x, bp_y, bp_z = 0.0, 2.48, 0.52
+    bumper_pivot = add_empty("FrontBumperPivot", (bp_x, bp_y, bp_z), root)
+    headlight_intact_l = add_empty("HeadlightIntactL", (0.0, 0.0, 0.0), bumper_pivot)
+    headlight_intact_r = add_empty("HeadlightIntactR", (0.0, 0.0, 0.0), bumper_pivot)
+    headlight_broken_l = add_empty("HeadlightBrokenL", (0.0, 0.0, 0.0), bumper_pivot)
+    headlight_broken_r = add_empty("HeadlightBrokenR", (0.0, 0.0, 0.0), bumper_pivot)
+
     for side, sgn in (("L", -1.0), ("R", 1.0)):
         add_box(f"AeroFenderWing{side}", (sgn * 1.18, 1.48, 1.05), (0.78, 1.48, 0.22), mat_alu, root, rot=(-0.06, sgn * 0.14, 0.0), bevel=0.06)
         add_box(f"AeroFenderFlap{side}", (sgn * 1.22, 2.16, 0.92), (0.70, 0.42, 0.08), mat_chrome, root, rot=(-0.22, sgn * 0.12, 0.0), bevel=0.025)
-        add_box(f"BumperAmber{side}", (sgn * 1.18, 2.68, 0.50), (0.24, 0.08, 0.14), mat_amber, root, bevel=0.015)
-        add_box(f"HeadlightBezel{side}", (sgn * 0.86, 2.66, 0.52), (0.38, 0.08, 0.21), mat_steel, root, bevel=0.02)
-        add_box(f"Headlight{side}", (sgn * 0.86, 2.70, 0.52), (0.32, 0.07, 0.15), mat_head, headlights_intact, bevel=0.015)
-        add_box(f"HeadlightBroken{side}", (sgn * 0.86, 2.695, 0.52), (0.32, 0.06, 0.15), mat_head_broken, headlights_broken, bevel=0.01)
+        add_box(f"BumperAmber{side}", (sgn * 1.18 - bp_x, 2.68 - bp_y, 0.50 - bp_z), (0.24, 0.08, 0.14), mat_amber, bumper_pivot, bevel=0.015)
+        add_box(f"HeadlightBezel{side}", (sgn * 0.86 - bp_x, 2.66 - bp_y, 0.52 - bp_z), (0.38, 0.08, 0.21), mat_chrome, bumper_pivot, bevel=0.02)
 
-    add_box("FrontBumperBody", (0.0, 2.48, 0.52), (2.78, 0.36, 0.46), mat_chrome, root, bevel=0.05)
-    add_box("FrontBumperTopLip", (0.0, 2.50, 0.76), (2.82, 0.40, 0.05), mat_alu, root, bevel=0.015)
-    add_box("FrontChinSplitter", (0.0, 2.58, 0.27), (2.84, 0.48, 0.05), mat_steel, root, bevel=0.015)
-    add_textured_plane("FrontBumperNeonSign", (0.0, 2.675, 0.52), 1.76, 0.44, mat_bumper, root, rot=(math.pi / 2, 0.0, math.pi))
+        hl_intact_grp = headlight_intact_l if side == "L" else headlight_intact_r
+        hl_broken_grp = headlight_broken_l if side == "L" else headlight_broken_r
+        add_box(f"Headlight{side}", (sgn * 0.86 - bp_x, 2.70 - bp_y, 0.52 - bp_z), (0.32, 0.07, 0.15), mat_head, hl_intact_grp, bevel=0.015)
+        # Broken headlight: shattered dark glass + crack ribs matching sorry_truck.glb parity
+        add_box(f"HeadlightBrokenPane{side}", (sgn * 0.86 - bp_x, 2.695 - bp_y, 0.52 - bp_z), (0.32, 0.06, 0.15), mat_head_broken, hl_broken_grp, bevel=0.01)
+        add_box(f"HeadlightCrackA{side}", (sgn * 0.86 + sgn * 0.03 - bp_x, 2.728 - bp_y, 0.53 - bp_z), (0.24, 0.012, 0.018), mat_head_broken, hl_broken_grp, rot=(0.0, sgn * 0.52, 0.0))
+        add_box(f"HeadlightCrackB{side}", (sgn * 0.86 - sgn * 0.04 - bp_x, 2.728 - bp_y, 0.50 - bp_z), (0.18, 0.012, 0.016), mat_head_broken, hl_broken_grp, rot=(0.0, -sgn * 0.68, 0.0))
+
+    add_box("FrontBumperBody", (0.0 - bp_x, 2.48 - bp_y, 0.52 - bp_z), (2.78, 0.36, 0.46), mat_chrome, bumper_pivot, bevel=0.05)
+    add_box("FrontBumperTopLip", (0.0 - bp_x, 2.50 - bp_y, 0.76 - bp_z), (2.82, 0.40, 0.05), mat_chrome, bumper_pivot, bevel=0.015)
+    add_box("FrontChinSplitter", (0.0 - bp_x, 2.58 - bp_y, 0.27 - bp_z), (2.84, 0.48, 0.05), mat_chrome, bumper_pivot, bevel=0.015)
+    add_textured_plane("FrontBumperNeonSign", (0.0 - bp_x, 2.675 - bp_y, 0.52 - bp_z), 1.76, 0.44, mat_bumper, bumper_pivot, rot=(math.pi / 2, 0.0, math.pi))
 
     # Rear bumper, taillight bar & glowing neon-pink "I'm sorry" mudflaps
     add_box("RearCrossmember", (0.0, -3.00, 0.68), (2.18, 0.20, 0.28), mat_chrome, root, bevel=0.03)
@@ -397,17 +412,20 @@ def build_pit_viper_truck() -> None:
             add_torus(f"RearLip_{side}{idx}", (sgn * 0.32, 0.0, 0.0), 0.29, 0.028, mat_chrome, w_grp, rot=(0.0, math.pi / 2, 0.0), maj_segs=16, min_segs=6)
             join_children_by_material(w_grp, prefix=f"Wheel{side}{idx}_")
 
-    # Join static & sub-rig meshes by material (keeps total intact visible meshes well under 35!)
+    # Join static & sub-rig meshes by material (keeps total intact visible meshes <= 38!)
     join_children_by_material(root, prefix="PitViper_")
+    join_children_by_material(stack_right_pivot, prefix="StackR_")
+    join_children_by_material(bumper_pivot, prefix="FrontBumper_")
     join_children_by_material(jaw_pivot, prefix="Jaw_")
     join_children_by_material(shades_root, prefix="Shades_")
-    join_children_by_material(headlights_intact, name_by_mat={"Headlight": "HeadlightsIntact_Lens"})
-    join_children_by_material(headlights_broken, name_by_mat={"HeadlightBrokenGlass": "HeadlightsBroken_Glass"})
+    join_children_by_material(headlight_intact_l, name_by_mat={"Headlight": "HeadlightIntactL_Lens"})
+    join_children_by_material(headlight_intact_r, name_by_mat={"Headlight": "HeadlightIntactR_Lens"})
+    join_children_by_material(headlight_broken_l, name_by_mat={"HeadlightBrokenGlass": "HeadlightBrokenL_Glass"})
+    join_children_by_material(headlight_broken_r, name_by_mat={"HeadlightBrokenGlass": "HeadlightBrokenR_Glass"})
     join_children_by_material(dmg1, prefix="Dmg1_")
     join_children_by_material(dmg2, prefix="Dmg2_")
 
-    # Join TurbinePodL and TurbinePodR direct static meshes into root? Keep them compact (2 pods x 2 mats = 4 draw calls)
-    for hidden_grp in (dmg1, dmg2, headlights_broken):
+    for hidden_grp in (dmg1, dmg2, headlight_broken_l, headlight_broken_r):
         hidden_grp.hide_render = True
         for o in hidden_grp.children:
             o.hide_render = True
@@ -432,7 +450,7 @@ def render_previews() -> None:
     scene = bpy.context.scene
     bpy.ops.import_scene.gltf(filepath=str(OUT_DIR / "pit_viper_truck.glb"))
 
-    for name in ("DamageStage1", "DamageStage2", "HeadlightsBroken"):
+    for name in ("DamageStage1", "DamageStage2", "HeadlightBrokenL", "HeadlightBrokenR"):
         obj = bpy.data.objects.get(name)
         if obj is not None:
             obj.hide_render = True
@@ -473,7 +491,37 @@ def render_previews() -> None:
     out_rear = PREVIEW_DIR / "lookdev_pit_viper_rear.png"
     scene.render.filepath = str(out_rear)
     bpy.ops.render.render(write_still=True)
-    print("Rendered Pit Viper previews:", out_front, out_rear)
+
+    # Damaged parity verification shot: broken R headlight, crooked bumper, bent R stack
+    def set_group_vis(name: str, vis: bool) -> None:
+        obj = bpy.data.objects.get(name)
+        if obj is None:
+            return
+        obj.hide_render = not vis
+        for c in obj.children:
+            c.hide_render = not vis
+
+    set_group_vis("DamageStage1", True)
+    set_group_vis("DamageStage2", True)
+    set_group_vis("HeadlightIntactL", True)
+    set_group_vis("HeadlightBrokenL", False)
+    set_group_vis("HeadlightIntactR", False)
+    set_group_vis("HeadlightBrokenR", True)
+    bp_obj = bpy.data.objects.get("FrontBumperPivot")
+    if bp_obj is not None:
+        bp_obj.rotation_mode = "XYZ"
+        bp_obj.rotation_euler = (0.0, 0.17, 0.0)
+    sp_obj = bpy.data.objects.get("StackRightPivot")
+    if sp_obj is not None:
+        sp_obj.rotation_mode = "XYZ"
+        sp_obj.rotation_euler = (0.0, 0.34, 0.0)
+
+    cam.location = mathutils.Vector((4.8, 7.2, 2.35))
+    cam.rotation_euler = (mathutils.Vector((0.0, 0.9, 1.45)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+    out_dmg = PREVIEW_DIR / "lookdev_pit_viper_damaged.png"
+    scene.render.filepath = str(out_dmg)
+    bpy.ops.render.render(write_still=True)
+    print("Rendered Pit Viper previews:", out_front, out_rear, out_dmg)
 
 
 def main() -> None:

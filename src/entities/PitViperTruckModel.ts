@@ -855,20 +855,19 @@ export function buildPitViperTruckModel(): THREE.Group {
   // =========================================================================
   // 6. FRONT AERO FENDERS, HEADLIGHTS & NEON PINK "I'm sorry" BUMPER
   // =========================================================================
-  const headlightsIntact = new THREE.Group();
-  headlightsIntact.name = 'HeadlightsIntact';
-  root.add(headlightsIntact);
-
-  const headlightsBroken = new THREE.Group();
-  headlightsBroken.name = 'HeadlightsBroken';
-  headlightsBroken.visible = false;
-  root.add(headlightsBroken);
-
   const hlGeo = new THREE.BoxGeometry(0.32, 0.16, 0.08);
   const frontBumperPivot = new THREE.Group();
   frontBumperPivot.name = 'FrontBumperPivot';
   frontBumperPivot.position.set(0, 0.52, -2.48);
   root.add(frontBumperPivot);
+
+  const headlightsIntact = new THREE.Group();
+  headlightsIntact.name = 'HeadlightsIntact';
+  frontBumperPivot.add(headlightsIntact);
+
+  const headlightsBroken = new THREE.Group();
+  headlightsBroken.name = 'HeadlightsBroken';
+  frontBumperPivot.add(headlightsBroken);
 
   // Sleek horizontal aero fender wings over the front wheels
   for (const [side, sgn] of [
@@ -879,8 +878,9 @@ export function buildPitViperTruckModel(): THREE.Group {
     rootBatch.add(new THREE.BoxGeometry(0.70, 0.08, 0.42), matChrome, [sgn * 1.20, 0.94, -2.14], [0.22, 0, sgn * -0.12]);
     // Twin amber/orange marker lamps + independent L/R headlights recessed into bumper ends
     rootBatch.add(new THREE.BoxGeometry(0.24, 0.14, 0.08), matAmber, [sgn * 1.16, 0.50, -2.68]);
-    addMesh(`HeadlightIntact${side}`, hlGeo, matHeadlight, headlightsIntact, [sgn * 0.84, 0.52, -2.69]);
-    addMesh(`HeadlightBroken${side}`, hlGeo, matHeadlightBroken, headlightsBroken, [sgn * 0.84, 0.52, -2.69]);
+    addMesh(`HeadlightIntact${side}`, hlGeo, matHeadlight, headlightsIntact, [sgn * 0.84, 0, -0.21]);
+    const brokenMesh = addMesh(`HeadlightBroken${side}`, hlGeo, matHeadlightBroken, headlightsBroken, [sgn * 0.84, 0, -0.21]);
+    brokenMesh.visible = false;
   }
 
   // Wide low chrome front bumper + GLOWING NEON PINK "I'm sorry" SIGN inside FrontBumperPivot!
