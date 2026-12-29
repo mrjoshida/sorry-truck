@@ -1,3 +1,5 @@
+import type { JobFormId } from '../core/JobFormManager';
+
 export type MusicCollisionKind = 'light' | 'medium' | 'heavy' | 'demolition' | 'landing';
 
 export interface MusicStateInput {
@@ -8,6 +10,7 @@ export interface MusicStateInput {
   health01: number;
   turboActive: boolean;
   chromeActive: boolean;
+  jobForm?: JobFormId;
 }
 
 export interface MusicCollisionReaction {
@@ -28,6 +31,7 @@ export interface MusicReactorFrame {
   flutterCents: number;
   chaosDrive01: number;
   airborneShimmer01: number;
+  jobFormAccent: JobFormId;
 }
 
 const MIN_BPM = 142;
@@ -86,6 +90,8 @@ export class MusicReactor {
   private riffStreakIndex = 0;
   private riffIdleSec = 0;
   private chordCursor = 0;
+  private comboMilestoneReached: 0 | 1 | 2 | 3 = 0;
+  private jobFormAccent: JobFormId = 'stock';
 
   private airborneShimmer01 = 0;
   private chaosDrive01 = 0;
@@ -105,6 +111,7 @@ export class MusicReactor {
     flutterCents: 0,
     chaosDrive01: 0,
     airborneShimmer01: 0,
+    jobFormAccent: 'stock',
   };
 
   private readonly telemetry: MusicReactorFrame = { ...this.frame };
@@ -126,6 +133,8 @@ export class MusicReactor {
     this.riffStreakIndex = 0;
     this.riffIdleSec = 0;
     this.chordCursor = 0;
+    this.comboMilestoneReached = 0;
+    this.jobFormAccent = 'stock';
 
     this.airborneShimmer01 = 0;
     this.chaosDrive01 = 0;
@@ -180,10 +189,45 @@ export class MusicReactor {
     return { powerChordRootHz: POWER_CHORD_ROOTS_HZ[0] };
   }
 
+  onComboMilestone(combo: number): 0 | 1 | 2 | 3 {
+    if (!Number.isFinite(combo)) {
+      return 0;
+    }
+    if (combo < 5) {
+      this.comboMilestoneReached = 0;
+      return 0;
+    }
+    if (combo >= 10 && this.comboMilestoneReached < 3) {
+      this.comboMilestoneReached = 3;
+      return 3;
+    }
+    if (combo >= 8 && this.comboMilestoneReached < 2) {
+      this.comboMilestoneReached = 2;
+      return 2;
+    }
+    if (combo >= 5 && this.comboMilestoneReached < 1) {
+      this.comboMilestoneReached = 1;
+      return 1;
+    }
+    return 0;
+  }
+
+  onChopperSwat(): void {
+    this.impactPitchCents = 160;
+    this.impactPitchVel = 0;
+    this.beatDropStepsRemaining = 0;
+    this.filterCutoffHz = DEFAULT_LPF_HZ;
+    this.lpfSweepStartHz = DEFAULT_LPF_HZ;
+    this.lpfSweepElapsed = 0;
+    this.lpfSweepDuration = 0;
+    this.syncFrame();
+  }
+
   update(dt: number, state: MusicStateInput): MusicReactorFrame {
     const clampedCombo = Number.isFinite(state.combo) ? Math.max(0, state.combo) : 0;
     const clampedStars = Number.isFinite(state.wantedStars) ? clamp(state.wantedStars, 0, 5) : 0;
     const clampedHealth = Number.isFinite(state.health01) ? clamp(state.health01, 0, 1) : 1;
+    this.jobFormAccent = state.jobForm ?? 'stock';
 
     const chaosActive = clampedCombo >= 5 || state.chromeActive;
     const flutterActive = state.bareRims || clampedHealth < 0.3;
@@ -301,6 +345,7 @@ export class MusicReactor {
     this.telemetry.flutterCents = this.frame.flutterCents;
     this.telemetry.chaosDrive01 = this.frame.chaosDrive01;
     this.telemetry.airborneShimmer01 = this.frame.airborneShimmer01;
+    this.telemetry.jobFormAccent = this.frame.jobFormAccent;
     return this.telemetry;
   }
 
@@ -333,5 +378,6 @@ export class MusicReactor {
     this.frame.flutterCents = this.flutterCents;
     this.frame.chaosDrive01 = this.chaosDrive01;
     this.frame.airborneShimmer01 = this.airborneShimmer01;
+    this.frame.jobFormAccent = this.jobFormAccent;
   }
 }

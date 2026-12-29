@@ -227,6 +227,22 @@ export class AudioEngine {
     }
   }
 
+  notifyComboMilestone(combo: number): void {
+    if (this.sfx) {
+      this.sfx.notifyComboMilestone(combo);
+    } else {
+      this.musicReactor.onComboMilestone(combo);
+    }
+  }
+
+  notifyChopperSwat(): void {
+    if (this.sfx) {
+      this.sfx.notifyChopperSwat();
+    } else {
+      this.musicReactor.onChopperSwat();
+    }
+  }
+
   updateMusicState(dt: number, state: MusicStateInput): void {
     if (this.sfx) {
       this.sfx.updateMusicState(dt, state);

@@ -815,6 +815,7 @@ async function bootstrap(): Promise<void> {
     const { awarded, combo } = state.registerSmash(dollars, label, scoreMult);
     audio.playBuildingCollapse();
     audio.notifyMusicCollision('demolition', combo);
+    audio.notifyChopperSwat();
     particles.emitExplosion(chPos, chUp);
     particles.emitSparks(chPos, chUp, chUp, 20);
     breakableDebris.burst(chPos, chUp, 26, {
@@ -2172,7 +2173,9 @@ async function bootstrap(): Promise<void> {
         health01: Math.max(0, Math.min(1, snapNow.health / 100)),
         turboActive: powerupManager.hasTurboEspresso(),
         chromeActive: isInvincible,
+        jobForm: jobForms.getActiveForm(),
       });
+      audio.notifyComboMilestone(snapNow.combo);
     }
     lastDriftRoll = !isBusted && isDrifting ? drive.steer : 0;
     audio.updateDriving(

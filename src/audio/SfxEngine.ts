@@ -118,6 +118,26 @@ export class SfxEngine {
     }
   }
 
+  notifyComboMilestone(combo: number): void {
+    const tier = this.reactor.onComboMilestone(combo);
+    if (tier !== 0 && !this.muted) {
+      this.playComboMilestoneStinger(tier);
+    }
+  }
+
+  notifyChopperSwat(): void {
+    this.reactor.onChopperSwat();
+    const frame = this.reactor.getTelemetry();
+    const t = this.ctx.currentTime;
+    this.musicLpf.frequency.cancelScheduledValues(t);
+    this.musicLpf.frequency.setTargetAtTime(frame.filterCutoffHz, t, 0.012);
+    this.musicLpf.Q.cancelScheduledValues(t);
+    this.musicLpf.Q.setTargetAtTime(1.0, t, 0.02);
+    if (!this.muted) {
+      this.playChopperSwatStinger();
+    }
+  }
+
   updateMusicState(dt: number, state: MusicStateInput): MusicReactorFrame {
     this.musicWantedStars = state.wantedStars;
     const frame = this.reactor.update(dt, state);
@@ -355,6 +375,135 @@ export class SfxEngine {
       sq1.stop(t + 0.1);
       sq2.stop(t + 0.1);
     }
+
+    // 6. Subtle per-Job-Form musical texture accent
+    if (!dropTwang) {
+      if (frame.jobFormAccent === 'logging' && idx % 8 === 3) {
+        // Warm outlaw slide-guitar pitch glide
+        const osc = this.ctx.createOscillator();
+        const flt = this.ctx.createBiquadFilter();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(293.66 * pitchMul, t);
+        osc.frequency.exponentialRampToValueAtTime(392.0 * pitchMul, t + 0.12);
+        flt.type = 'bandpass';
+        flt.frequency.value = 1150;
+        flt.Q.value = 2.0;
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.11, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        osc.connect(flt);
+        flt.connect(g);
+        g.connect(this.musicBus);
+        osc.start(t);
+        osc.stop(t + 0.19);
+      } else if (frame.jobFormAccent === 'dozer' && idx % 4 === 0) {
+        // Gritty sub-octave bass chug accent locked to the active chord root
+        const osc = this.ctx.createOscillator();
+        const flt = this.ctx.createBiquadFilter();
+        const g = this.ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(BASS_SEQ[idx] * 0.5 * pitchMul, t);
+        flt.type = 'lowpass';
+        flt.frequency.value = 340 + drive * 260;
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.11, t + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+        osc.connect(flt);
+        flt.connect(g);
+        g.connect(this.musicBus);
+        osc.start(t);
+        osc.stop(t + 0.15);
+      } else if (frame.jobFormAccent === 'tanker' && idx % 4 === 2) {
+        // Punchy high-energy octave pulse
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(BASS_SEQ[idx] * 2 * pitchMul, t);
+        const flt = this.ctx.createBiquadFilter();
+        flt.type = 'bandpass';
+        flt.frequency.value = 780;
+        flt.Q.value = 2.4;
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.095, t + 0.005);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+        osc.connect(flt);
+        flt.connect(g);
+        g.connect(this.musicBus);
+        osc.start(t);
+        osc.stop(t + 0.12);
+      } else if (frame.jobFormAccent === 'broadcast' && idx % 8 === 6) {
+        // Crisp CH.04 broadcast synth chime harmonic
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(987.77 * pitchMul, t);
+        osc.frequency.exponentialRampToValueAtTime(1318.51 * pitchMul, t + 0.08);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.085, t + 0.005);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+        osc.connect(g);
+        g.connect(this.musicBus);
+        osc.start(t);
+        osc.stop(t + 0.15);
+      }
+    }
+  }
+
+  /** Ascending E-minor pentatonic stinger fired once per combo milestone climb (x5 / x8 / x10). */
+  playComboMilestoneStinger(tier: 1 | 2 | 3): void {
+    if (this.muted) return;
+    const t = this.ctx.currentTime;
+    const notes =
+      tier === 1
+        ? [493.88, 659.25]
+        : tier === 2
+          ? [493.88, 587.33, 783.99]
+          : [493.88, 659.25, 783.99, 987.77];
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = tier === 3 ? 2800 : 2200;
+    flt.connect(this.musicBus);
+    notes.forEach((freq, i) => {
+      const start = t + i * 0.052;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = tier === 3 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.18 + tier * 0.025, start + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+      osc.connect(g);
+      g.connect(flt);
+      osc.start(start);
+      osc.stop(start + 0.26);
+    });
+  }
+
+  /** Dramatic triumphant broadcast flourish when swatting the CH.04 news chopper midair. */
+  playChopperSwatStinger(): void {
+    if (this.muted) return;
+    const t = this.ctx.currentTime;
+    const chord = [164.81, 246.94, 329.63, 659.25];
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(3400, t);
+    flt.frequency.exponentialRampToValueAtTime(1100, t + 0.42);
+    flt.connect(this.musicBus);
+    chord.forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i < 2 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * (i === 3 ? 1.5 : 1.0), t + 0.22);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      osc.connect(g);
+      g.connect(flt);
+      osc.start(t);
+      osc.stop(t + 0.48);
+    });
   }
 
   /** Ascending Telecaster blues-pentatonic riff pluck fired on light guardrail/prop streaks. */

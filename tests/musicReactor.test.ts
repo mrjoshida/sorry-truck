@@ -31,6 +31,7 @@ describe('MusicReactor', () => {
     expect(t.flutterCents).toBe(0);
     expect(t.chaosDrive01).toBe(0);
     expect(t.airborneShimmer01).toBe(0);
+    expect(t.jobFormAccent).toBe('stock');
   });
 
   it('cycles ascending E-minor pentatonic riff notes on light streaks and resets after idle', () => {
@@ -247,5 +248,60 @@ describe('MusicReactor', () => {
     const t1 = reactor.getTelemetry();
     const t2 = reactor.getTelemetry();
     expect(t1).toBe(t2);
+  });
+
+  it('propagates jobForm accent state and resets back to stock', () => {
+    const reactor = new MusicReactor();
+    for (const form of ['logging', 'dozer', 'tanker', 'broadcast', 'stock'] as const) {
+      const f = reactor.update(0.016, { ...BASE_STATE, jobForm: form });
+      expect(f.jobFormAccent).toBe(form);
+      expect(reactor.getTelemetry().jobFormAccent).toBe(form);
+    }
+    reactor.update(0.016, { ...BASE_STATE, jobForm: 'broadcast' });
+    reactor.reset();
+    expect(reactor.getTelemetry().jobFormAccent).toBe('stock');
+  });
+
+  it('fires combo milestone stingers once per climb (5/8/10) and resets below 5 or on reset()', () => {
+    const reactor = new MusicReactor();
+    expect(reactor.onComboMilestone(Number.NaN)).toBe(0);
+    expect(reactor.onComboMilestone(4)).toBe(0);
+    expect(reactor.onComboMilestone(5)).toBe(1);
+    expect(reactor.onComboMilestone(6)).toBe(0);
+    // Non-finite input must not re-arm already fired milestones
+    expect(reactor.onComboMilestone(Number.NaN)).toBe(0);
+    expect(reactor.onComboMilestone(5)).toBe(0);
+    expect(reactor.onComboMilestone(8)).toBe(2);
+    expect(reactor.onComboMilestone(9)).toBe(0);
+    expect(reactor.onComboMilestone(10)).toBe(3);
+    expect(reactor.onComboMilestone(12)).toBe(0);
+
+    // Dropping below 5 re-arms milestones; jumping straight 0 -> 10 fires tier 3 once
+    expect(reactor.onComboMilestone(4)).toBe(0);
+    expect(reactor.onComboMilestone(10)).toBe(3);
+    expect(reactor.onComboMilestone(10)).toBe(0);
+
+    // reset() re-arms milestones
+    reactor.reset();
+    expect(reactor.onComboMilestone(5)).toBe(1);
+  });
+
+  it('applies upward pitch flourish, clears beat drop, and lifts LPF on chopper swat', () => {
+    const reactor = new MusicReactor();
+    reactor.onCollision('demolition', 6);
+    expect(reactor.getTelemetry().filterCutoffHz).toBe(320);
+    expect(reactor.getTelemetry().dropTwang).toBe(true);
+
+    reactor.onChopperSwat();
+    const peak = reactor.getTelemetry();
+    expect(peak.filterCutoffHz).toBe(18000);
+    expect(peak.pitchCents).toBe(160);
+    expect(peak.dropTwang).toBe(false);
+    expect(reactor.consumeDropTwangStep()).toBe(false);
+    expect(peak.pitchMultiplier).toBeGreaterThan(1.05);
+
+    const settled = reactor.update(1.0, BASE_STATE);
+    expect(settled.pitchCents).toBe(0);
+    expect(settled.filterCutoffHz).toBe(18000);
   });
 });
