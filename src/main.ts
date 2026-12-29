@@ -236,7 +236,11 @@ async function bootstrap(): Promise<void> {
     chaseCam.resetBusted();
     audio.updateChopperAudio(false, 999);
     audio.triggerBustedSequence();
-    newsTicker.pushEvent('busted');
+    newsTicker.pushEvent(
+      'busted',
+      undefined,
+      truck.getVariant() === 'the-pack' ? getRigFlavor('the-pack').headlineBusted : undefined,
+    );
     touchControls.setVisible(false);
     void versionWatcher.checkForUpdate(false).then((hasUpdate) => {
       if (hasUpdate) modal.setUpdateAvailable(true);
@@ -1211,7 +1215,12 @@ async function bootstrap(): Promise<void> {
       truck.triggerHornBounce();
       bystanders.scatterFrom(hornPos, 38);
       police.applyHornStartle(hornPos, 11);
-      newsTicker.pushEvent('horn', state.getSnapshot().hornHonks);
+      newsTicker.pushEvent(
+        'horn',
+        state.getSnapshot().hornHonks,
+        isPack ? getRigFlavor('the-pack').headlineHorn : undefined,
+        false,
+      );
       juice.spawnPopup(
         hornPos.clone().addScaledVector(hornUp, 4.0),
         isPack ? 'AROOOOO!!' : 'HONK!!',
@@ -1630,15 +1639,17 @@ async function bootstrap(): Promise<void> {
       let airStuntRecorded = false;
       if (stuntRes.landingTrick) {
         const tr = stuntRes.landingTrick;
-        const awarded = state.registerBonus(tr.dollars * scoreMult, tr.label);
+        const stuntFlavor = getRigFlavor(truck.getVariant());
+        const stuntLabel = tr.id === 'spin720' ? stuntFlavor.stunt720Label : stuntFlavor.stunt360Label;
+        const awarded = state.registerBonus(tr.dollars * scoreMult, stuntLabel);
         audio.notifyMusicCollision('landing', state.getSnapshot().combo);
-        highlightRecorder.recordEvent('stunt', tr.label);
+        highlightRecorder.recordEvent('stunt', stuntLabel);
         juice.spawnPopup(
           truckPos.clone().addScaledVector(upNow, 4.5),
-          `${tr.label} +$${awarded.toLocaleString()}`,
+          `${stuntLabel} +$${awarded.toLocaleString()}`,
           '#39ff14',
         );
-        newsTicker.pushEvent('stunt', undefined, `${tr.label} LANDED!`);
+        newsTicker.pushEvent('stunt', undefined, `${stuntLabel} LANDED!`);
         triggerHaptic([40, 25, 65]);
         recordMissionEvent('air_stunt', 1);
         airStuntRecorded = true;

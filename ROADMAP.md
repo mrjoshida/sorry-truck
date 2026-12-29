@@ -40,14 +40,13 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 - **THE_PACK Flame Skeleton Chopper (`#27`):** Selectable 3rd playable rig (`ThePackChopperModel.ts`, `ChopperMechanic.ts`, `VariantFlavor.ts`), wheelie pitch and Grass Clibbins wobble, V-twin engine cadence with continuous phase LFO, `motorcycle_rev` SFX, HOG CAM framing, and busted subtitle wiring.
 - **Pit Viper GLB Damage Parity (`#28`, `P1-3`):** Split L/R headlights, centered `FrontBumperPivot` (zero ground clip at full droop), `StackRightPivot`, replay state preservation, and binary GLB contract test (`<= 38` intact visible draw calls).
 - **Portable QA Scripts (`#29`, `P2-1`):** `scripts/qa_ultra_blackout.mjs` and `scripts/qa_replay_gif.mjs` (validating all 3 rigs across macOS/Linux/CI via `playwright-core` / `CHROMIUM_PATH`, cropped playfield luminance, HTTP/console/WebGL checks, and `os.tmpdir()` scratch handling).
-- **Expanded Collision-Reactive Audio (`P2-6`, pending merge):** Per-Job-Form musical texture accents (`logging`, `dozer`, `tanker`, `broadcast`), `onComboMilestone` (`x5`/`x8`/`x10`) stingers, and `onChopperSwat` LPF/pitch flourish across pure `MusicReactor.ts` and Web Audio `SfxEngine.ts`.
+- **Expanded Collision-Reactive Audio (`#30`, `P2-6`):** Per-Job-Form musical texture accents (`logging`, `dozer`, `tanker`, `broadcast`), `onComboMilestone` (`x5`/`x8`/`x10`) stingers, and `onChopperSwat` LPF/pitch flourish across pure `MusicReactor.ts` and Web Audio `SfxEngine.ts`.
+- **Upgraded THE_PACK Chopper GLB & Flavor Copy:** Sculpted Blender 5.3.1 `the_pack_chopper.glb` (`<= 34` intact visible draw calls) replacing procedural fallback asynchronously, semi-transparent tinted biker visor revealing `GlowingEyePupil` in HOG CAM, and full `VariantFlavor.ts` horn, busted, and 360/720 stunt headline wiring.
 - **Collision-Reactive Audio Baseline (`MusicReactor.ts`):** Cassette pitch-skip dips, demolition LPF beat-drops, ascending E-minor pentatonic streaks, airborne HPF shimmer, low-health tape flutter, and chaos overdrive/cowbell.
 
 ## Priority P0 / P1 Status
 
-`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, `P2-1`, and `P2-7` are shipped on `main`; `P2-6` lands with this PR. Remaining open work is tracked under Priority P2 below.
-
-*(Optional future modeling upgrade: sculpt a Blender 5.3.1 GLB replacement for procedural `ThePackChopperModel.ts`, wire the remaining `VariantFlavor.ts` horn/busted/stunt labels, and make the chopper visor transparent so `GlowingEyePupil` shows through.)*
+`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, `P2-1`, `P2-6`, and `P2-7` are shipped on `main`. Remaining open work is tracked under Priority P2 below.
 
 ## Priority P2: Architecture, World & Audio
 

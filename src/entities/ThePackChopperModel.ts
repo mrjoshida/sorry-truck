@@ -232,9 +232,12 @@ export function buildThePackChopperModel(): THREE.Group {
     map: visorTex,
     emissive: 0xff6a00,
     emissiveMap: visorTex,
-    emissiveIntensity: 0.85,
-    metalness: 0.82,
-    roughness: 0.14,
+    emissiveIntensity: 0.45,
+    metalness: 0.72,
+    roughness: 0.12,
+    transparent: true,
+    opacity: 0.60,
+    depthWrite: false,
   });
   const matHeadlight = new THREE.MeshStandardMaterial({
     name: 'PackHeadlight',

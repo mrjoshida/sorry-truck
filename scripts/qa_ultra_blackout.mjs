@@ -124,7 +124,7 @@ async function checkRig(browser, rig) {
     await page.goto(URL, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.__sorryTruck), undefined, { timeout: 25000 });
 
-    const pitViperGlbWait =
+    const rigGlbWait =
       rig === 'pit-viper'
         ? page
             .waitForResponse(
@@ -132,13 +132,30 @@ async function checkRig(browser, rig) {
               { timeout: 15000 },
             )
             .catch(() => null)
-        : null;
+        : rig === 'the-pack'
+          ? page
+              .waitForResponse(
+                (r) => r.url().includes('the_pack_chopper.glb') && r.status() === 200,
+                { timeout: 15000 },
+              )
+              .catch(() => null)
+          : null;
 
     await page.click(`#btn-rig-${rig}`);
-    if (pitViperGlbWait) {
-      const resp = await pitViperGlbWait;
-      if (!resp) throw new Error('pit_viper_truck.glb did not finish loading with HTTP 200');
+    if (rigGlbWait) {
+      const resp = await rigGlbWait;
+      if (!resp) {
+        throw new Error(
+          `${rig === 'pit-viper' ? 'pit_viper_truck.glb' : 'the_pack_chopper.glb'} did not finish loading with HTTP 200`,
+        );
+      }
+      await resp.finished();
     }
+    await page.waitForFunction(
+      (r) => window.__sorryTruck.isRigGlbLoaded(r),
+      rig,
+      { timeout: 15000 },
+    );
     await page.click('#btn-gfx-ultra');
     await waitFrames(page, 6);
 
