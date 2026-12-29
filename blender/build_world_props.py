@@ -702,6 +702,8 @@ def build_gas_pump(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     metal.append(add_cyl("GlobeCollar", (0.0, 0.0, 1.91), 0.11, 0.10, m_mt, CHROME, root, verts=16))
     metal.append(add_box("NozzleCradle", (0.41, -0.05, 1.24), (0.10, 0.18, 0.22), m_mt, STEEL, root, bevel=0.015))
     metal.append(add_cyl("NozzleSpout", (0.46, -0.16, 1.20), 0.022, 0.18, m_mt, CHROME, root, rot=(-1.1, 0.0, 0.0), verts=10))
+    metal.append(add_box("NozzleTriggerGuard", (0.45, -0.05, 1.03), (0.04, 0.10, 0.09), m_mt, CHROME, root, rot=(0.35, 0.0, 0.0)))
+    metal.append(add_box("SideBumperL", (-0.375, 0.0, 0.56), (0.055, 0.44, 0.06), m_mt, CHROME, root, bevel=0.01))
     metal.append(add_cyl("HoseFerrule", (0.41, 0.02, 1.25), 0.042, 0.08, m_mt, CHROME, root, rot=(0.0, 0.4, 0.0), verts=12))
     # Red outer rim ring around retro circular topper globe
     metal.append(add_torus("GlobeRim", (0.0, 0.0, 2.13), 0.20, 0.036, m_mt, RED, root, rot=(math.pi / 2, 0.0, 0.0), maj_segs=14, min_segs=4))
@@ -818,6 +820,7 @@ def build_mailbox(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     metal.append(add_box("DoorHinge", (0.0, -0.382, 1.035), (0.22, 0.03, 0.026), m_mt, STEEL, root, bevel=0.004))
     metal.append(add_cyl("FlagPivot", (0.172, -0.10, 1.17), 0.022, 0.032, m_mt, STEEL, root, rot=(0.0, math.pi / 2, 0.0), verts=10))
     metal.append(add_box("MountStrap", (0.0, -0.06, 1.035), (0.33, 0.08, 0.03), m_mt, STEEL, root, bevel=0.004))
+    metal.append(add_box("PostCollar", (0.0, 0.12, 0.13), (0.17, 0.17, 0.045), m_mt, STEEL, root, bevel=0.006))
 
     join_objects_into(matte, "PropMailbox_Matte", root)
     join_objects_into(metal, "PropMailbox_Metal", root)
@@ -918,6 +921,9 @@ def build_barn(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
             roof.append(add_box(f"RibLow_{sx_sgn}_{ry}", (sx_sgn * 3.52, ry, 5.71), (3.00, 0.14, 0.08), m_mt, ROOF_TRIM, root, rot=(0.0, sx_sgn * lower_ang, 0.0)))
             roof.append(add_box(f"RibTop_{sx_sgn}_{ry}", (sx_sgn * 1.34, ry, 7.62), (2.96, 0.14, 0.08), m_mt, ROOF_TRIM, root, rot=(0.0, sx_sgn * upper_ang, 0.0)))
 
+    # Hayloft pulley beam projecting forward (-Y)
+    timber.append(add_box("PulleyBeamF", (0.0, -5.58, 7.22), (0.28, 1.05, 0.24), m_vc, WHITE, root, bevel=0.02))
+    roof.append(add_cyl("PulleyWheelF", (0.0, -5.92, 6.96), 0.18, 0.09, m_mt, ROOF_TRIM, root, rot=(0.0, math.pi / 2, 0.0), verts=12))
     # Cupola vent centered on ridge
     timber.append(add_box("CupolaBase", (0.0, 0.0, 8.62), (1.72, 1.72, 1.00), m_vc, WHITE, root, bevel=0.02))
     timber.append(add_box("CupolaLouverX", (0.0, 0.0, 8.70), (1.80, 1.05, 0.56), m_vc, WOOD_DARK, root))
@@ -963,8 +969,9 @@ def build_silo(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     metal.append(add_cyl("SiloVent", (0.0, 0.0, 12.44), 0.34, 0.34, m_mt, STEEL, root, verts=10))
     metal.append(add_cone("SiloVentCap", (0.0, 0.0, 12.70), 0.44, 0.08, 0.24, m_mt, GALV_DARK, root, verts=10))
 
-    # Exterior unloading chute + side ladder on -Y (+Z glTF) face
+    # Exterior unloading chute + lower hopper lip (tucked behind ladder rails at Y=-2.42)
     metal.append(add_box("SiloChute", (0.0, -2.06, 5.20), (0.86, 0.62, 8.60), m_mt, GALV_DARK, root, bevel=0.04))
+    metal.append(add_box("SiloHopperLip", (0.0, -2.24, 0.78), (0.94, 0.26, 0.28), m_mt, STEEL, root, rot=(0.24, 0.0, 0.0), bevel=0.02))
     # Ladder rails + rungs + safety hoops
     for sx in (-0.24, 0.24):
         metal.append(add_box(f"LadderRail_{sx}", (sx, -2.42, 5.25), (0.055, 0.055, 9.60), m_mt, STEEL, root))
@@ -991,8 +998,11 @@ def build_streetlamp(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     STEEL_TRIM = 0x3A4352
     WARM = 0xFFE6A3
 
-    # Heavy octagonal pedestal base anchored cleanly at (0,0,0)
+    # Heavy octagonal pedestal base + corner mounting gussets anchored cleanly at (0,0,0)
     metal.append(add_cyl("LampFoot", (0.0, 0.0, 0.08), 0.34, 0.16, m_mt, STEEL, root, verts=8, smooth=False))
+    for i in range(4):
+        ga = i * (math.pi * 0.5)
+        metal.append(add_box(f"LampGusset_{i}", (math.cos(ga) * 0.24, math.sin(ga) * 0.24, 0.22), (0.14, 0.05, 0.24), m_mt, STEEL_TRIM, root, rot=(0.0, 0.0, ga)))
     metal.append(add_cyl("LampPedestal", (0.0, 0.0, 0.54), 0.22, 0.80, m_mt, STEEL, root, verts=8, smooth=False))
     metal.append(add_cyl("LampCollar", (0.0, 0.0, 0.98), 0.20, 0.12, m_mt, STEEL_TRIM, root, verts=12))
     # Tapered vertical shaft
@@ -1255,11 +1265,15 @@ def build_gas_canopy(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     roof.append(add_box("FasciaRedTop", (0.0, 0.0, 5.10), (16.00, 10.00, 0.20), m_cap, None, root, bevel=0.03, uv_rect=UV_RED))
     roof.append(add_box("FasciaRedBot", (0.0, 0.0, 4.38), (16.00, 10.00, 0.16), m_cap, None, root, bevel=0.025, uv_rect=UV_RED))
     roof.append(add_box("FasciaYellow", (0.0, 0.0, 4.50), (15.96, 9.96, 0.08), m_cap, None, root, bevel=0.01, uv_rect=UV_YELLOW))
-    # Exposed dark-steel underside truss beams framing the pillars & ceiling bays
+    # Exposed dark-steel underside truss beams + diagonal corner knee braces
     for ty in (-3.5, 0.0, 3.5):
         roof.append(add_box(f"BeamX_{ty}", (0.0, ty, 4.34), (14.40, 0.28, 0.18), m_cap, None, root, bevel=0.015, uv_rect=UV_STEEL))
     for tx in (-6.5, -2.2, 2.2, 6.5):
         roof.append(add_box(f"BeamY_{tx}", (tx, 0.0, 4.34), (0.28, 8.20, 0.18), m_cap, None, root, bevel=0.015, uv_rect=UV_STEEL))
+    for sx in (-6.5, 6.5):
+        sgn_x = -1.0 if sx > 0 else 1.0
+        for sy in (-3.5, 3.5):
+            roof.append(add_box(f"KneeBrace_{sx}_{sy}", (sx + sgn_x * 0.58, sy, 3.88), (0.16, 0.20, 1.12), m_cap, None, root, rot=(0.0, sgn_x * 0.72, 0.0), bevel=0.01, uv_rect=UV_STEEL))
 
     # Crisp 'OPE! & GO' fascia banner signs on BOTH long faces (-Y front & +Y back) + side faces
     roof.append(
@@ -1407,6 +1421,7 @@ def render_contact_sheet_and_closeups() -> None:
         sc = 2.95 / max(dim, 0.1)
         r.scale = (sc, sc, sc)
         # Rotate slightly 3/4 toward front camera (-Y)
+        r.rotation_mode = "XYZ"
         r.rotation_euler = (0.0, 0.0, -0.45)
         r.location = (cx, cy, 0.0)
         add_box(f"Ped_{pname}", (cx, cy, -0.02), (3.8, 3.8, 0.04), mat_ped, 0x3A414E)
@@ -1441,6 +1456,7 @@ def render_contact_sheet_and_closeups() -> None:
         r = props[name]
         r.location = loc
         r.scale = (1.0, 1.0, 1.0)
+        r.rotation_mode = "XYZ"
         r.rotation_euler = (0.0, 0.0, rot_z)
         r.hide_render = False
         for c in r.children_recursive:

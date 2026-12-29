@@ -41,12 +41,13 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 - **Pit Viper GLB Damage Parity (`#28`, `P1-3`):** Split L/R headlights, centered `FrontBumperPivot` (zero ground clip at full droop), `StackRightPivot`, replay state preservation, and binary GLB contract test (`<= 38` intact visible draw calls).
 - **Portable QA Scripts (`#29`, `P2-1`):** `scripts/qa_ultra_blackout.mjs` and `scripts/qa_replay_gif.mjs` (validating all 3 rigs across macOS/Linux/CI via `playwright-core` / `CHROMIUM_PATH`, cropped playfield luminance, HTTP/console/WebGL checks, and `os.tmpdir()` scratch handling).
 - **Expanded Collision-Reactive Audio (`#30`, `P2-6`):** Per-Job-Form musical texture accents (`logging`, `dozer`, `tanker`, `broadcast`), `onComboMilestone` (`x5`/`x8`/`x10`) stingers, and `onChopperSwat` LPF/pitch flourish across pure `MusicReactor.ts` and Web Audio `SfxEngine.ts`.
-- **Upgraded THE_PACK Chopper GLB & Flavor Copy:** Sculpted Blender 5.3.1 `the_pack_chopper.glb` (`<= 34` intact visible draw calls) replacing procedural fallback asynchronously, semi-transparent tinted biker visor revealing `GlowingEyePupil` in HOG CAM, and full `VariantFlavor.ts` horn, busted, and 360/720 stunt headline wiring.
+- **Upgraded THE_PACK Chopper GLB & Flavor Copy (`#31`):** Sculpted Blender 5.3.1 `the_pack_chopper.glb` (`<= 34` intact visible draw calls) replacing procedural fallback asynchronously, semi-transparent tinted biker visor revealing `GlowingEyePupil` in HOG CAM, and full `VariantFlavor.ts` horn, busted, and 360/720 stunt headline wiring.
+- **World Prop, Civilian & SWAT Van Refinement (`P2-5`):** Added tactical armor trim, downward windshield sun visor, rear grab rails with brackets, amber hazard stripe, glazing/chrome contrast, pickup bed-mounted roll bar, hatchback roof rails with feet, sedan beltline/trunk molding and twin exhausts, and architectural prop accents across `swat_van.glb`, `civilian_cars.glb`, and `world_props.glb`, plus strict binary GLB contract checks in `tests/worldModelsGlb.test.ts`.
 - **Collision-Reactive Audio Baseline (`MusicReactor.ts`):** Cassette pitch-skip dips, demolition LPF beat-drops, ascending E-minor pentatonic streaks, airborne HPF shimmer, low-health tape flutter, and chaos overdrive/cowbell.
 
 ## Priority P0 / P1 Status
 
-`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, `P2-1`, `P2-6`, and `P2-7` are shipped on `main`. Remaining open work is tracked under Priority P2 below.
+`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, `P2-1`, `P2-5`, `P2-6`, and `P2-7` are shipped on `main`. Remaining open work is tracked under Priority P2 below.
 
 ## Priority P2: Architecture, World & Audio
 
@@ -76,11 +77,3 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 **Target files:** `src/render/ColorGradePass.ts`, `src/render/SceneRenderer.ts`, `src/render/ParticleSystem.ts`, `src/ui/HudOverlay.ts`.
 
 **Scope:** Prototype coastal rainstorm, harbor fogbank, or neon nightfall shifts plus optional extra broadcast shader modes. Keep heavy effects gated to `ultra` with clean `classic` fallback and zero blackout/NaN regressions.
-
-### `P2-5`: World Prop, Civilian & Police Model Refinement Pass
-
-**Goal:** Elevate silhouette detail, glass/chrome separation, and material merging across non-hero assets.
-
-**Target files:** `blender/build_civilian_cars.py`, `blender/build_swat_van.py`, `blender/build_world_props.py`, matching `.glb` exports in `public/assets/models/`.
-
-**Scope:** Refine bevels, glazing, trim, and texture contrast while keeping `peakDrawCalls < 520` and verifying re-imported lookdev frames cleanly.
