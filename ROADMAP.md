@@ -30,160 +30,34 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 - **Wave 2 (`#11`):** Granular 6-wheel + cab damage (`TruckDamageModel.ts`), 0.85s pit-stop repair bays, and 4 activity-driven Job Forms (`TIMBER HAULER`, `ROAD RAGER`, `FUEL RUNNER`, `CH.04 PIRATE` in `JobFormManager.ts` + `public/assets/models/truck_kits.glb`) with `RollingLogPool.ts`.
 - **Wave 3 (`#12`):** Midair collisions (`MidairCollisionSystem.ts`), breakable utility poles, signs, and domino chains (`BreakableDebrisPool.ts`, `PropPhysicsPool.ts`), low-swoop `NewsChopper.ts` swat, and `CH.04 EVIDENCE TAPE` looping highlight GIF exporter (`HighlightRecorder.ts`, `HighlightGifExporter.ts`).
 - **Code Health & Restart Pass (`#13`):** Extracted `src/game/SetpieceController.ts` and `src/game/DebugBridge.ts` from `src/main.ts`; fixed second-play restart cleanup (`ParticleSystem.clear()` plus zero-allocation particle tick, `CivilianTraffic.reset()`, `BystanderCrowd.reset()`, and `frameSamples` / `perfTier` reset inside `startNewRun()`); added procedural Pit Viper damage hooks (`HeadlightIntactL/R`, `HeadlightBrokenL/R`, `FrontBumperPivot`, `StackRightPivot` in `PitViperTruckModel.ts`); lowered `LOGGING_UNLOCK_TREES` to `3` with a `RIG KITS / 3 TREES: TIMBER` HUD hint.
+- **Wave 4 Render Polish & GIF Craft (`#15`, `P0-1`):** IGN anti-banding dithering, opposite-horizon belt of Venus sky glow, local streetlamp blackout flicker on snapped poles, upgraded rooftop shear debris, sharper ticker transitions, and Bayer-dithered peak-zoom replay GIFs.
+- **Restart Smoothness & Soak (`#16`, `P0-2`):** Zero-churn async chunked GIF encoding with cancellation, hot-loop allocation cleanup, hardened Web Share/download states, and `scripts/qa_restart_soak.mjs`.
+- **Timber Boss & Tier-2 Job Forms (`#17`, `#21`, `#23`, `P1-1`):** 20-tree Timber Boss red/black flannel cab wrap, articulated tandem logging trailer with `TrailerHitchPhysics.ts`, breakaway tumble animation, shatter hero GIF camera, and Tier-2 evolutions for all 4 Job Forms.
+- **Apology Shockwave & Deeper Ultra Lookdev (`#18`, `#20`, `P1-2`):** Fixed police knockback/cooldown FX, sonic-boom ring shaders, richer Ultra PBR materials, and reflector stability.
+- **Starting Menu Render Styles (`#22`):** All 7 live broadcast render styles selectable on the title screen.
+- **Police GLB Fleet & Overdrive Heat Curve (`#24`, `#25`):** Headless Blender 5.3.1 `state_interceptor.glb` and `heavy_enforcer.glb`, score-scaled overdrive escalation tiers past `$250k`, PIT yaw kicks, Enforcer roadblocks, no passive 5-star HP drain, and `bustedDetail`.
+- **Leaderboard PB Upsert & Freshness (`#26`, `P2-7`):** Shared Web-standard validator (`server/leaderboardValidation.ts`), atomic single-slot `player_id_hash` PB upsert across D1 and Node stores, rate-limit/body hardening, non-PII `maxPlausibleScore` rejection logs, and `#rcpt-update-notice` reload banner. Deployed live to `sorry.fwdbias.xyz` after applying `worker/migrations/0002_player_id_hash.sql`.
+- **THE_PACK Flame Skeleton Chopper (`#27`):** Selectable 3rd playable rig (`ThePackChopperModel.ts`, `ChopperMechanic.ts`, `VariantFlavor.ts`), wheelie pitch and Grass Clibbins wobble, V-twin engine cadence with continuous phase LFO, `motorcycle_rev` SFX, HOG CAM framing, and busted subtitle wiring.
+- **Pit Viper GLB Damage Parity (`#28`, `P1-3`):** Split L/R headlights, centered `FrontBumperPivot` (zero ground clip at full droop), `StackRightPivot`, replay state preservation, and binary GLB contract test (`<= 38` intact visible draw calls).
+- **Portable QA Scripts (`P2-1`, pending merge):** `scripts/qa_ultra_blackout.mjs` and `scripts/qa_replay_gif.mjs` (validating all 3 rigs across macOS/Linux/CI via `playwright-core` / `CHROMIUM_PATH`, cropped playfield luminance, HTTP/console/WebGL checks, and `os.tmpdir()` scratch handling).
 - **Collision-Reactive Audio (`MusicReactor.ts`):** Already implements cassette pitch-skip dips, demolition LPF beat-drops, ascending E-minor pentatonic streaks, airborne HPF shimmer, low-health tape flutter, and chaos overdrive/cowbell. Build on top of it (`P2-6`) rather than rebuilding it.
 
-## Priority P0: Finish Immediately
+## Priority P0 / P1 Status
 
-### `P0-1`: Wave 4 Render Polish, Local Streetlamp Blackouts & Highlight GIF Craft
+`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, and `P2-7` are shipped on `main`; `P2-1` lands with this PR. Remaining open work is tracked under Priority P2 below.
 
-**Goal:** Smooth out sky and color-grade banding, add reactive streetlamp blackouts when wooden utility poles snap, upgrade rooftop shear debris, sharpen ticker headline swaps, and eliminate sunset banding in exported replay GIFs.
+*(Optional future modeling upgrade: sculpt a Blender 5.3.1 GLB replacement for procedural `ThePackChopperModel.ts`, wire the remaining `VariantFlavor.ts` horn/busted/stunt labels, and make the chopper visor transparent so `GlowingEyePupil` shows through.)*
 
-**Target files:**
-- `src/render/ColorGradePass.ts`
-- `src/render/SceneRenderer.ts`
-- `src/render/DuskLightPools.ts`
-- `src/ui/NewsTicker.ts`
-- `src/core/HighlightRecorder.ts`
-- `src/render/HighlightGifExporter.ts`
-- `src/main.ts`
-- `tests/highlightRecorder.test.ts`
-- `tests/duskLightPools.test.ts`
-
-**Scope:**
-- `ColorGradePass.ts`: Add interleaved gradient noise (IGN) anti-banding dithering (`~1.35/255`) and a smoother twilight highlight roll-off for both `classic` and `ultra`.
-- `SceneRenderer.ts`: Add an opposite-horizon twilight lavender-rose glow band (belt of Venus) plus sky dome anti-banding dither directly in the sky shader (`0` extra draw calls).
-- `DuskLightPools.ts` + `src/main.ts`: Switch `lampMat` base color from `COLOR_SODIUM_AMBER` to white (`0xffffff`) with per-instance `COLOR_SODIUM_AMBER`, and add `triggerLocalBlackout(origin, radiusM = 34, durationSec = 3.8)` to flicker nearby streetlamps between arc-blue, off, and dimmed amber (`0` extra draw calls). Reset blackout timers and instance colors inside `reset()`. Call it from `handleUtilityPoleSnap` in `src/main.ts` alongside an electric-blue spark arc burst.
-- `src/main.ts`: On `ROOFTOP SHEAR!!` impacts, emit two distinct hardware debris bursts (galvanized HVAC box palette + brushed dish/copper/warning vent palette) plus spark streaks.
-- `NewsTicker.ts`: Raise `@keyframes newsHeadlinePop` starting opacity from `0.2` to `~0.78` so ticker text stays sharp during headline transitions.
-- `HighlightRecorder.ts` + `HighlightGifExporter.ts`: Add optional `impactFlash` to `HighlightKeyframe` / `sample(...)` and `peakIdx` (highest `eventScore` frame index) to `HighlightClip`. In `HighlightGifExporter.ts`, apply 4x4 ordered Bayer dithering right before `gifenc` `quantize(..., 128)` to eliminate concentric orange sky bands, add a subtle peak-frame dolly-in zoom plus slight Dutch tilt around `peakIdx`, and stamp a warm radial impact-flash glow driven by `impactFlash`. Keep `scissorTest`, `viewport`, and `clearAlpha` save/restore intact in `finally`.
-
-**Acceptance & QA:**
-- Full static checks and Vitest suite pass (including tests for `impactFlash`/`peakIdx` and `triggerLocalBlackout`).
-- `scripts/qa_perf_audit.mjs` passes with `peakDrawCalls < 520` and `maxFacecam <= 42`.
-- `scripts/qa_e2e_screenshots.mjs` passes all 3 viewports; visually verify smooth sky gradients and confirm the `RIG KITS / 3 TREES: TIMBER` badge renders cleanly with zero HUD overlap.
-- Visually inspect extracted GIF frames for both `skull` and `pit-viper` rigs (no black frames, smooth dithered sky, readable `CH.04 REPLAY` stamp, visible peak dolly-in and flash).
-
-### `P0-2`: Restart Smoothness, Zero-Churn GIF Encoding & Multi-Run Soak Test
-
-**Goal:** Eliminate the remaining `+14 MB/run` JS heap growth and ~`580ms` post-busted main-thread stall from synchronous highlight GIF encoding, tighten hot-loop allocations, and lock in a repeatable 3-run restart soak test.
-
-**Target files:**
-- `src/render/HighlightGifExporter.ts`
-- `src/main.ts`
-- `src/ui/LeaderboardModal.ts`
-- `scripts/qa_restart_soak.mjs` (new)
-
-**Scope:**
-- Reuse a single pre-allocated RGBA `Uint8ClampedArray` / `ImageData` scratch buffer in `HighlightGifExporter.ts` instead of calling `ctx.getImageData()` 28 times per run.
-- Move `gifenc` quantization and frame writes into an async chunked loop (yielding between small frame batches) gated by run generation cancellation so clicking `PLAY AGAIN` early cancels cleanly without leaking buffers or stalling Play 2.
-- Audit hot per-frame loops in `src/main.ts`, `src/entities/PoliceDirector.ts`, and `src/entities/CivilianTraffic.ts` for avoidable per-frame `THREE.Vector3`, array, or object allocations.
-- Harden `shareOrSaveHighlightGif` (`HighlightGifExporter.ts`) and `CH.04 EVIDENCE TAPE` UI states (`LeaderboardModal.ts`) for desktop downloads and mobile Web Share API with clean fallback messaging.
-- Add a repo-portable `scripts/qa_restart_soak.mjs` that plays 3 full consecutive runs (including `BUSTED`, GIF export, and `PLAY AGAIN`) and asserts flat draw calls (`delta <= 2`), flat GPU geometry/texture counts, bounded JS heap growth, and `perfTier === 'high'` across all 3 runs.
-
-**Acceptance & QA:**
-- `scripts/qa_restart_soak.mjs` runs cleanly against `pnpm start` with no hardcoded machine paths and confirms materially reduced per-run heap delta and zero lingering frame-time spikes on Play 2/3.
-- Early restart mid-encode cancels cleanly with zero console errors and accurate `modal.clearReplay()` state.
-
-## Priority P1: Major Features & Lookdev
-
-### `P1-1`: 20-Tree "Timber Boss" Upgrade (Flannel Wrap + Articulated Logging Trailer) & Tier-2 Job Form Evolutions
-
-**Goal:** Reward deep commitment to each Job Form playstyle with dramatic Tier-2 visual and mechanical evolutions, headlined by the 20-tree **Timber Boss** upgrade featuring a flannel rig wrap and a functional articulated logging trailer on Small Earth.
-
-**Target files:**
-- `src/core/JobFormManager.ts`
-- `src/world/TrailerHitchPhysics.ts` (new, pure headless)
-- `src/entities/LoggingTrailer.ts` (new)
-- `src/entities/SorryTruck.ts`
-- `src/entities/RollingLogPool.ts`
-- `src/entities/PoliceDirector.ts`
-- `src/core/HighlightRecorder.ts`
-- `src/ui/HudOverlay.ts`
-- `blender/build_truck_kits.py`
-- `public/assets/models/truck_kits.glb`
-- `tests/jobFormManager.test.ts`
-- `tests/trailerHitchPhysics.test.ts` (new)
-
-**Scope:**
-- **Timber Boss (`20` trees felled):**
-  - Apply a bold red/black PNW lumberjack flannel wrap/livery onto the truck cab, hood, and kit (via procedural canvas texture or material swap, staying within Layer 1 Cab Cam `<= 42` draw calls).
-  - Hitch a functional tandem-axle articulated logging trailer stacked with heavy timber behind the rig.
-  - Implement `TrailerHitchPhysics.ts` as a pure, headless-safe spherical tangent-plane hitch solver anchored to the truck's rear hitch point on Small Earth (`R = 110m`) with damped jackknife angle clamping (no NaN, divergence, or pole-flip).
-  - Drifting swings the trailer tail wide: sweeping the trailer into chasing cruisers wrecks them for a `TRAILER WHIP!!` bonus and sheds extra heavy rolling logs into `RollingLogPool.ts`.
-  - Reset cleanly on `startNewRun()`, detach/hide when another form is active, and record trailer pose inside `HighlightRecorder` replay keyframes.
-- **Tier-2 escalations for all other Job Forms (with compact HUD progress counters such as `TIMBER 12/20: FLANNEL RIG`):**
-  - `ROAD RAGER` Tier 2 (target `6` buildings smashed): twin-blade mega plow + reinforced roll cage, stronger chain-demolition impulse, and heavier building-impact armor.
-  - `FUEL RUNNER` Tier 2 (target `2` canopies or `10` gas pump blasts): dual chrome tanks + blue afterburner plumes, wider chain-ignition shockwaves.
-  - `CH.04 PIRATE` Tier 2 (target chopper swatted or `5` stars + `8` cop wrecks): dual dish array + rooftop strobe beacon, extended combo window, and higher ratings multiplier.
-
-**Acceptance & QA:**
-- Unit tests cover all Tier-2 unlock transitions in `JobFormManager.ts` plus hitch convergence, drift swing, jackknife clamping, and Small Earth stability in `TrailerHitchPhysics.ts`.
-- `peakDrawCalls < 520` and `maxFacecam <= 42` with the flannel rig and trailer attached.
-- Visual screenshots on all 3 viewports show readable flannel livery, grounded tandem trailer wheels following road curvature, drift whip action, and clean HUD progression copy.
-
-### `P1-2`: Deeper Ultra Lookdev Pass
-
-**Goal:** Make `ULTRA` look unmistakably next-tier above `CLASSIC` while staying smooth and NaN-safe on Apple Metal/ANGLE.
-
-**Target files:**
-- `src/render/SceneRenderer.ts`
-- `src/render/ColorGradePass.ts`
-- `src/render/DuskLightPools.ts`
-- `src/world/PlanetBuilder.ts`
-- `src/world/RoadNetwork.ts`
-- `src/world/BuildingArchitect.ts`
-
-**Scope:**
-- Enrich wet-asphalt, concrete, and timber roughness/micro-detail maps (scoped to `ultra` startup work so `classic` stays fast).
-- Strengthen sunset rim lighting, grounded contact contrast, and atmospheric fog depth cues.
-- Honor `refreshShadowMap` and `allowReflectRender` under adaptive `perfTier`, and avoid multisampled `HalfFloatType` `EffectComposer` render targets on macOS/Metal.
-
-**Acceptance & QA:**
-- Side-by-side `classic` vs `ultra` desktop and mobile screenshots show clear visual separation with zero clipping or blackout regressions.
-- `scripts/qa_perf_audit.mjs` stays within budget (`peakDrawCalls < 520`, healthy FPS).
-
-### `P1-3`: Pit Viper GLB Damage Parity
-
-**Goal:** Bring `public/assets/models/pit_viper_truck.glb` into full structural parity with `sorry_truck.glb` and the procedural `PitViperTruckModel.ts` fallback so every granular damage effect works on the GLB mesh.
-
-**Target files:**
-- `blender/build_pit_viper_truck.py`
-- `public/assets/models/pit_viper_truck.glb`
-- `tests/pitViperTruck.test.ts`
-
-**Scope:**
-- Split headlights into `HeadlightIntactL`, `HeadlightIntactR`, `HeadlightBrokenL`, and `HeadlightBrokenR` (replacing merged `HeadlightsIntact_Lens` / `HeadlightsBroken_Glass`).
-- Parent front bumper geometry (including neon bumper sign and bezels) under `FrontBumperPivot`.
-- Parent right exhaust stack geometry (including `StackTipR`) under `StackRightPivot`.
-- Re-export `public/assets/models/pit_viper_truck.glb` with `blender --background --python blender/build_pit_viper_truck.py` (see `blender/README.md`).
-
-**Acceptance & QA:**
-- `tests/pitViperTruck.test.ts` stays green with visible intact draw calls `<= 38`.
-- Visually verify broken single headlight, crooked bumper, and bent right exhaust stack on the live Pit Viper GLB rig.
-
-## Priority P2: QA Automation, Architecture, World & Audio
-
-### `P2-1`: Repo-Portable Playwright QA Scripts
-
-**Goal:** Move ad-hoc regression scripts into `scripts/` so any agent or contributor can run them portably with zero machine-specific paths.
-
-**Target files:**
-- `scripts/qa_ultra_blackout.mjs` (new)
-- `scripts/qa_replay_gif.mjs` (new)
-
-**Scope:**
-- `qa_ultra_blackout.mjs`: Boot both `skull` and `pit-viper` in Ultra via `QA_URL`, drive high-speed impacts, and assert `blackFrames === 0`, zero JS/WebGL errors, and healthy FPS.
-- `qa_replay_gif.mjs`: Trigger highlight excitement and `BUSTED` on both rigs, assert valid `GIF89a` output bytes, extract frames if `ffmpeg` is available, and verify non-black frames.
-- Resolve Chromium portably through `playwright-core` (no hardcoded user paths) and write temporary outputs to an OS temp or gitignored directory (never `docs/qa/*.png`).
+## Priority P2: Architecture, World & Audio
 
 ### `P2-2`: Targeted Monolith Splits
 
 **Goal:** Split the three highest-churn large files into focused, testable modules with zero gameplay behavior change.
 
 **Target files:**
-- `src/main.ts` (~1,944 lines): Extract collision/damage orchestration (`src/game/CollisionDirector.ts`) and run-lifecycle/HUD sync (`src/game/RunController.ts`), targeting `< 1,000` lines in `src/main.ts`.
+- `src/main.ts` (~2,392 lines): Extract collision/damage orchestration (`src/game/CollisionDirector.ts`) and run-lifecycle/HUD sync (`src/game/RunController.ts`), targeting `< 1,000` lines in `src/main.ts`.
 - `src/world/DistrictSpawner.ts` (~2,634 lines): Split landmark mesh factories and district placement rules into `src/world/districts/`, keeping `tests/roadClearance.test.ts` green.
-- `src/world/BuildingArchitect.ts` (~2,120 lines): Separate procedural facade/material builders from runtime damage and collapse simulation.
+- `src/world/BuildingArchitect.ts` (~2,198 lines): Separate procedural facade/material builders from runtime damage and collapse simulation.
 
 **Acceptance & QA:** Complete as separate behavior-preserving PRs (one file per PR). Static checks, full Vitest suite, `qa_perf_audit.mjs`, and `qa_e2e_screenshots.mjs` all pass unchanged.
 
@@ -218,13 +92,3 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 **Target files:** `src/audio/MusicReactor.ts`, `src/audio/SfxEngine.ts`, `src/audio/AudioEngine.ts`, `tests/musicReactor.test.ts`.
 
 **Scope:** Add subtle per-Job-Form texture accents (for example twangy slide accents for `TIMBER HAULER`, heavy distorted bass chug for `ROAD RAGER`, broadcast siren synth lead for `CH.04 PIRATE`) plus multi-hit combo and chopper-swat musical stingers. Keep `MusicReactor.ts` pure, headless-safe, and allocation-free.
-
-### `P2-7`: Leaderboard & Stale-Client Freshness Hardening
-
-**Goal:** Prevent stale open browser tabs from showing outdated submission errors and improve production rejection diagnostics with zero PII.
-
-**Target files:** `src/ui/LeaderboardModal.ts`, `src/core/BuildVersion.ts`, `worker/index.ts`, `server/app.ts`, `tests/leaderboardApi.test.ts`.
-
-**Scope:**
-- When `VersionWatcher.isUpdateAvailable()` is true on the `BUSTED` receipt, display an in-theme update notice with a one-click reload button.
-- Add a structured, no-PII console log in both `worker/index.ts` and `server/app.ts` whenever `implausible_score` rejects a submission (`{ event: 'leaderboard_rejected', reason: 'implausible_score', apologiesOwed, survivalSec, maxPlausibleScore }`). Never log player IPs or names. Keep validation rules in `worker/index.ts` and `server/app.ts` strictly in sync.
