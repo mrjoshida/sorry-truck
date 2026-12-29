@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { isValidGraphicsQuality } from '../src/core/GraphicsQuality';
@@ -80,5 +82,104 @@ describe('PitViperTruckModel & TruckVariant contract', () => {
     expect(wheelNodes.length).toBeGreaterThanOrEqual(6);
     expect(materialNames.has('SunglassesLens')).toBe(true);
     expect(countVisibleDrawCalls(model)).toBeLessThanOrEqual(38);
+  });
+
+  it('pit_viper_truck.glb exposes granular damage pivots, split L/R headlights, and stays <= 38 intact draw calls', () => {
+    interface GltfJson {
+      meshes?: Array<{ name?: string; primitives?: Array<{ material?: number }> }>;
+      nodes?: Array<{ name?: string; mesh?: number; children?: number[] }>;
+      materials?: Array<{ name?: string }>;
+    }
+
+    const fullPath = resolve(process.cwd(), 'public/assets/models/pit_viper_truck.glb');
+    const buf = readFileSync(fullPath);
+    const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    expect(view.getUint32(0, true)).toBe(0x46546c67);
+    const chunkLen = view.getUint32(12, true);
+    expect(view.getUint32(16, true)).toBe(0x4e4f534a);
+    const gltf = JSON.parse(
+      new TextDecoder().decode(buf.subarray(20, 20 + chunkLen)),
+    ) as GltfJson;
+
+    const nodes = gltf.nodes ?? [];
+    const meshes = gltf.meshes ?? [];
+    const byName = new Map<string, number>();
+    nodes.forEach((n, idx) => {
+      if (n.name) byName.set(n.name, idx);
+    });
+
+    for (const required of [
+      'JawPivot',
+      'SunglassesRoot',
+      'DamageStage1',
+      'DamageStage2',
+      'TireFL',
+      'TireFR',
+      'RimFL',
+      'RimFR',
+      'WheelPivotFL',
+      'WheelPivotFR',
+      'HeadlightIntactL',
+      'HeadlightIntactR',
+      'HeadlightBrokenL',
+      'HeadlightBrokenR',
+      'FrontBumperPivot',
+      'StackRightPivot',
+      'StackTipL',
+      'StackTipR',
+    ]) {
+      expect(byName.has(required), `missing GLB node ${required}`).toBe(true);
+    }
+
+    const isDescendant = (ancestorName: string, childName: string): boolean => {
+      const ancIdx = byName.get(ancestorName);
+      const targetIdx = byName.get(childName);
+      if (ancIdx === undefined || targetIdx === undefined) return false;
+      const stack = [...(nodes[ancIdx].children ?? [])];
+      while (stack.length > 0) {
+        const cur = stack.pop()!;
+        if (cur === targetIdx) return true;
+        const kids = nodes[cur]?.children;
+        if (kids) stack.push(...kids);
+      }
+      return false;
+    };
+
+    expect(isDescendant('FrontBumperPivot', 'HeadlightIntactL')).toBe(true);
+    expect(isDescendant('FrontBumperPivot', 'HeadlightIntactR')).toBe(true);
+    expect(isDescendant('FrontBumperPivot', 'HeadlightBrokenL')).toBe(true);
+    expect(isDescendant('FrontBumperPivot', 'HeadlightBrokenR')).toBe(true);
+    expect(isDescendant('FrontBumperPivot', 'FrontBumper_AeroChrome')).toBe(true);
+    expect(isDescendant('FrontBumperPivot', 'FrontBumper_NeonBumperSign')).toBe(true);
+    expect(isDescendant('StackRightPivot', 'StackR_AeroChrome')).toBe(true);
+    expect(isDescendant('StackRightPivot', 'StackTipR')).toBe(true);
+
+    const matNames = new Set((gltf.materials ?? []).map((m) => m.name).filter(Boolean));
+    expect(matNames.has('SunglassesLens')).toBe(true);
+    expect(matNames.has('Headlight')).toBe(true);
+
+    // Count visible intact draw calls (skip hidden damage stages & broken headlights)
+    const hiddenNames = new Set([
+      'DamageStage1',
+      'DamageStage2',
+      'HeadlightBrokenL',
+      'HeadlightBrokenR',
+    ]);
+    const hiddenIdx = new Set<number>();
+    const markHidden = (idx: number) => {
+      hiddenIdx.add(idx);
+      for (const child of nodes[idx]?.children ?? []) markHidden(child);
+    };
+    for (const h of hiddenNames) {
+      const idx = byName.get(h);
+      if (idx !== undefined) markHidden(idx);
+    }
+    let intactDrawCalls = 0;
+    nodes.forEach((n, idx) => {
+      if (hiddenIdx.has(idx) || n.mesh === undefined) return;
+      const prims = meshes[n.mesh]?.primitives?.length ?? 0;
+      intactDrawCalls += Math.max(1, prims);
+    });
+    expect(intactDrawCalls).toBeLessThanOrEqual(38);
   });
 });

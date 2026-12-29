@@ -17,7 +17,7 @@ Scripts export directly to `public/assets/models/` using repository-relative pat
 | Script | Output GLB (`public/assets/models/`) | Notes |
 | --- | --- | --- |
 | `blender/build_sorry_truck.py` | `sorry_truck.glb`, `police_suv.glb` | Builds the hero Skull Rig (imports `blender/assets/skull_base_cc0.glb`) and the police SUV. |
-| `blender/build_pit_viper_truck.py` | `pit_viper_truck.glb` | Builds the Colani-style Pit Viper aero semi. See `P1-3` in `ROADMAP.md` for upcoming damage-node parity. |
+| `blender/build_pit_viper_truck.py` | `pit_viper_truck.glb` | Builds the Colani-style Pit Viper aero semi with full split L/R headlights, `FrontBumperPivot`, and `StackRightPivot` damage parity (`<= 38` intact draw calls). |
 | `blender/build_truck_kits.py` | `truck_kits.glb` | Builds modular mid-run Job Form attachment kits (`TIMBER HAULER`, `ROAD RAGER`, `FUEL RUNNER`, `CH.04 PIRATE`). |
 | `blender/build_bystanders.py` | `bystanders.glb` | Builds the 5 instanced PNW bystander archetypes. |
 | `blender/build_civilian_cars.py` | `civilian_cars.glb` | Builds civilian traffic archetypes (hatchback, pickup, sedan). |
@@ -40,7 +40,7 @@ Scripts export directly to `public/assets/models/` using repository-relative pat
   - `StackRightPivot`
   - `DamageStage1`, `DamageStage2`
 
-`pit_viper_truck.glb` currently merges headlights into `HeadlightsIntact_Lens` / `HeadlightsBroken_Glass`; aligning it with the per-side nodes and pivots above is tracked as `P1-3` in [ROADMAP.md](../ROADMAP.md).
+Both `sorry_truck.glb` and `pit_viper_truck.glb` expose the full per-side headlight and damage-pivot contract above (`<= 38` intact visible draw calls).
 
 ## Draw-Call & Coordinate Conventions
 
