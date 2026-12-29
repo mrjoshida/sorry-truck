@@ -39,12 +39,13 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 - **Leaderboard PB Upsert & Freshness (`#26`, `P2-7`):** Shared Web-standard validator (`server/leaderboardValidation.ts`), atomic single-slot `player_id_hash` PB upsert across D1 and Node stores, rate-limit/body hardening, non-PII `maxPlausibleScore` rejection logs, and `#rcpt-update-notice` reload banner. Deployed live to `sorry.fwdbias.xyz` after applying `worker/migrations/0002_player_id_hash.sql`.
 - **THE_PACK Flame Skeleton Chopper (`#27`):** Selectable 3rd playable rig (`ThePackChopperModel.ts`, `ChopperMechanic.ts`, `VariantFlavor.ts`), wheelie pitch and Grass Clibbins wobble, V-twin engine cadence with continuous phase LFO, `motorcycle_rev` SFX, HOG CAM framing, and busted subtitle wiring.
 - **Pit Viper GLB Damage Parity (`#28`, `P1-3`):** Split L/R headlights, centered `FrontBumperPivot` (zero ground clip at full droop), `StackRightPivot`, replay state preservation, and binary GLB contract test (`<= 38` intact visible draw calls).
-- **Portable QA Scripts (`P2-1`, pending merge):** `scripts/qa_ultra_blackout.mjs` and `scripts/qa_replay_gif.mjs` (validating all 3 rigs across macOS/Linux/CI via `playwright-core` / `CHROMIUM_PATH`, cropped playfield luminance, HTTP/console/WebGL checks, and `os.tmpdir()` scratch handling).
-- **Collision-Reactive Audio (`MusicReactor.ts`):** Already implements cassette pitch-skip dips, demolition LPF beat-drops, ascending E-minor pentatonic streaks, airborne HPF shimmer, low-health tape flutter, and chaos overdrive/cowbell. Build on top of it (`P2-6`) rather than rebuilding it.
+- **Portable QA Scripts (`#29`, `P2-1`):** `scripts/qa_ultra_blackout.mjs` and `scripts/qa_replay_gif.mjs` (validating all 3 rigs across macOS/Linux/CI via `playwright-core` / `CHROMIUM_PATH`, cropped playfield luminance, HTTP/console/WebGL checks, and `os.tmpdir()` scratch handling).
+- **Expanded Collision-Reactive Audio (`P2-6`, pending merge):** Per-Job-Form musical texture accents (`logging`, `dozer`, `tanker`, `broadcast`), `onComboMilestone` (`x5`/`x8`/`x10`) stingers, and `onChopperSwat` LPF/pitch flourish across pure `MusicReactor.ts` and Web Audio `SfxEngine.ts`.
+- **Collision-Reactive Audio Baseline (`MusicReactor.ts`):** Cassette pitch-skip dips, demolition LPF beat-drops, ascending E-minor pentatonic streaks, airborne HPF shimmer, low-health tape flutter, and chaos overdrive/cowbell.
 
 ## Priority P0 / P1 Status
 
-`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, and `P2-7` are shipped on `main`; `P2-1` lands with this PR. Remaining open work is tracked under Priority P2 below.
+`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, `P2-1`, and `P2-7` are shipped on `main`; `P2-6` lands with this PR. Remaining open work is tracked under Priority P2 below.
 
 *(Optional future modeling upgrade: sculpt a Blender 5.3.1 GLB replacement for procedural `ThePackChopperModel.ts`, wire the remaining `VariantFlavor.ts` horn/busted/stunt labels, and make the chopper visor transparent so `GlowingEyePupil` shows through.)*
 
@@ -84,11 +85,3 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 **Target files:** `blender/build_civilian_cars.py`, `blender/build_swat_van.py`, `blender/build_world_props.py`, matching `.glb` exports in `public/assets/models/`.
 
 **Scope:** Refine bevels, glazing, trim, and texture contrast while keeping `peakDrawCalls < 520` and verifying re-imported lookdev frames cleanly.
-
-### `P2-6`: Expanded Collision-Reactive Audio
-
-**Goal:** Build job-form identity and climax stingers on top of the existing `MusicReactor.ts`.
-
-**Target files:** `src/audio/MusicReactor.ts`, `src/audio/SfxEngine.ts`, `src/audio/AudioEngine.ts`, `tests/musicReactor.test.ts`.
-
-**Scope:** Add subtle per-Job-Form texture accents (for example twangy slide accents for `TIMBER HAULER`, heavy distorted bass chug for `ROAD RAGER`, broadcast siren synth lead for `CH.04 PIRATE`) plus multi-hit combo and chopper-swat musical stingers. Keep `MusicReactor.ts` pure, headless-safe, and allocation-free.
