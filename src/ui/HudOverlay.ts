@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { GameSnapshot } from '../core/GameState';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
+import { computePoliceHeat, type PoliceHeatTier } from '../core/PoliceEscalation';
 import type { MissionState } from '../core/MissionDirector';
 import type { ActivePowerupEntry } from '../core/PowerupManager';
 import type { JobFormDef, JobFormTier } from '../core/JobFormManager';
@@ -107,6 +108,7 @@ export class HudOverlay {
   private prevScore = -1;
   private prevSpeed = -1;
   private prevStars = -1;
+  private prevHeatTier: PoliceHeatTier = 0;
   private prevFlash = false;
   private prevCombo = -1;
   private prevHealthPct = -1;
@@ -624,7 +626,7 @@ export class HudOverlay {
     }
 
     let statusText = 'POLITE';
-    if (busted) statusText = 'BUSTED...';
+    if (busted) statusText = snap.bustedDetail ? `BUSTED: ${snap.bustedDetail}` : 'BUSTED...';
     else if (isWincing) statusText = 'WINCE!!';
     else if (jawOpen01 > 0.25) statusText = "I'M SORRRY!!";
     else if (snap.vocalTier === 't4') statusText = 'EXHAUSTED';
@@ -696,6 +698,13 @@ export class HudOverlay {
 
     // Class-toggle cached star elements only when wantedStars or strobe flips
     const flash = Math.sin(timeSec * 11) > 0;
+    const heatTier: PoliceHeatTier =
+      snap.wantedStars >= 5 ? computePoliceHeat(snap.apologiesOwed, snap.wantedStars).tier : 0;
+    if (heatTier !== this.prevHeatTier) {
+      this.starsEl.classList.toggle('overdrive', heatTier >= 1);
+      this.starsEl.classList.toggle('overdrive-max', heatTier >= 3);
+      this.prevHeatTier = heatTier;
+    }
     if (snap.wantedStars !== this.prevStars || flash !== this.prevFlash) {
       for (let i = 0; i < 5; i++) {
         const el = this.starEls[i];

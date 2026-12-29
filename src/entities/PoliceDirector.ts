@@ -3,6 +3,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { versionedAssetUrl } from '../core/BuildVersion';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
 import {
+  computePoliceHeat,
+  pickPoliceUnitType,
+  type PoliceHeatProfile,
+  type PoliceHeatTier,
+  type PoliceUnitType,
+} from '../core/PoliceEscalation';
+import {
   PLANET_RADIUS,
   greatCircleDistance,
   parallelTransportForward,
@@ -25,6 +32,7 @@ interface PoliceUnit {
   ramCooldown: number;
   trailerHitCooldown: number;
   nearMissCooldown: number;
+  unitType?: PoliceUnitType;
   isSwat: boolean;
   hp: number;
   destroyed: boolean;
@@ -65,6 +73,7 @@ export interface PoliceReplayPose {
   destroyed: boolean;
   wreckRoll: number;
   wreckPitch: number;
+  unitType: PoliceUnitType;
   isSwat: boolean;
   visible: boolean;
 }
@@ -83,6 +92,7 @@ export interface CruiserWreckEvent {
   label: string;
   dollars: number;
   cause: CruiserWreckCause;
+  unitType: PoliceUnitType;
   isSwat: boolean;
 }
 
@@ -90,6 +100,9 @@ export interface PoliceUpdateResult {
   nearbyWithin11m: number;
   damageToPlayer: number;
   shoveToPlayer: THREE.Vector3;
+  pitYawKickRad: number;
+  heatTier: PoliceHeatTier;
+  heatTierLabel: string;
   cruisersSmashed: Array<{ pos: THREE.Vector3; up: THREE.Vector3; label: string; dollars: number }>;
   cruisersDestroyed: CruiserWreckEvent[];
   nearMissCount: number;
@@ -97,7 +110,84 @@ export interface PoliceUpdateResult {
   spikeStripsCrushed: number;
 }
 
-const STAR_CAP = [0, 2, 4, 6, 8, 10];
+interface UnitSpecs {
+  hp: number;
+  maxSpd: number;
+  turnRate: number;
+  unitRadius: number;
+  hitRadius: number;
+  boxedWeight: number;
+  shockwaveKnockbackScale: number;
+  shockwaveStunScale: number;
+  ramDmgFast: number;
+  ramDmgSlow: number;
+}
+
+function getUnitType(u: PoliceUnit): PoliceUnitType {
+  return u.unitType ?? (u.isSwat ? 'swat' : 'cruiser');
+}
+
+function getUnitSpecs(
+  unitType: PoliceUnitType,
+  wantedStars: number,
+  heat: PoliceHeatProfile,
+): UnitSpecs {
+  if (unitType === 'enforcer') {
+    return {
+      hp: 280,
+      maxSpd: Math.min(36.0, 33.0 + heat.heat01 * 3.0),
+      turnRate: 1.85,
+      unitRadius: 2.45,
+      hitRadius: 4.7,
+      boxedWeight: 2,
+      shockwaveKnockbackScale: 0.45,
+      shockwaveStunScale: 0.55,
+      ramDmgFast: 10.5,
+      ramDmgSlow: 13.0,
+    };
+  }
+  if (unitType === 'interceptor') {
+    return {
+      hp: 80,
+      maxSpd: Math.min(44.5, 41.5 + heat.heat01 * 3.0),
+      turnRate: 3.8,
+      unitRadius: 1.72,
+      hitRadius: 3.75,
+      boxedWeight: 1,
+      shockwaveKnockbackScale: 1.0,
+      shockwaveStunScale: 1.0,
+      ramDmgFast: 3.0,
+      ramDmgSlow: 4.2,
+    };
+  }
+  if (unitType === 'swat') {
+    return {
+      hp: 165,
+      maxSpd: 30.5 + heat.speedBonusMps * 0.7,
+      turnRate: 2.1,
+      unitRadius: 2.15,
+      hitRadius: 4.3,
+      boxedWeight: 1,
+      shockwaveKnockbackScale: 0.85,
+      shockwaveStunScale: 0.85,
+      ramDmgFast: 7.5,
+      ramDmgSlow: 9.5,
+    };
+  }
+  return {
+    hp: 100,
+    maxSpd: 33.5 + wantedStars * 0.9 + heat.speedBonusMps,
+    turnRate: 2.9,
+    unitRadius: 1.75,
+    hitRadius: 3.85,
+    boxedWeight: 1,
+    shockwaveKnockbackScale: 1.0,
+    shockwaveStunScale: 1.0,
+    ramDmgFast: 4.2,
+    ramDmgSlow: 6.0,
+  };
+}
+
 const POLICE_CULL_DIST_SQ = 92 * 92;
 const SHADOW_BODY_NAMES = new Set(['BodyMid']);
 const WRECK_LIFETIME_SEC = 3.4;
@@ -135,6 +225,9 @@ export class PoliceDirector {
     nearbyWithin11m: 0,
     damageToPlayer: 0,
     shoveToPlayer: new THREE.Vector3(),
+    pitYawKickRad: 0,
+    heatTier: 0,
+    heatTierLabel: '',
     cruisersSmashed: [],
     cruisersDestroyed: [],
     nearMissCount: 0,
@@ -337,24 +430,27 @@ export class PoliceDirector {
       }
 
       if (dist < radius) {
+        const uType = getUnitType(u);
+        const kbScale = uType === 'enforcer' ? 0.45 : uType === 'swat' ? 0.85 : 1.0;
+        const stunScale = uType === 'enforcer' ? 0.55 : uType === 'swat' ? 0.85 : 1.0;
         const falloff = 1.0 - 0.35 * (dist / radius);
-        const targetOut = baseOut * falloff;
+        const targetOut = baseOut * falloff * kbScale;
         const outNow = u.vel.dot(away);
         if (outNow < targetOut) {
           u.vel.addScaledVector(away, targetOut - outNow);
         }
         // Close-range instant pop so boxed-in cruisers jump visibly off the fenders on frame 1
         if (dist < 10.5) {
-          const bump = Math.min(1.8, (10.5 - dist) * 0.35);
+          const bump = Math.min(1.8, (10.5 - dist) * 0.35) * kbScale;
           u.pos.addScaledVector(away, bump).normalize().multiplyScalar(PLANET_RADIUS);
           u.mesh.position.copy(u.pos);
         }
         // Visible fishtail spin-out away from blast
         const spinSign = u.flankSide >= 0 ? 1 : -1;
-        u.forward.applyAxisAngle(up, spinSign * (0.85 + 0.35 * falloff));
+        u.forward.applyAxisAngle(up, spinSign * (0.85 + 0.35 * falloff) * kbScale);
         parallelTransportForwardInto(u.forward, up, u.forward);
 
-        u.stunTimer = Math.max(u.stunTimer, stunSec);
+        u.stunTimer = Math.max(u.stunTimer, stunSec * stunScale);
         u.lastAttackerTimer = 3.5;
         if (particles) {
           particles.emitSparks(u.pos.clone().addScaledVector(up, 0.9), away, up, 6);
@@ -362,11 +458,15 @@ export class PoliceDirector {
         pushed++;
       } else {
         // Outer startle ring keeps perimeter 5-star cops from instantly swarming back in
+        const uType = getUnitType(u);
+        const kbScale = uType === 'enforcer' ? 0.45 : uType === 'swat' ? 0.85 : 1.0;
+        const stunScale = uType === 'enforcer' ? 0.55 : uType === 'swat' ? 0.85 : 1.0;
+        const outerTarget = 18.0 * kbScale;
         const outNow = u.vel.dot(away);
-        if (outNow < 18.0) {
-          u.vel.addScaledVector(away, 18.0 - outNow);
+        if (outNow < outerTarget) {
+          u.vel.addScaledVector(away, outerTarget - outNow);
         }
-        u.stunTimer = Math.max(u.stunTimer, 0.7);
+        u.stunTimer = Math.max(u.stunTimer, 0.7 * stunScale);
       }
     }
     let spikeDisarmed = 0;
@@ -548,6 +648,7 @@ export class PoliceDirector {
         destroyed: u.destroyed,
         wreckRoll: u.wreckRoll,
         wreckPitch: u.wreckPitch,
+        unitType: getUnitType(u),
         isSwat: u.isSwat,
         visible: u.mesh.visible,
       };
@@ -615,16 +716,7 @@ export class PoliceDirector {
     pushRadius: number,
     particles: ParticleSystem,
   ): { wrecked: CruiserWreckEvent[]; pushed: number; spikeDisarmed: number } {
-    const tmpRes: PoliceUpdateResult = {
-      nearbyWithin11m: 0,
-      damageToPlayer: 0,
-      shoveToPlayer: new THREE.Vector3(),
-      cruisersSmashed: [],
-      cruisersDestroyed: [],
-      nearMissCount: 0,
-      spikeStripHit: false,
-      spikeStripsCrushed: 0,
-    };
+    const tmpRes = this.makeEmptyResult();
     let pushed = 0;
     const wreckSq = wreckRadius * wreckRadius;
     const pushSq = pushRadius * pushRadius;
@@ -666,6 +758,9 @@ export class PoliceDirector {
       nearbyWithin11m: 0,
       damageToPlayer: 0,
       shoveToPlayer: new THREE.Vector3(),
+      pitYawKickRad: 0,
+      heatTier: 0,
+      heatTierLabel: '',
       cruisersSmashed: [],
       cruisersDestroyed: [],
       nearMissCount: 0,
@@ -776,7 +871,7 @@ export class PoliceDirector {
 
     // Ensure at least 5 sheriff SUVs surround the busted truck
     while (this.units.length < 5 && this.template) {
-      this.spawnUnit(truckPos, truckForward, false);
+      this.spawnUnit(truckPos, truckForward, 'cruiser', this.units.length);
     }
 
     const ringCount = Math.min(8, this.units.length);
@@ -809,7 +904,7 @@ export class PoliceDirector {
     if (!this.template) return;
 
     while (this.units.length < 2) {
-      this.spawnUnit(truckPos, truckForward, false);
+      this.spawnUnit(truckPos, truckForward, 'cruiser', this.units.length);
     }
 
     this._playerUp.copy(truckPos).normalize();
@@ -859,6 +954,7 @@ export class PoliceDirector {
     truckAltitude = 0,
     chromeInvincible = false,
     buildings: readonly BuildingCollider[] = [],
+    apologiesOwed = 0,
   ): PoliceUpdateResult {
     this.elapsed += dt;
 
@@ -873,10 +969,14 @@ export class PoliceDirector {
       if (u.blueMat) u.blueMat.emissiveIntensity = flash ? 0.4 : 9.5;
     }
 
+    const heat = computePoliceHeat(apologiesOwed, wantedStars);
     const result = this._updateResult;
     result.nearbyWithin11m = 0;
     result.damageToPlayer = 0;
     result.shoveToPlayer.set(0, 0, 0);
+    result.pitYawKickRad = 0;
+    result.heatTier = heat.tier;
+    result.heatTierLabel = heat.tierLabel;
     result.cruisersSmashed.length = 0;
     result.cruisersDestroyed.length = 0;
     result.nearMissCount = 0;
@@ -885,11 +985,11 @@ export class PoliceDirector {
 
     if (isBusted || !this.template) return result;
 
-    // Deploy flashing Spike Strip roadblocks ahead every 18s once wantedStars >= 3
+    // Deploy flashing Spike Strip roadblocks on a score-scaled cadence once wantedStars >= 3
     if (wantedStars >= 3) {
       this.spikeDeployTimer -= dt;
-      if (this.spikeDeployTimer <= 0 && this.spikeStrips.length < 2) {
-        this.spikeDeployTimer = 18.0;
+      if (this.spikeDeployTimer <= 0 && this.spikeStrips.length < heat.spikeCap) {
+        this.spikeDeployTimer = heat.spikeCooldownSec;
         this.deploySpikeStrip(truckPos, truckForward);
       }
     }
@@ -935,12 +1035,13 @@ export class PoliceDirector {
       }
     }
 
-    // Cap total live + wrecked police meshes strictly at STAR_CAP so wrecks never spike draw calls.
-    // Wrecked units recycle in place after WRECK_LIFETIME_SEC (zero mid-frame GLB cloning or material leaks).
-    const desiredCount = STAR_CAP[Math.min(5, Math.max(0, wantedStars))];
+    // Cap total live + wrecked police meshes strictly at desiredPoolSize (<= 12) so wrecks never spike draw calls.
+    // Wrecked units recycle in place after WRECK_LIFETIME_SEC (upgrading unitType seamlessly when heat tier climbs).
+    const desiredCount = heat.desiredPoolSize;
     if (this.units.length < desiredCount) {
-      const isSwat = wantedStars >= 4 && this.units.length % 4 === 3;
-      this.spawnUnit(truckPos, truckForward, isSwat);
+      const slotIdx = this.units.length;
+      const unitType = pickPoliceUnitType(slotIdx, wantedStars, heat.tier);
+      this.spawnUnit(truckPos, truckForward, unitType, slotIdx);
     }
 
     const playerSpeed = truckVel.length();
@@ -948,26 +1049,37 @@ export class PoliceDirector {
     this._playerRight.crossVectors(truckForward, this._playerUp).normalize();
 
     for (let i = this.units.length - 1; i >= 0; i--) {
-      const u = this.units[i];
+      let u = this.units[i];
+      let uType = getUnitType(u);
+      let specs = getUnitSpecs(uType, wantedStars, heat);
 
       if (u.destroyed) {
         u.wreckTimer += dt;
         if (u.wreckTimer >= WRECK_LIFETIME_SEC) {
           if (this.units.length <= desiredCount) {
-            // Recycle the existing mesh & cloned materials back onto the horizon!
-            u.destroyed = false;
-            u.hp = u.isSwat ? 165 : 100;
-            u.wreckTimer = 0;
-            u.wreckSpinVel = 0;
-            u.wreckRoll = 0;
-            u.wreckPitch = 0;
-            u.wreckSmokeTimer = 0;
-            u.stunTimer = 0;
-            u.ramCooldown = 0;
-            u.trailerHitCooldown = 0;
-            u.nearMissCooldown = 1.5;
-            u.lastAttackerTimer = 0;
-            this.repositionNearHorizon(u, truckPos, truckForward, i);
+            const targetType = pickPoliceUnitType(i, wantedStars, heat.tier);
+            if (uType !== targetType && this.template) {
+              this.disposeUnit(u);
+              u = this.spawnUnit(truckPos, truckForward, targetType, i, false);
+              this.units[i] = u;
+              uType = targetType;
+              specs = getUnitSpecs(uType, wantedStars, heat);
+            } else {
+              // Recycle the existing mesh & cloned materials back onto the horizon!
+              u.destroyed = false;
+              u.hp = specs.hp;
+              u.wreckTimer = 0;
+              u.wreckSpinVel = 0;
+              u.wreckRoll = 0;
+              u.wreckPitch = 0;
+              u.wreckSmokeTimer = 0;
+              u.stunTimer = 0;
+              u.ramCooldown = 0;
+              u.trailerHitCooldown = 0;
+              u.nearMissCooldown = 1.5;
+              u.lastAttackerTimer = 0;
+              this.repositionNearHorizon(u, truckPos, truckForward, i);
+            }
           } else {
             this.disposeUnit(u);
             this.units.splice(i, 1);
@@ -1003,7 +1115,7 @@ export class PoliceDirector {
         continue;
       }
 
-      if (u.stunTimer > 0) u.stunTimer = Math.max(0, u.stunTimer - dt);
+      if (u.stunTimer > 0) u.stunTimer = Math.max(0, u.stunTimer - dt * heat.stunRecoveryRate);
       if (u.ramCooldown > 0) u.ramCooldown = Math.max(0, u.ramCooldown - dt);
       if (u.trailerHitCooldown > 0) u.trailerHitCooldown = Math.max(0, u.trailerHitCooldown - dt);
       if (u.nearMissCooldown > 0) u.nearMissCooldown = Math.max(0, u.nearMissCooldown - dt);
@@ -1011,22 +1123,54 @@ export class PoliceDirector {
 
       const gcDist = greatCircleDistance(u.pos, truckPos);
       if (gcDist > 135) {
-        this.repositionNearHorizon(u, truckPos, truckForward, i);
+        const targetType = pickPoliceUnitType(i, wantedStars, heat.tier);
+        if (uType !== targetType && this.template) {
+          this.disposeUnit(u);
+          u = this.spawnUnit(truckPos, truckForward, targetType, i, false);
+          this.units[i] = u;
+          uType = targetType;
+          specs = getUnitSpecs(uType, wantedStars, heat);
+        } else {
+          this.repositionNearHorizon(u, truckPos, truckForward, i);
+        }
       }
 
       this._up.copy(u.pos).normalize();
 
-      const leadDist = u.flankSide === 0 ? 4.0 : 8.5;
-      this._targetPos
-        .copy(truckPos)
-        .addScaledVector(truckForward, leadDist)
-        .addScaledVector(this._playerRight, u.flankSide * 4.5)
-        .normalize()
-        .multiplyScalar(PLANET_RADIUS);
+      if (uType === 'interceptor') {
+        // State Patrol Interceptors hunt the player's rear quarter-panels for PIT yaw kicks.
+        const pitSide = u.flankSide === 0 ? (i % 2 === 0 ? -1 : 1) : u.flankSide;
+        const lookahead = heat.usePredictiveIntercept
+          ? THREE.MathUtils.clamp(gcDist / Math.max(22, specs.maxSpd), 0.12, 0.75)
+          : 0.0;
+        this._targetPos
+          .copy(truckPos)
+          .addScaledVector(truckVel, lookahead)
+          .addScaledVector(truckForward, -3.5)
+          .addScaledVector(this._playerRight, pitSide * 3.4 * heat.flankWidthScale)
+          .normalize()
+          .multiplyScalar(PLANET_RADIUS);
+      } else if (heat.usePredictiveIntercept) {
+        const lookahead = THREE.MathUtils.clamp(gcDist / Math.max(20, specs.maxSpd), 0.15, 1.15);
+        this._targetPos
+          .copy(truckPos)
+          .addScaledVector(truckVel, lookahead)
+          .addScaledVector(this._playerRight, u.flankSide * 4.5 * heat.flankWidthScale)
+          .normalize()
+          .multiplyScalar(PLANET_RADIUS);
+      } else {
+        const leadDist = u.flankSide === 0 ? 4.0 : 8.5;
+        this._targetPos
+          .copy(truckPos)
+          .addScaledVector(truckForward, leadDist)
+          .addScaledVector(this._playerRight, u.flankSide * 4.5 * heat.flankWidthScale)
+          .normalize()
+          .multiplyScalar(PLANET_RADIUS);
+      }
 
       const steer = u.stunTimer > 0 ? Math.sin(this.elapsed * 20) * 0.6 : tangentSteer(u.pos, u.forward, this._targetPos);
-      const maxSpd = u.isSwat ? 30.5 : 33.5 + wantedStars * 0.9;
-      const turnRate = u.isSwat ? 2.1 : 2.9;
+      const maxSpd = specs.maxSpd;
+      const turnRate = specs.turnRate;
 
       if (u.stunTimer > 0.35) {
         // Keep knocked-back cruisers sliding & fishtailing away instead of immediately steering back into pursuit
@@ -1067,7 +1211,7 @@ export class PoliceDirector {
 
       // Police vs Building OBB collisions (skip culled far-off units to avoid wasted OBB checks)
       const distSqBeforeWall = u.pos.distanceToSquared(truckPos);
-      const unitRadius = u.isSwat ? 2.15 : 1.75;
+      const unitRadius = specs.unitRadius;
       let destroyedByWall = false;
       if (distSqBeforeWall < POLICE_CULL_DIST_SQ) {
         for (const b of buildings) {
@@ -1087,10 +1231,11 @@ export class PoliceDirector {
           }
 
           if (resp.impactSpeed > 14.0) {
+            const wallScale = uType === 'enforcer' ? 0.55 : uType === 'swat' ? 0.75 : 1.0;
             const dmg =
               (resp.impactSpeed - 10.0) *
               (u.lastAttackerTimer > 0 ? 5.5 : 3.2) *
-              (u.isSwat ? 0.75 : 1.0);
+              wallScale;
             u.hp -= dmg;
             particles.emitSparks(hit.hitPos, this._away.copy(u.forward).negate(), this._up, 8);
             if (u.hp <= 0) {
@@ -1111,10 +1256,10 @@ export class PoliceDirector {
       if (destroyedByWall) continue;
 
       if (distSqToTruck < 11.5 * 11.5) {
-        result.nearbyWithin11m++;
+        result.nearbyWithin11m += specs.boxedWeight;
       }
 
-      const hitRadius = u.isSwat ? 4.3 : 3.85;
+      const hitRadius = specs.hitRadius;
       if (truckAltitude < 2.2 && distSqToTruck < hitRadius * hitRadius) {
         // Continuous positional separation even during ramCooldown so hulls never clip inside the semi
         this._away.copy(u.pos).sub(truckPos);
@@ -1137,32 +1282,51 @@ export class PoliceDirector {
 
         if (u.ramCooldown <= 0) {
           u.ramCooldown = 0.85;
+          if (uType === 'interceptor' && u.stunTimer <= 0) {
+            result.pitYawKickRad += (u.flankSide >= 0 ? -1 : 1) * 0.22;
+          }
           if (playerSpeed > 15.0 || chromeInvincible) {
             u.lastAttackerTimer = 3.5;
-            u.vel.addScaledVector(this._away, chromeInvincible ? 38.0 : 26.0);
-            u.stunTimer = chromeInvincible ? 1.5 : 1.1;
+            u.vel.addScaledVector(this._away, (chromeInvincible ? 38.0 : 26.0) * specs.shockwaveKnockbackScale);
+            u.stunTimer = (chromeInvincible ? 1.5 : 1.1) * specs.shockwaveStunScale;
             const ramDmg = chromeInvincible ? 180 : Math.min(115, 45 + playerSpeed * 2.2);
             u.hp -= ramDmg;
             if (!chromeInvincible) {
-              result.damageToPlayer += u.isSwat ? 7.5 : 4.2;
+              result.damageToPlayer += specs.ramDmgFast * heat.ramDamageScale;
             }
             if (u.hp <= 0) {
               this.destroyUnit(u, 'ram', this._up, particles, result);
             } else {
               particles.emitSparks(u.pos.clone().addScaledVector(this._up, 1.0), this._away, this._up, 12);
+              const smashLabel =
+                uType === 'enforcer'
+                  ? 'ENFORCER RAMMED!'
+                  : uType === 'interceptor'
+                    ? 'INTERCEPTOR RAMMED!'
+                    : uType === 'swat'
+                      ? 'SWAT VAN RAMMED!'
+                      : 'POLICE CRUISER SMASHED!';
+              const smashDollars =
+                uType === 'enforcer'
+                  ? 25000
+                  : uType === 'interceptor'
+                    ? 14000
+                    : uType === 'swat'
+                      ? 15000
+                      : 10000;
               result.cruisersSmashed.push({
                 pos: u.pos.clone(),
                 up: this._up.clone(),
-                label: u.isSwat ? 'SWAT VAN RAMMED!' : 'POLICE CRUISER SMASHED!',
-                dollars: u.isSwat ? 15000 : 10000,
+                label: smashLabel,
+                dollars: smashDollars,
               });
             }
           } else {
             if (!chromeInvincible) {
-              result.damageToPlayer += u.isSwat ? 9.5 : 6.0;
+              result.damageToPlayer += specs.ramDmgSlow * heat.ramDamageScale;
             }
-            result.shoveToPlayer.addScaledVector(this._away, -6.5);
-            u.vel.addScaledVector(this._away, 10.0);
+            result.shoveToPlayer.addScaledVector(this._away, uType === 'enforcer' ? -9.5 : -6.5);
+            u.vel.addScaledVector(this._away, 10.0 * specs.shockwaveKnockbackScale);
             particles.emitSparks(u.pos.clone().addScaledVector(this._up, 0.9), this._away, this._up, 6);
           }
         }
@@ -1203,9 +1367,80 @@ export class PoliceDirector {
     particles.emitExplosion(u.pos.clone().addScaledVector(up, 1.0), up);
     particles.emitSparks(u.pos.clone().addScaledVector(up, 0.9), u.forward.clone().negate(), up, 14);
 
+    const uType = getUnitType(u);
     let label = '';
     let dollars = 15000;
-    if (cause === 'spike') {
+    if (uType === 'enforcer') {
+      if (cause === 'spike') {
+        label = 'ENFORCER SPIKED!';
+        dollars = 52000;
+      } else if (cause === 'building') {
+        label = 'ENFORCER WALL-WRECKED!';
+        dollars = 58000;
+      } else if (cause === 'flood') {
+        label = 'ENFORCER WASHED AWAY!';
+        dollars = 62000;
+      } else if (cause === 'gantry') {
+        label = 'ENFORCER GANTRY CRUSH!';
+        dollars = 72000;
+      } else if (cause === 'billboard') {
+        label = 'ENFORCER BILLBOARDED!';
+        dollars = 55000;
+      } else if (cause === 'beacon') {
+        label = 'ENFORCER BEACON BLINDED!';
+        dollars = 60000;
+      } else if (cause === 'container') {
+        label = 'ENFORCER CONTAINER CRUSH!';
+        dollars = 62000;
+      } else if (cause === 'log') {
+        label = "ENFORCER LOGGED 'EM!";
+        dollars = 58000;
+      } else if (cause === 'trailer') {
+        label = 'ENFORCER TRAILER WHIPPED!';
+        dollars = 70000;
+      } else if (cause === 'airslam') {
+        label = 'ENFORCER TOP ROPE!';
+        dollars = 75000;
+      } else {
+        label = 'ENFORCER TOTALED!';
+        dollars = 50000;
+      }
+    } else if (uType === 'interceptor') {
+      if (cause === 'spike') {
+        label = 'INTERCEPTOR SPIKED!';
+        dollars = 22000;
+      } else if (cause === 'building') {
+        label = 'INTERCEPTOR WALL-WRECKED!';
+        dollars = 25000;
+      } else if (cause === 'flood') {
+        label = 'INTERCEPTOR WASHED AWAY!';
+        dollars = 26000;
+      } else if (cause === 'gantry') {
+        label = 'INTERCEPTOR GANTRY CRUSH!';
+        dollars = 30000;
+      } else if (cause === 'billboard') {
+        label = 'INTERCEPTOR BILLBOARDED!';
+        dollars = 24000;
+      } else if (cause === 'beacon') {
+        label = 'INTERCEPTOR BEACON BLINDED!';
+        dollars = 26000;
+      } else if (cause === 'container') {
+        label = 'INTERCEPTOR CONTAINER CRUSH!';
+        dollars = 26000;
+      } else if (cause === 'log') {
+        label = "INTERCEPTOR LOGGED 'EM!";
+        dollars = 24000;
+      } else if (cause === 'trailer') {
+        label = 'INTERCEPTOR TRAILER WHIPPED!';
+        dollars = 32000;
+      } else if (cause === 'airslam') {
+        label = 'INTERCEPTOR TOP ROPE!';
+        dollars = 34000;
+      } else {
+        label = 'INTERCEPTOR TOTALED!';
+        dollars = 22000;
+      }
+    } else if (cause === 'spike') {
       label = u.isSwat ? 'SWAT VAN SPIKED!' : 'COP SPIKED THEMSELVES!';
       dollars = u.isSwat ? 20000 : 15000;
     } else if (cause === 'building') {
@@ -1246,20 +1481,46 @@ export class PoliceDirector {
       label,
       dollars,
       cause,
+      unitType: uType,
       isSwat: u.isSwat,
     });
   }
 
-  private spawnUnit(truckPos: THREE.Vector3, truckForward: THREE.Vector3, isSwat: boolean): void {
-    if (!this.template) return;
-    const useSwatModel = isSwat && this.swatTemplate !== null;
-    const mesh = (useSwatModel ? this.swatTemplate! : this.template).clone(true);
+  private spawnUnit(
+    truckPos: THREE.Vector3,
+    truckForward: THREE.Vector3,
+    unitType: PoliceUnitType,
+    slotIdx = this.units.length,
+    pushToUnits = true,
+  ): PoliceUnit {
+    const baseTemplate = this.template ?? new THREE.Group();
+    let chosenTemplate = baseTemplate;
+    let usingFallback = false;
+    if (unitType === 'enforcer') {
+      if (this.enforcerTemplate) chosenTemplate = this.enforcerTemplate;
+      else if (this.swatTemplate) {
+        chosenTemplate = this.swatTemplate;
+        usingFallback = true;
+      } else {
+        usingFallback = true;
+      }
+    } else if (unitType === 'interceptor') {
+      if (this.interceptorTemplate) chosenTemplate = this.interceptorTemplate;
+      else usingFallback = true;
+    } else if (unitType === 'swat') {
+      if (this.swatTemplate) chosenTemplate = this.swatTemplate;
+      else usingFallback = true;
+    }
+
+    const mesh = chosenTemplate.clone(true);
     let redMat: THREE.MeshStandardMaterial | null = null;
     let blueMat: THREE.MeshStandardMaterial | null = null;
     const clonedMats: THREE.Material[] = [];
 
-    if (isSwat && !useSwatModel) {
+    if (usingFallback && unitType === 'swat') {
       mesh.scale.set(1.22, 1.32, 1.25);
+    } else if (usingFallback && unitType === 'enforcer') {
+      mesh.scale.set(1.36, 1.44, 1.4);
     }
 
     mesh.traverse((obj) => {
@@ -1278,7 +1539,7 @@ export class PoliceDirector {
           blueMat = mat.clone();
           clonedMats.push(blueMat);
           m.material = blueMat;
-        } else if (isSwat && !useSwatModel && mat?.name === 'PoliceWhite') {
+        } else if (usingFallback && unitType === 'swat' && mat?.name === 'PoliceWhite') {
           const dark = mat.clone();
           dark.color.setHex(0x161b24);
           this.applyMaterialQuality(dark);
@@ -1288,19 +1549,21 @@ export class PoliceDirector {
       }
     });
 
-    const idx = this.units.length;
+    const isSwat = unitType === 'swat';
+    const baseHp = unitType === 'enforcer' ? 280 : unitType === 'swat' ? 165 : unitType === 'interceptor' ? 80 : 100;
     const unit: PoliceUnit = {
       mesh,
       pos: new THREE.Vector3(),
       forward: new THREE.Vector3(),
       vel: new THREE.Vector3(),
-      flankSide: idx % 3 === 0 ? 0 : idx % 3 === 1 ? -1 : 1,
+      flankSide: slotIdx % 3 === 0 ? 0 : slotIdx % 3 === 1 ? -1 : 1,
       stunTimer: 0,
       ramCooldown: 0,
       trailerHitCooldown: 0,
       nearMissCooldown: 1.5,
+      unitType,
       isSwat,
-      hp: isSwat ? 165 : 100,
+      hp: baseHp,
       destroyed: false,
       wreckTimer: 0,
       wreckSpinVel: 0,
@@ -1311,11 +1574,14 @@ export class PoliceDirector {
       redMat,
       blueMat,
       clonedMats,
-      strobePhase: idx * 1.4,
+      strobePhase: slotIdx * 1.4,
     };
-    this.repositionNearHorizon(unit, truckPos, truckForward, idx);
+    this.repositionNearHorizon(unit, truckPos, truckForward, slotIdx);
     this.scene.add(mesh);
-    this.units.push(unit);
+    if (pushToUnits) {
+      this.units.push(unit);
+    }
+    return unit;
   }
 
   private repositionNearHorizon(
@@ -1327,6 +1593,25 @@ export class PoliceDirector {
     const up = truckPos.clone().normalize();
     const fwd = parallelTransportForward(truckForward, up);
     const right = new THREE.Vector3().crossVectors(fwd, up).normalize();
+    const uType = getUnitType(unit);
+    if (uType === 'enforcer') {
+      // Heavy Enforcers deploy ahead in paired 2-truck roadblocks spanning the highway.
+      const pairSide = idx % 4 === 2 ? -1 : 1;
+      const aheadDist = 66 + (idx % 2) * 4;
+      unit.pos
+        .copy(truckPos)
+        .addScaledVector(fwd, aheadDist)
+        .addScaledVector(right, pairSide * 4.8)
+        .normalize()
+        .multiplyScalar(PLANET_RADIUS);
+      const uUp = unit.pos.clone().normalize();
+      unit.forward.copy(parallelTransportForward(fwd.clone().negate(), uUp));
+      unit.vel.copy(unit.forward).multiplyScalar(14);
+      const basis = surfaceBasis(unit.pos, unit.forward);
+      unit.mesh.position.copy(unit.pos);
+      unit.mesh.quaternion.copy(basis.quaternion);
+      return;
+    }
     // Spawn either trailing behind the curve or forming a roadblock ahead!
     const ahead = idx % 4 === 2;
     const backDist = ahead ? 58 + (idx % 3) * 10 : -(34 + (idx % 5) * 9);

@@ -1,5 +1,6 @@
 export type GamePhase = 'title' | 'playing' | 'busted';
 export type VocalTier = 't1' | 't2' | 't3' | 't4' | 'busted';
+export type BustedCause = 'health' | 'boxed_in' | 'manual' | null;
 
 export const SMALL_EARTH_CIRCUMFERENCE_M = 2 * Math.PI * 110;
 
@@ -27,6 +28,8 @@ export interface GameSnapshot {
   bareRims: boolean;
   lastCallout: string;
   lastCalloutAge: number;
+  bustedCause: BustedCause;
+  bustedDetail: string;
 }
 
 const STAR_THRESHOLDS = [1000, 15000, 50000, 125000, 250000];
@@ -54,7 +57,6 @@ export class GameState {
   private maxStars = 0;
   private health = 100;
   private repairsUsed = 0;
-  private fiveStarSec = 0;
   private boxedInTimer = 0;
   private shockwaveCooldown = 0;
   private survivalSec = 0;
@@ -64,6 +66,8 @@ export class GameState {
   private lastCallout = '';
   private lastCalloutAge = 99;
   private bareRimsAnnounced = false;
+  private bustedCause: BustedCause = null;
+  private bustedDetail = '';
 
   startRun(isTouch = false): void {
     this.phase = 'playing';
@@ -84,7 +88,6 @@ export class GameState {
     this.maxStars = 0;
     this.health = 100;
     this.repairsUsed = 0;
-    this.fiveStarSec = 0;
     this.boxedInTimer = 0;
     this.shockwaveCooldown = 0;
     this.survivalSec = 0;
@@ -94,6 +97,8 @@ export class GameState {
     this.lastCallout = isTouch ? "TAP I'M SORRRY!" : 'HIT SPACE TO APOLOGIZE!';
     this.lastCalloutAge = 0;
     this.bareRimsAnnounced = false;
+    this.bustedCause = null;
+    this.bustedDetail = '';
   }
 
   setComboWindowMultiplier(mult: number): void {
@@ -252,7 +257,7 @@ export class GameState {
     };
   }
 
-  applyDamage(amount: number): boolean {
+  applyDamage(amount: number, sourceLabel = 'RIG TOTALED'): boolean {
     if (this.phase !== 'playing') return false;
     this.health = Math.max(0, this.health - amount);
     if (this.health < 55 && !this.bareRimsAnnounced) {
@@ -261,19 +266,23 @@ export class GameState {
     }
     if (this.health <= 0) {
       this.phase = 'busted';
+      this.bustedCause = 'health';
+      this.bustedDetail = sourceLabel;
       this.setCallout('BUSTED');
       return true;
     }
     return false;
   }
 
-  forceBusted(): void {
+  forceBusted(detail = 'BUSTED'): void {
     this.phase = 'busted';
     this.health = Math.min(this.health, 15);
+    this.bustedCause = 'manual';
+    this.bustedDetail = detail;
     this.setCallout('BUSTED');
   }
 
-  update(dt: number, speed: number, nearbyCopsWithin11m: number): boolean {
+  update(dt: number, speed: number, nearbyCopsWithin11m: number, boxedInRate = 1.0): boolean {
     if (this.phase !== 'playing') return false;
 
     this.survivalSec += dt;
@@ -290,19 +299,12 @@ export class GameState {
       this.shockwaveCooldown = Math.max(0, this.shockwaveCooldown - dt);
     }
 
-    if (this.wantedStars >= 5) {
-      this.fiveStarSec += dt;
-      if (speed > 15) {
-        const wearPerSec = 1.2 + Math.min(3.0, this.fiveStarSec * 0.035);
-        this.applyDamage(dt * wearPerSec);
-        if (this.phase !== 'playing') return true;
-      }
-    }
-
     if (speed < 3.5 && nearbyCopsWithin11m >= 2) {
-      this.boxedInTimer += dt;
+      this.boxedInTimer += dt * Math.max(0.5, boxedInRate);
       if (this.boxedInTimer >= BOXED_IN_LIMIT) {
         this.phase = 'busted';
+        this.bustedCause = 'boxed_in';
+        this.bustedDetail = 'BOXED IN BY POLICE';
         this.setCallout('BUSTED');
         return true;
       }
@@ -350,6 +352,8 @@ export class GameState {
       bareRims: this.health < 55,
       lastCallout: this.lastCallout,
       lastCalloutAge: this.lastCalloutAge,
+      bustedCause: this.bustedCause,
+      bustedDetail: this.bustedDetail,
     };
   }
 
