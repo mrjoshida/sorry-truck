@@ -1,6 +1,7 @@
 import type { VocalTier } from '../core/GameState';
+import type { PlayableRigId } from '../core/VariantFlavor';
 import { versionedAssetUrl } from '../core/BuildVersion';
-import { VoiceArcPlayer, type AudioManifest } from './VoiceArcPlayer';
+import { VoiceArcPlayer, type AudioManifest, type VoiceStingerId } from './VoiceArcPlayer';
 import { SfxEngine } from './SfxEngine';
 import { MusicReactor, type MusicCollisionKind, type MusicStateInput } from './MusicReactor';
 
@@ -24,7 +25,7 @@ export class AudioEngine {
   private muted = false;
   private initialized = false;
   private bustedTimeout: number | null = null;
-  private currentRig = 'skull';
+  private currentRig: PlayableRigId = 'skull';
   private engineProfile: 'diesel' | 'vtwin' = 'diesel';
   private chopperJawTimer = 0;
   private readonly telemetrySnapshot: AudioMusicTelemetry = {
@@ -61,6 +62,7 @@ export class AudioEngine {
       limiter.connect(this.ctx.destination);
 
       this.voice = new VoiceArcPlayer(this.ctx, this.masterGain);
+      this.voice.setRigVariant(this.currentRig);
       this.sfx = new SfxEngine(this.ctx, this.masterGain, this.musicReactor);
       this.sfx.setMuted(this.muted);
       this.sfx.setEngineProfile(this.engineProfile);
@@ -77,7 +79,7 @@ export class AudioEngine {
         if (resp.ok) {
           const manifest = (await resp.json()) as AudioManifest;
           await Promise.all([
-            this.voice!.loadManifest(manifest),
+            this.voice!.loadManifest(manifest, versionedAssetUrl),
             this.sfx!.loadManifest(manifest),
           ]);
         }
@@ -101,8 +103,9 @@ export class AudioEngine {
     }
   }
 
-  setRigVariant(rig: string): void {
+  setRigVariant(rig: PlayableRigId): void {
     this.currentRig = rig;
+    this.voice?.setRigVariant(rig);
   }
 
   setEngineProfile(profile: 'diesel' | 'vtwin'): void {
@@ -112,12 +115,12 @@ export class AudioEngine {
 
   playApology(tier: VocalTier, interrupt = true): void {
     if (this.muted) return;
-    if (this.currentRig === 'the-pack') {
-      this.chopperJawTimer = 0.95;
-      this.sfx?.playChopperRevHowl();
-    } else {
-      this.voice?.playTier(tier, interrupt);
-    }
+    this.voice?.playTier(tier, interrupt);
+  }
+
+  playVoiceStinger(stinger: VoiceStingerId): void {
+    if (this.muted) return;
+    this.voice?.playStinger(stinger);
   }
 
   playSmashSfx(kind: string): void {
@@ -290,7 +293,7 @@ export class AudioEngine {
       if (this.muted) return;
       this.sfx?.startAftermathBed();
       this.bustedTimeout = window.setTimeout(() => {
-        if (this.muted || this.currentRig === 'the-pack') return;
+        if (this.muted) return;
         this.voice?.playTier('busted', true);
       }, 580);
     }, 290);

@@ -1172,6 +1172,7 @@ export class CollisionDirector {
 
     if (!isBusted && bareRims && !this.prevBareRims) {
       audio.playTireBlowout();
+      audio.playVoiceStinger('barerims');
       audio.notifyMusicCollision('heavy', state.getSnapshot().combo);
       highlightRecorder.recordEvent('blowout', 'TIRE BLOWOUT!');
       juice.spawnPopup(truckPos.clone().addScaledVector(upNow, 3.8), 'BLOWOUT!!', '#ef4444');
@@ -1371,6 +1372,7 @@ export class CollisionDirector {
       if (!bustedNow && landedBigAir) {
         airBonus = state.registerBigAir(scoreMult);
         audio.playSmashSfx('traffic');
+        audio.playVoiceStinger(truck.getVariant() === 'the-pack' ? 'bigair_pack' : 'bigair_skull');
         particles.emitSparks(truckPos.clone(), truckFwd.clone().negate(), upNow, 10);
         if (!airStuntRecorded) {
           chaseCam.addShake(0.5);
@@ -1811,6 +1813,9 @@ export class CollisionDirector {
               : jfState.progressHint;
           hud.setJobForm(jfState.def, jfState.activeTier, hintText, jfState.unlockedForms.length);
           audio.playModShopTransform();
+          if (unlockEv.tier === 2) {
+            audio.playVoiceStinger('tier2');
+          }
           particles.emitSparks(truckPos.clone().addScaledVector(upNow, 2.0), upNow, upNow, 20);
           particles.emitExhaustSmoke(truckPos.clone().addScaledVector(upNow, 1.5), upNow, false);
           highlightRecorder.recordEvent(
@@ -1832,6 +1837,9 @@ export class CollisionDirector {
           );
         } else {
           audio.playModShopTransform();
+          if (unlockEv.tier === 2) {
+            audio.playVoiceStinger('tier2');
+          }
           juice.spawnPopup(
             truckPos.clone().addScaledVector(upNow, 5.2),
             `KIT UNLOCKED: ${unlockEv.def.shortBadge} [J]`,
