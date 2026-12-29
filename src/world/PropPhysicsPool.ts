@@ -72,33 +72,48 @@ export class PropPhysicsPool {
     });
   }
 
-  /** Radially blast intact props within radius (used by Air Slam & explosions). */
+  /** Radially blast intact props within radius (used by Air Slam, explosions, and pole arcs). */
   triggerBlast(
     origin: THREE.Vector3,
     radius: number,
     impulseSpeed: number,
     onHit: (ev: PropHitEvent) => void,
     labelOverride?: string,
+    maxChainDepth = 1,
   ): number {
-    const rSq = radius * radius;
     let hitCount = 0;
-    for (const p of this.props) {
-      if (p.state !== 'intact') continue;
-      const dSq = p.restPos.distanceToSquared(origin);
-      if (dSq > rSq) continue;
-      const outward = p.restPos.clone().sub(origin);
-      if (outward.lengthSq() < 1e-4) outward.set(1, 0, 0);
-      outward.normalize().multiplyScalar(impulseSpeed);
-      this.launchProp(p, origin, outward, 1);
-      onHit({
-        kind: p.kind,
-        dollars: p.dollars,
-        label: labelOverride ?? (p.kind === 'gaspump' ? 'GAS PUMP CHAIN!' : p.label),
-        position: p.restPos.clone(),
-        up: p.restPos.clone().normalize(),
-        dominoChain: false,
-      });
-      hitCount++;
+    const queue: Array<{ center: THREE.Vector3; rad: number; speed: number; depth: number; label?: string }> = [
+      { center: origin.clone(), rad: radius, speed: impulseSpeed, depth: 0, label: labelOverride },
+    ];
+    while (queue.length > 0) {
+      const wave = queue.shift()!;
+      const rSq = wave.rad * wave.rad;
+      for (const p of this.props) {
+        if (p.state !== 'intact') continue;
+        const dSq = p.restPos.distanceToSquared(wave.center);
+        if (dSq > rSq) continue;
+        const outward = p.restPos.clone().sub(wave.center);
+        if (outward.lengthSq() < 1e-4) outward.set(1, 0, 0);
+        outward.normalize().multiplyScalar(wave.speed);
+        this.launchProp(p, wave.center, outward, wave.depth + 1);
+        onHit({
+          kind: p.kind,
+          dollars: p.dollars,
+          label: wave.label ?? (p.kind === 'gaspump' ? 'GAS PUMP CHAIN!' : p.label),
+          position: p.restPos.clone(),
+          up: p.restPos.clone().normalize(),
+          dominoChain: false,
+        });
+        hitCount++;
+        if (p.kind === 'gaspump' && wave.depth < maxChainDepth) {
+          queue.push({
+            center: p.restPos.clone(),
+            rad: 12.0,
+            speed: 22,
+            depth: wave.depth + 1,
+          });
+        }
+      }
     }
     return hitCount;
   }

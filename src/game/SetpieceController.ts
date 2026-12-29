@@ -36,6 +36,8 @@ import type { ChaseCamera } from '../render/ChaseCamera';
 import type { SorryTruck } from '../entities/SorryTruck';
 import type { PoliceDirector, CruiserWreckCause } from '../entities/PoliceDirector';
 import type { NewsChopper } from '../entities/NewsChopper';
+import type { BystanderCrowd } from '../entities/BystanderCrowd';
+import type { CivilianTraffic } from '../entities/CivilianTraffic';
 import { triggerHaptic } from '../core/StuntTracker';
 
 export interface SetpieceControllerDeps {
@@ -51,6 +53,8 @@ export interface SetpieceControllerDeps {
   truck: SorryTruck;
   police: PoliceDirector;
   chopper: NewsChopper;
+  bystanders?: BystanderCrowd;
+  traffic?: CivilianTraffic;
   handleCruiserWreck: (
     wreck: { pos: THREE.Vector3; up: THREE.Vector3; label: string; dollars: number; cause: CruiserWreckCause },
     scoreMult: number,
@@ -78,6 +82,8 @@ export class SetpieceController {
 
   private readonly deps: SetpieceControllerDeps;
   private readonly containerDirtyLast: boolean[];
+  private rubbleTrapTimer = 0;
+  private readonly tmpTrapPos = new THREE.Vector3();
   private readonly tmpMatA = new THREE.Matrix4();
   private readonly tmpMatB = new THREE.Matrix4();
   private readonly tmpPos = new THREE.Vector3();
@@ -103,6 +109,7 @@ export class SetpieceController {
     for (const b of this.billboardDrops) b.reset();
     for (const c of this.containerRamps) c.reset();
     this.containerDirtyLast.fill(false);
+    this.rubbleTrapTimer = 0;
 
     const canopyRig = worldHandle.getCanopyRig();
     if (canopyRig) {
@@ -183,6 +190,8 @@ export class SetpieceController {
         const lvlBonus = this.deps.state.registerBonus(cEv.dollars * scoreMult, cEv.label);
         const cPos = canopyRig.root.getWorldPosition(new THREE.Vector3());
         const cUp = cPos.clone().normalize();
+        this.deps.bystanders?.scatterFrom(cPos, 40, true);
+        this.deps.traffic?.panicSwerveFrom(cPos, 34);
         this.deps.highlightRecorder.recordEvent('landmark', cEv.label);
         this.deps.juice.spawnPopup(
           cPos.addScaledVector(cUp, 7.2),
@@ -241,6 +250,8 @@ export class SetpieceController {
     const { awarded, combo } = this.deps.state.registerSmash(ev.dollars, ev.label, scoreMult);
     this.deps.audio.playBuildingCollapse();
     this.deps.audio.notifyMusicCollision('heavy', combo);
+    this.deps.bystanders?.scatterFrom(wtRig.pos, 38, true);
+    this.deps.traffic?.panicSwerveFrom(wtRig.pos, 32);
     this.deps.highlightRecorder.recordEvent('landmark', ev.label);
     this.deps.juice.spawnPopup(
       wtRig.pos.clone().addScaledVector(wtUp, 5.2),
@@ -293,6 +304,8 @@ export class SetpieceController {
     const { awarded, combo } = this.deps.state.registerSmash(ev.dollars, ev.label, scoreMult);
     this.deps.audio.playBuildingCollapse();
     this.deps.audio.notifyMusicCollision('demolition', combo);
+    this.deps.bystanders?.scatterFrom(rig.pos, 40, true);
+    this.deps.traffic?.panicSwerveFrom(rig.pos, 34);
     this.deps.highlightRecorder.recordEvent('landmark', ev.label);
     this.deps.juice.spawnPopup(
       rig.pos.clone().addScaledVector(brUp, 6.2),
@@ -348,6 +361,8 @@ export class SetpieceController {
     const { awarded, combo } = this.deps.state.registerSmash(ev.dollars, ev.label, scoreMult);
     this.deps.audio.playBuildingCollapse();
     this.deps.audio.notifyMusicCollision('demolition', combo);
+    this.deps.bystanders?.scatterFrom(rig.pos, 40, true);
+    this.deps.traffic?.panicSwerveFrom(rig.pos, 34);
     this.deps.highlightRecorder.recordEvent('landmark', ev.label);
     this.deps.juice.spawnPopup(
       rig.pos.clone().addScaledVector(lhUp, 6.2),
@@ -389,6 +404,8 @@ export class SetpieceController {
     const { awarded, combo } = this.deps.state.registerSmash(ev.dollars, ev.label, scoreMult);
     this.deps.audio.playBuildingCollapse();
     this.deps.audio.notifyMusicCollision('heavy', combo);
+    this.deps.bystanders?.scatterFrom(rig.pos, 38, true);
+    this.deps.traffic?.panicSwerveFrom(rig.pos, 32);
     this.deps.highlightRecorder.recordEvent('landmark', ev.label);
     this.deps.particles.emitExplosion(rig.pos.clone().addScaledVector(sUp, 2.2), sUp);
     for (let i = 0; i < 4; i++) {
@@ -439,6 +456,8 @@ export class SetpieceController {
     const { awarded, combo } = this.deps.state.registerSmash(ev.dollars, ev.label, scoreMult);
     this.deps.audio.playSmashSfx('building_smash');
     this.deps.audio.notifyMusicCollision('heavy', combo);
+    this.deps.bystanders?.scatterFrom(rig.pos, 32, true);
+    this.deps.traffic?.panicSwerveFrom(rig.pos, 28);
     this.deps.highlightRecorder.recordEvent('landmark', ev.label);
     this.deps.particles.emitSparks(rig.pos.clone().addScaledVector(bUp, 1.5), rig.fallDir, bUp, 14);
     this.deps.juice.spawnPopup(
@@ -477,6 +496,8 @@ export class SetpieceController {
     const { awarded, combo } = this.deps.state.registerSmash(ev.dollars, ev.label, scoreMult);
     this.deps.audio.playSmashSfx('building_smash');
     this.deps.audio.notifyMusicCollision('heavy', combo);
+    this.deps.bystanders?.scatterFrom(rig.pos, 32, true);
+    this.deps.traffic?.panicSwerveFrom(rig.pos, 28);
     this.deps.highlightRecorder.recordEvent('landmark', ev.label);
     this.deps.particles.emitSparks(rig.pos.clone().addScaledVector(cUp, 1.8), rig.rampDir, cUp, 16);
     this.deps.juice.spawnPopup(
@@ -958,6 +979,32 @@ export class SetpieceController {
     }
     if (anyContainerDirty && cRigsNow.length > 0) {
       cRigsNow[0].mesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Periodically slow/fishtail pursuing cruisers crossing collapsed landmark rubble zones
+    this.rubbleTrapTimer -= dt;
+    if (this.rubbleTrapTimer <= 0) {
+      this.rubbleTrapTimer = 0.25;
+      if (canopyRigNow && canopyState.collapseProgress01 >= 0.85) {
+        police.applyRubbleTrap(canopyRigNow.pos, 8.5, 1.35, particles);
+      }
+      if (wtRigNow && wtState.phase === 'fallen') {
+        this.tmpTrapPos.copy(wtRigNow.pos).addScaledVector(wtRigNow.fallDir, 6.0);
+        police.applyRubbleTrap(this.tmpTrapPos, 7.5, 1.35, particles);
+      }
+      if (lhRigNow && lhState.phase === 'fallen') {
+        this.tmpTrapPos.copy(lhRigNow.pos).addScaledVector(lhRigNow.fallDir, 6.5);
+        police.applyRubbleTrap(this.tmpTrapPos, 7.0, 1.35, particles);
+      }
+      for (let i = 0; i < bbRigsNow.length; i++) {
+        if (this.billboardDrops[i]?.getState().phase !== 'fallen') continue;
+        this.tmpTrapPos.copy(bbRigsNow[i].pos).addScaledVector(bbRigsNow[i].fallDir, 4.8);
+        police.applyRubbleTrap(this.tmpTrapPos, 6.5, 1.25, particles);
+      }
+      for (let i = 0; i < cRigsNow.length; i++) {
+        if (this.containerRamps[i]?.getState().phase !== 'ramp') continue;
+        police.applyRubbleTrap(cRigsNow[i].pos, 5.5, 1.25, particles);
+      }
     }
 
     return slowMoScale;

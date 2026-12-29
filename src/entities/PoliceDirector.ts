@@ -29,6 +29,7 @@ interface PoliceUnit {
   vel: THREE.Vector3;
   flankSide: number; // -1 left, 0 chase, +1 right
   stunTimer: number;
+  rubbleSlowTimer: number;
   ramCooldown: number;
   trailerHitCooldown: number;
   nearMissCooldown: number;
@@ -836,6 +837,34 @@ export class PoliceDirector {
     return blinded;
   }
 
+  /** Collapsed setpiece rubble zone: slows, damps, and fishtails pursuing cruisers without extra draw calls. */
+  applyRubbleTrap(
+    origin: THREE.Vector3,
+    radiusM: number,
+    slowDurationSec: number,
+    particles?: ParticleSystem,
+  ): number {
+    if (!Number.isFinite(slowDurationSec) || slowDurationSec <= 0) return 0;
+    const rSq = radiusM * radiusM;
+    let trapped = 0;
+    for (const u of this.units) {
+      if (u.destroyed) continue;
+      if (u.pos.distanceToSquared(origin) > rSq) continue;
+      const newlyTrapped = u.rubbleSlowTimer <= 0.05;
+      u.rubbleSlowTimer = Math.max(u.rubbleSlowTimer, slowDurationSec);
+      if (newlyTrapped) {
+        u.vel.multiplyScalar(0.6);
+        if (particles) {
+          this._up.copy(u.pos).normalize();
+          this._away.copy(u.forward).negate();
+          particles.emitSparks(this._targetPos.copy(u.pos).addScaledVector(this._up, 0.7), this._away, this._up, 6);
+        }
+      }
+      trapped++;
+    }
+    return trapped;
+  }
+
   /** Ongoing hazard check for the fallen Big Ope Bridge gantry across the highway. */
   checkGantryHazard(
     origin: THREE.Vector3,
@@ -1074,6 +1103,7 @@ export class PoliceDirector {
               u.wreckPitch = 0;
               u.wreckSmokeTimer = 0;
               u.stunTimer = 0;
+              u.rubbleSlowTimer = 0;
               u.ramCooldown = 0;
               u.trailerHitCooldown = 0;
               u.nearMissCooldown = 1.5;
@@ -1116,6 +1146,7 @@ export class PoliceDirector {
       }
 
       if (u.stunTimer > 0) u.stunTimer = Math.max(0, u.stunTimer - dt * heat.stunRecoveryRate);
+      if (u.rubbleSlowTimer > 0) u.rubbleSlowTimer = Math.max(0, u.rubbleSlowTimer - dt * heat.stunRecoveryRate);
       if (u.ramCooldown > 0) u.ramCooldown = Math.max(0, u.ramCooldown - dt);
       if (u.trailerHitCooldown > 0) u.trailerHitCooldown = Math.max(0, u.trailerHitCooldown - dt);
       if (u.nearMissCooldown > 0) u.nearMissCooldown = Math.max(0, u.nearMissCooldown - dt);
@@ -1178,11 +1209,13 @@ export class PoliceDirector {
         parallelTransportForwardInto(u.forward, this._up, u.forward);
         u.vel.multiplyScalar(Math.exp(-1.75 * dt));
       } else {
-        u.forward.applyAxisAngle(this._up, -steer * turnRate * dt);
+        const rubbleFishtail = u.rubbleSlowTimer > 0 ? Math.sin(this.elapsed * 14 + i) * 0.45 : 0;
+        u.forward.applyAxisAngle(this._up, (-steer * turnRate + rubbleFishtail) * dt);
         parallelTransportForwardInto(u.forward, this._up, u.forward);
-        const targetSpd = u.stunTimer > 0 ? 6.0 : gcDist > 38 ? maxSpd * 1.12 : maxSpd;
+        const baseSpd = u.stunTimer > 0 ? 6.0 : gcDist > 38 ? maxSpd * 1.12 : maxSpd;
+        const targetSpd = u.rubbleSlowTimer > 0 ? Math.min(baseSpd, maxSpd * 0.36) : baseSpd;
         this._desiredVel.copy(u.forward).multiplyScalar(targetSpd);
-        u.vel.lerp(this._desiredVel, 1 - Math.exp(-(u.stunTimer > 0 ? 1.5 : 3.6) * dt));
+        u.vel.lerp(this._desiredVel, 1 - Math.exp(-(u.stunTimer > 0 ? 1.5 : u.rubbleSlowTimer > 0 ? 2.4 : 3.6) * dt));
       }
 
       // Cop-vs-cop steering separation + hard positional separation so packs never stack
@@ -1282,7 +1315,7 @@ export class PoliceDirector {
 
         if (u.ramCooldown <= 0) {
           u.ramCooldown = 0.85;
-          if (uType === 'interceptor' && u.stunTimer <= 0) {
+          if (uType === 'interceptor' && u.stunTimer <= 0 && u.rubbleSlowTimer <= 0) {
             result.pitYawKickRad += (u.flankSide >= 0 ? -1 : 1) * 0.22;
           }
           if (playerSpeed > 15.0 || chromeInvincible) {
@@ -1558,6 +1591,7 @@ export class PoliceDirector {
       vel: new THREE.Vector3(),
       flankSide: slotIdx % 3 === 0 ? 0 : slotIdx % 3 === 1 ? -1 : 1,
       stunTimer: 0,
+      rubbleSlowTimer: 0,
       ramCooldown: 0,
       trailerHitCooldown: 0,
       nearMissCooldown: 1.5,
@@ -1590,6 +1624,7 @@ export class PoliceDirector {
     truckForward: THREE.Vector3,
     idx: number,
   ): void {
+    unit.rubbleSlowTimer = 0;
     const up = truckPos.clone().normalize();
     const fwd = parallelTransportForward(truckForward, up);
     const right = new THREE.Vector3().crossVectors(fwd, up).normalize();

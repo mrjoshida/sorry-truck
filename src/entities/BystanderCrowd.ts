@@ -54,6 +54,7 @@ interface BystanderAgent {
   strollSpeed: number;
   walkPhase: number;
   panicTimer: number;
+  panicSpeedScale: number;
   reactTimer: number;
   appeasedCooldown: number;
   diveCooldown: number;
@@ -270,6 +271,7 @@ export class BystanderCrowd {
         strollSpeed: spot.archetype === 'jogger' ? 1.05 : 0.45,
         walkPhase: idx * 1.1,
         panicTimer: 0,
+        panicSpeedScale: 1,
         reactTimer: 0,
         appeasedCooldown: 0,
         diveCooldown: 0,
@@ -429,7 +431,7 @@ export class BystanderCrowd {
     cup.spin.set(9.5, 6.2, -7.8);
   }
 
-  scatterFrom(origin: THREE.Vector3, radius = 30): void {
+  scatterFrom(origin: THREE.Vector3, radius = 30, highIntensity = false): void {
     const rSq = radius * radius;
     for (const a of this.agents) {
       if (a.pos.distanceToSquared(origin) < rSq) {
@@ -438,9 +440,14 @@ export class BystanderCrowd {
         this._away.addScaledVector(this._up, -this._away.dot(this._up));
         if (this._away.lengthSq() < 1e-4) this._away.set(1, 0, 0);
         a.diveDir.copy(this._away.normalize());
-        a.panicTimer = Math.max(a.panicTimer, 2.8);
+        a.panicTimer = Math.max(a.panicTimer, highIntensity ? 3.6 : 2.8);
+        a.panicSpeedScale = highIntensity ? Math.max(a.panicSpeedScale, 1.32) : Math.max(a.panicSpeedScale, 1.0);
         a.behavior = 'dive';
-        if (!a.cupLaunched && (a.archetype === 'commuter' || a.archetype === 'filmer')) {
+        const cupEligible =
+          a.archetype === 'commuter' ||
+          a.archetype === 'filmer' ||
+          (highIntensity && a.archetype === 'news_crew');
+        if (!a.cupLaunched && cupEligible) {
           a.cupLaunched = true;
           this.launchStartledCup(a, this._up);
         }
@@ -466,6 +473,7 @@ export class BystanderCrowd {
         a.forward.copy(this._away.normalize());
       }
       a.panicTimer = 0;
+      a.panicSpeedScale = 1;
       a.reactTimer = APOLOGY_REACT_SEC;
       a.appeasedCooldown = 8.0;
       a.behavior = 'apology_react';
@@ -567,13 +575,15 @@ export class BystanderCrowd {
         a.behavior = 'dive';
         panic01 = Math.min(1, a.panicTimer / 1.4);
         a.walkPhase += safeDt * 16.0;
-        const moveDist = a.pos.distanceToSquared(a.homePos) < 49 ? 5.6 * safeDt : 0;
+        const maxMoveSq = a.panicSpeedScale > 1.1 ? 81 : 49;
+        const moveDist = a.pos.distanceToSquared(a.homePos) < maxMoveSq ? 5.6 * a.panicSpeedScale * safeDt : 0;
         a.pos.addScaledVector(a.diveDir, moveDist).normalize().multiplyScalar(PLANET_RADIUS);
         a.forward.copy(a.diveDir);
-        const hopPhase = a.panicTimer * 5.2;
-        hopAlt = Math.abs(Math.sin(hopPhase)) * 0.62 * panic01;
+        const hopPhase = a.panicTimer * (a.panicSpeedScale > 1.1 ? 6.4 : 5.2);
+        hopAlt = Math.abs(Math.sin(hopPhase)) * (a.panicSpeedScale > 1.1 ? 0.78 : 0.62) * panic01;
         diveTilt = 0.42 * panic01;
         if (a.panicTimer <= 0) {
+          a.panicSpeedScale = 1;
           a.cupLaunched = false;
           a.behavior = a.archetype === 'filmer' || a.archetype === 'news_crew' ? 'film' : 'idle';
         }
@@ -683,6 +693,7 @@ export class BystanderCrowd {
       a.forward.copy(a.homeForward);
       a.behavior = a.strollSpeed > 0 ? 'stroll' : a.archetype === 'filmer' || a.archetype === 'news_crew' ? 'film' : 'idle';
       a.panicTimer = 0;
+      a.panicSpeedScale = 1;
       a.reactTimer = 0;
       a.appeasedCooldown = 0;
       a.diveCooldown = 0;
