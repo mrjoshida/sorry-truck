@@ -110,6 +110,8 @@ export class PoliceDirector {
   private readonly scene: THREE.Scene;
   private template: THREE.Group | null = null;
   private swatTemplate: THREE.Group | null = null;
+  private interceptorTemplate: THREE.Group | null = null;
+  private enforcerTemplate: THREE.Group | null = null;
   private units: PoliceUnit[] = [];
   private spikeStrips: SpikeStrip[] = [];
   private spikeDeployTimer = 10;
@@ -151,22 +153,31 @@ export class PoliceDirector {
 
   private applyMaterialQuality(mat: THREE.MeshStandardMaterial): void {
     const nm = mat.name;
-    if (nm === 'Tire' || nm === 'LightbarRed' || nm === 'LightbarBlue' || nm === 'LightRed' || nm === 'LightBlue') return;
+    if (
+      nm === 'Tire' ||
+      nm === 'TireRubber' ||
+      nm === 'LightbarRed' ||
+      nm === 'LightbarBlue' ||
+      nm === 'LightRed' ||
+      nm === 'LightBlue'
+    ) {
+      return;
+    }
     if (this.isUltra) {
       mat.envMapIntensity = nm === 'Rim' || nm === 'DarkGlass' ? 2.2 : 1.85;
-      if (nm === 'PoliceWhite' || nm === 'PoliceBlack' || nm === 'PoliceDoorDecal') {
+      if (nm === 'PoliceWhite' || nm === 'PoliceBlack' || nm === 'PoliceDoorDecal' || nm === 'InterceptorNavy') {
         mat.roughness = 0.16;
       }
     } else {
       mat.envMapIntensity = 1.0;
-      if (nm === 'PoliceWhite') mat.roughness = 0.24;
+      if (nm === 'PoliceWhite' || nm === 'InterceptorNavy') mat.roughness = 0.24;
       else if (nm === 'PoliceBlack' || nm === 'PoliceDoorDecal') mat.roughness = 0.28;
     }
   }
 
   setGraphicsQuality(quality: GraphicsQuality): void {
     this.isUltra = quality === 'ultra';
-    for (const tpl of [this.template, this.swatTemplate]) {
+    for (const tpl of [this.template, this.swatTemplate, this.interceptorTemplate, this.enforcerTemplate]) {
       tpl?.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const raw = (obj as THREE.Mesh).material;
@@ -189,18 +200,22 @@ export class PoliceDirector {
 
   async load(): Promise<void> {
     const loader = new GLTFLoader();
-    const [suvGltf, swatGltf] = await Promise.all([
+    const [suvGltf, swatGltf, interceptorGltf, enforcerGltf] = await Promise.all([
       loader.loadAsync(versionedAssetUrl('/assets/models/police_suv.glb')),
       loader.loadAsync(versionedAssetUrl('/assets/models/swat_van.glb')).catch(() => null),
+      loader.loadAsync(versionedAssetUrl('/assets/models/state_interceptor.glb')).catch(() => null),
+      loader.loadAsync(versionedAssetUrl('/assets/models/heavy_enforcer.glb')).catch(() => null),
     ]);
     this.template = suvGltf.scene;
     if (swatGltf) this.swatTemplate = swatGltf.scene;
+    if (interceptorGltf) this.interceptorTemplate = interceptorGltf.scene;
+    if (enforcerGltf) this.enforcerTemplate = enforcerGltf.scene;
   }
 
-  /** Pre-compile SUV & SWAT shaders once during load so mid-chase spawns never stall. */
+  /** Pre-compile SUV, SWAT, Interceptor & Enforcer shaders once during load so mid-chase spawns never stall. */
   prewarmShaders(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
     const tempNodes: THREE.Object3D[] = [];
-    for (const tpl of [this.template, this.swatTemplate]) {
+    for (const tpl of [this.template, this.swatTemplate, this.interceptorTemplate, this.enforcerTemplate]) {
       if (!tpl) continue;
       tpl.visible = true;
       scene.add(tpl);

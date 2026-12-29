@@ -23,6 +23,8 @@ Scripts export directly to `public/assets/models/` using repository-relative pat
 | `blender/build_civilian_cars.py` | `civilian_cars.glb` | Builds civilian traffic archetypes (hatchback, pickup, sedan). |
 | `blender/build_news_chopper.py` | `news_chopper.glb` | Builds the CH.04 broadcast news helicopter. |
 | `blender/build_swat_van.py` | `swat_van.glb` | Builds the armored tactical SWAT van. |
+| `blender/build_state_interceptor.py` | `state_interceptor.glb` | Builds the PNW highway-patrol State Interceptor fastback (`<= 10` meshes). |
+| `blender/build_heavy_enforcer.py` | `heavy_enforcer.glb` | Builds the 6x6 County Heavy Enforcer armored tactical wrecker (`<= 10` meshes). |
 | `blender/build_world_props.py` | `world_props.glb` | Builds stylized-PBR world prop meshes. |
 
 ## Hero Truck Node Naming Contract
