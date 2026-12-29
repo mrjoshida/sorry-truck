@@ -847,7 +847,20 @@ def build_hatchback(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
             ],
             0.05, m_trim, root, SWATCH_GLASS, COL_GLASS,
         ))
-        # Dark rocker skirt, side rub strip, door handle & mirror
+        # Dark rocker skirt, flush chrome beltline trim, roof rack rails with feet, side rub strip, door handle & mirror
+        trim_parts.append(make_box(
+            f"Hatch_BeltChrome_{sgn}", (sgn * 0.775, -0.48, 0.942), (0.036, 1.92, 0.028),
+            m_trim, root, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+        ))
+        trim_parts.append(make_box(
+            f"Hatch_RoofRail_{sgn}", (sgn * 0.50, -0.64, 1.468), (0.048, 1.24, 0.038),
+            m_trim, root, bevel=0.008, swatch=SWATCH_TRIM, color_hex=COL_TRIM_DARK,
+        ))
+        for ry in (-0.12, -1.16):
+            trim_parts.append(make_box(
+                f"Hatch_RoofFoot_{sgn}_{ry}", (sgn * 0.50, ry, 1.445), (0.052, 0.10, 0.05),
+                m_trim, root, swatch=SWATCH_TRIM, color_hex=COL_TRIM_DARK,
+            ))
         trim_parts.append(make_box(
             f"Hatch_Rocker_{sgn}", (sgn * 0.855, -0.02, 0.31), (0.06, 1.56, 0.11),
             m_trim, root, bevel=0.0, swatch=SWATCH_TRIM, color_hex=COL_BUMPER,
@@ -1092,6 +1105,34 @@ def build_pickup(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
         ))
         add_mirror(f"Pickup_{sgn}", sgn, 0.83, 0.60, 1.24, m_trim, root, trim_parts)
 
+    # Pickup chrome roll bar mounted cleanly onto bed rail caps (|X|=0.81, Z=1.185) + bed tie-downs
+    for sgn in (-1.0, 1.0):
+        rx = sgn * 0.81
+        trim_parts.append(make_cyl(
+            f"Pickup_RollBarPost_{sgn}", (rx, -0.58, 1.45), 0.038, 0.55,
+            m_trim, root, segs=8, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+        ))
+        trim_parts.append(make_box(
+            f"Pickup_RollBarFoot_{sgn}", (rx, -0.58, 1.20), (0.11, 0.12, 0.04),
+            m_trim, root, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+        ))
+        trim_parts.append(make_box(
+            f"Pickup_RollBarBrace_{sgn}", (rx, -0.96, 1.44), (0.052, 0.88, 0.052),
+            m_trim, root, rot=(0.59, 0.0, 0.0), swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+        ))
+        trim_parts.append(make_box(
+            f"Pickup_RollBarBraceFoot_{sgn}", (rx, -1.32, 1.20), (0.11, 0.12, 0.04),
+            m_trim, root, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+        ))
+        for ty in (-0.82, -1.94):
+            trim_parts.append(make_box(
+                f"Pickup_TieDown_{sgn}_{ty}", (rx, ty, 1.215), (0.045, 0.11, 0.035),
+                m_trim, root, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+            ))
+    trim_parts.append(make_cyl(
+        "Pickup_RollBarTop", (0.0, -0.58, 1.71), 0.040, 1.66,
+        m_trim, root, rot=(0.0, math.pi / 2.0, 0.0), segs=8, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+    ))
     # Heavy bumpers, slatted chrome grille, warm headlights, amber markers, vertical taillights, cargo brake light
     trim_parts.append(make_box(
         "Pickup_BumperF", (0.0, 2.20, 0.50), (1.92, 0.22, 0.26),
@@ -1267,7 +1308,11 @@ def build_sedan(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
             ],
             0.05, m_trim, root, SWATCH_GLASS, COL_GLASS,
         ))
-        # Rocker molding, rub-strip, front+rear door handles, mirror
+        # Rocker molding, flush chrome beltline trim, rub-strip, front+rear door handles, mirror
+        trim_parts.append(make_box(
+            f"Sedan_BeltChrome_{sgn}", (sgn * 0.780, -0.20, 0.938), (0.036, 1.66, 0.028),
+            m_trim, root, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+        ))
         trim_parts.append(make_box(
             f"Sedan_Rocker_{sgn}", (sgn * 0.875, 0.02, 0.31), (0.06, 1.72, 0.11),
             m_trim, root, bevel=0.0, swatch=SWATCH_TRIM, color_hex=COL_BUMPER,
@@ -1316,10 +1361,15 @@ def build_sedan(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
         "Sedan_CHMSL", (0.0, -1.19, 1.065), (0.34, 0.055, 0.04),
         m_trim, root, swatch=SWATCH_TAILLIGHT, color_hex=COL_TAILLIGHT,
     ))
-    trim_parts.append(make_cyl(
-        "Sedan_Exhaust", (0.56, -2.15, 0.27), 0.042, 0.24,
-        m_trim, root, rot=(math.pi / 2.0, 0.0, 0.0), segs=8, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+    trim_parts.append(make_box(
+        "Sedan_TrunkChrome", (0.0, -2.036, 0.84), (1.16, 0.055, 0.032),
+        m_trim, root, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
     ))
+    for ex_x in (-0.56, 0.56):
+        trim_parts.append(make_cyl(
+            f"Sedan_Exhaust_{ex_x}", (ex_x, -2.15, 0.27), 0.042, 0.24,
+            m_trim, root, rot=(math.pi / 2.0, 0.0, 0.0), segs=8, swatch=SWATCH_CHROME, color_hex=COL_CHROME,
+        ))
     for sgn in (-1.0, 1.0):
         trim_parts.append(make_box(
             f"Sedan_Head_{sgn}", (sgn * 0.61, 2.065, 0.67), (0.34, 0.085, 0.135),
@@ -1455,6 +1505,7 @@ def render_lookdev(glb_path: Path) -> None:
     for rname, r in roots.items():
         for child in r.children:
             if "BreakawayHood" in child.name:
+                child.rotation_mode = "XYZ"
                 child.location.z += 0.42
                 child.rotation_euler.x -= 0.42
     cam.location = mathutils.Vector((-5.2, -9.8, 3.4))

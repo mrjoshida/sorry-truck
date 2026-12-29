@@ -95,10 +95,13 @@ def make_swat_decal_image(name: str = "SwatDecalTex") -> bpy.types.Image:
     draw_text(arr, main_txt, (w - main_w) // 2 + 5, 88 + 5, main_scale, (6, 8, 12, 255), gap=1)
     draw_text(arr, main_txt, (w - main_w) // 2, 88, main_scale, (244, 246, 250, 255), gap=1)
 
-    # Subtle diagonal bottom unit tag: "UNIT 04"
+    # Bottom unit tag + subtle tactical amber hazard chevrons
     tag = "UNIT 04"
     tag_w = len(tag) * 6 * 3 - 3
-    draw_text(arr, tag, (w - tag_w) // 2, 220, 3, (215, 220, 230, 255), gap=1)
+    draw_text(arr, tag, (w - tag_w) // 2, 220, 3, (232, 236, 244, 255), gap=1)
+    for x in range(16, w - 16, 28):
+        arr[200:210, x : min(w - 16, x + 14)] = (242, 184, 30, 255)
+        arr[200:210, min(w - 16, x + 14) : min(w - 16, x + 28)] = (24, 28, 36, 255)
 
     img = bpy.data.images.new(name, width=w, height=h, alpha=False)
     flipped = np.flipud(arr).astype(np.float32) / 255.0
@@ -291,10 +294,10 @@ def build_swat_van() -> None:
     decal_img = make_swat_decal_image()
 
     # Tactical matte charcoal & cool slate-navy armor palette
-    mat_armor = make_mat("SwatArmor", (0.042, 0.052, 0.075, 1.0), metallic=0.32, roughness=0.56)
-    mat_trim = make_mat("SwatNavyTrim", (0.082, 0.112, 0.168, 1.0), metallic=0.40, roughness=0.42)
-    mat_steel = make_mat("HeavySteel", (0.18, 0.20, 0.23, 1.0), metallic=0.86, roughness=0.34)
-    mat_glass = make_mat("DarkGlass", (0.020, 0.038, 0.065, 1.0), metallic=0.72, roughness=0.06)
+    mat_armor = make_mat("SwatArmor", (0.042, 0.052, 0.075, 1.0), metallic=0.34, roughness=0.54)
+    mat_trim = make_mat("SwatNavyTrim", (0.088, 0.122, 0.184, 1.0), metallic=0.44, roughness=0.38)
+    mat_steel = make_mat("HeavySteel", (0.20, 0.22, 0.26, 1.0), metallic=0.90, roughness=0.28)
+    mat_glass = make_mat("DarkGlass", (0.018, 0.040, 0.074, 1.0), metallic=0.82, roughness=0.04)
     mat_decal = make_mat("SwatDecal", (1.0, 1.0, 1.0, 1.0), metallic=0.16, roughness=0.46, image=decal_img)
     mat_tire = make_mat("TireRubber", (0.035, 0.035, 0.040, 1.0), metallic=0.04, roughness=0.88)
     mat_rim = make_mat("WheelSteel", (0.44, 0.47, 0.52, 1.0), metallic=0.88, roughness=0.28)
@@ -370,16 +373,25 @@ def build_swat_van() -> None:
         add_box(f"WindshieldBar_{bx}", (bx, 1.44, 2.06), (0.065, 0.09, 0.44), mat_steel, root, rot=(0.40, 0.0, 0.0), bevel=0.01)
     add_box("WindshieldBarTop", (0.0, 1.36, 2.25), (2.10, 0.10, 0.065), mat_steel, root, rot=(0.40, 0.0, 0.0), bevel=0.01)
     add_box("WindshieldBarBot", (0.0, 1.52, 1.87), (2.10, 0.10, 0.065), mat_steel, root, rot=(0.40, 0.0, 0.0), bevel=0.01)
+    add_box("WindshieldSunVisor", (0.0, 1.24, 2.32), (2.18, 0.30, 0.07), mat_trim, root, rot=(-0.24, 0.0, 0.0), bevel=0.02)
 
-    # Side running boards & rear heavy tactical step bumper + door handles + turret ring lip
+    # Side running boards, louver strips, rear tactical step treads & door handles
     for sgn in (-1.0, 1.0):
         add_box(f"StepRail_{sgn}", (sgn * 1.28, 0.08, 0.46), (0.20, 2.28, 0.08), mat_steel, root, bevel=0.015)
         add_box(f"RearHandle_{sgn}", (sgn * 0.12, -2.79, 1.72), (0.055, 0.075, 0.22), mat_steel, root, bevel=0.01)
+        add_box(f"RearGrabRail_{sgn}", (sgn * 1.08, -2.77, 1.56), (0.045, 0.055, 0.78), mat_steel, root, bevel=0.01)
+        for rz in (1.22, 1.90):
+            add_box(f"RearGrabBracket_{sgn}_{rz}", (sgn * 1.08, -2.725, rz), (0.045, 0.12, 0.05), mat_steel, root)
+        add_box(f"SpotlightBezel_{sgn}", (sgn * 0.88, 1.01, 2.46), (0.25, 0.08, 0.17), mat_steel, root, bevel=0.015)
+        for ly in (-0.36, -1.20, -2.02):
+            add_box(f"TroopLouver_{sgn}_{ly}", (sgn * 1.245, ly, 1.92), (0.03, 0.46, 0.04), mat_steel, root)
+        add_cyl(f"CommsWhip_{sgn}", (sgn * 0.72, -2.26, 2.74), 0.018, 0.62, mat_steel, root, rot=(-0.10, 0.0, 0.0), verts=8)
     add_box("RearStepBumper", (0.0, -2.86, 0.54), (2.38, 0.34, 0.20), mat_steel, root, bevel=0.025)
+    for tx in (-0.75, -0.25, 0.25, 0.75):
+        add_box(f"StepTread_{tx}", (tx, -2.88, 0.65), (0.34, 0.24, 0.025), mat_trim, root)
     add_box("RearBumperDropL", (-0.88, -2.76, 0.68), (0.14, 0.20, 0.22), mat_steel, root, bevel=0.015)
     add_box("RearBumperDropR", (0.88, -2.76, 0.68), (0.14, 0.20, 0.22), mat_steel, root, bevel=0.015)
     add_box("LightbarFrame", (0.0, 0.86, 2.48), (1.58, 0.30, 0.09), mat_steel, root, bevel=0.015)
-    add_cyl("CommsWhip", (0.72, -2.26, 2.74), 0.018, 0.62, mat_steel, root, rot=(-0.10, 0.0, 0.0), verts=8)
     add_cyl("TurretRim", (0.0, -0.58, 2.57), 0.50, 0.06, mat_steel, root, verts=16)
 
     # --- 4. BALLISTIC GLASS SLITS (cleanly proud of CabSlope front face!) ---
