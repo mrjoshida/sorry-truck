@@ -605,6 +605,7 @@ export class NewsChopper {
     wantedStars: number,
     isBusted: boolean,
     timeSec: number,
+    swoopCooldownSec = 18.0,
   ): void {
     const shouldShow = wantedStars >= 4;
     if (!shouldShow) {
@@ -627,7 +628,7 @@ export class NewsChopper {
     } else if (!isBusted && this.swattedTimer <= 0 && this.dazzleTimer <= 0) {
       this.periodicSwoopTimer -= safeDt;
       if (this.periodicSwoopTimer <= 0) {
-        this.periodicSwoopTimer = 18.0;
+        this.periodicSwoopTimer = Math.max(6.0, swoopCooldownSec);
         this.swoopTimer = 3.2;
       }
     }

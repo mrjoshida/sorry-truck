@@ -46,6 +46,7 @@ import {
 } from './entities/CivilianTraffic';
 import { NewsChopper } from './entities/NewsChopper';
 import { GameState } from './core/GameState';
+import { computePoliceHeat, type PoliceHeatTier } from './core/PoliceEscalation';
 import { JobFormManager } from './core/JobFormManager';
 import { HighlightRecorder } from './core/HighlightRecorder';
 import { TruckDamageModel } from './core/TruckDamageModel';
@@ -187,6 +188,7 @@ async function bootstrap(): Promise<void> {
   let skidTimer = 0;
   let prevBareRims = false;
   let prevWantedStars = 0;
+  let prevPoliceHeatTier: PoliceHeatTier = 0;
   let priorityHeadlineHoldTimer = 0;
   let initialBestScore = Number(localStorage.getItem('sorry_truck_pb') || '0') || 0;
   let newRecordAnnounced = false;
@@ -359,7 +361,7 @@ async function bootstrap(): Promise<void> {
     chaseCam.snapNextFrame();
     frameSampleIdx = 0;
     frameSampleCount = 0;
-    qualityGraceFrames = 20;
+    qualityGraceFrames = 6;
     renderer.setPerformanceTier('high');
     state.startRun(isTouchDevice);
     hud.setMissionState(missions.getCurrentMission());
@@ -368,6 +370,7 @@ async function bootstrap(): Promise<void> {
     hitStopTimer = 0;
     prevBareRims = false;
     prevWantedStars = 0;
+    prevPoliceHeatTier = 0;
     priorityHeadlineHoldTimer = 0;
     initialBestScore = Number(localStorage.getItem('sorry_truck_pb') || '0') || 0;
     newRecordAnnounced = false;
@@ -1431,6 +1434,7 @@ async function bootstrap(): Promise<void> {
         if (!isInvincible) {
           const bustedNow = state.applyDamage(
             impactSpeed * 0.45 * jobForms.getBuildingDamageTakenScale(),
+            'HEAVY IMPACT',
           );
           if (bustedNow) triggerBusted();
         }
@@ -1780,7 +1784,8 @@ async function bootstrap(): Promise<void> {
     // Tick building cooldowns, rubble debris physics & visibility culling every step
     worldHandle.buildingArchitect.update(dt, truckPos);
 
-    // 3. 1-to-5-star Police Director + Spike Strips + Near-Miss + CH.04 News Chopper
+    // 3. Score-scaled Police Director + Spike Strips + Near-Miss + CH.04 News Chopper
+    const policeHeat = computePoliceHeat(snap.apologiesOwed, state.getWantedStars());
     const policeRes = police.update(
       dt,
       truckPos,
@@ -1792,6 +1797,7 @@ async function bootstrap(): Promise<void> {
       truckAlt,
       isInvincible,
       buildings,
+      snap.apologiesOwed,
     );
 
     if (!isBusted) {
@@ -1849,13 +1855,25 @@ async function bootstrap(): Promise<void> {
       if (policeRes.shoveToPlayer.lengthSq() > 0.01) {
         truck.applyExternalShove(policeRes.shoveToPlayer, policeRes.shoveToPlayer.length());
       }
+      if (!isInvincible && Math.abs(policeRes.pitYawKickRad) > 0.001) {
+        truck.applyPitYawKick(policeRes.pitYawKickRad);
+        chaseCam.addShake(0.35);
+      }
       let bustedNow = false;
       if (!isInvincible && policeRes.damageToPlayer > 0) {
         truck.triggerWince(Math.min(1, policeRes.damageToPlayer / 8));
-        bustedNow = state.applyDamage(policeRes.damageToPlayer);
+        bustedNow = state.applyDamage(
+          policeRes.damageToPlayer,
+          policeRes.spikeStripHit ? 'SPIKE STRIP' : 'POLICE RAM',
+        );
       }
       if (!bustedNow) {
-        bustedNow = state.update(dt, truck.getSpeed(), policeRes.nearbyWithin11m);
+        bustedNow = state.update(
+          dt,
+          truck.getSpeed(),
+          policeRes.nearbyWithin11m,
+          policeHeat.boxedInFillRate,
+        );
       }
       if (bustedNow) {
         triggerBusted();
@@ -1882,6 +1900,17 @@ async function bootstrap(): Promise<void> {
     }
     prevWantedStars = starsNow;
 
+    if (!isBusted && policeHeat.tier > prevPoliceHeatTier && policeHeat.tierLabel) {
+      audio.playRadioSquelch();
+      state.showBanner(policeHeat.tierLabel);
+      juice.spawnPopup(
+        truckPos.clone().addScaledVector(upNow, 5.2),
+        policeHeat.tierLabel,
+        '#facc15',
+      );
+    }
+    prevPoliceHeatTier = policeHeat.tier;
+
     if (!isBusted && !newRecordAnnounced && initialBestScore > 0) {
       if (state.getSnapshot().apologiesOwed > initialBestScore) {
         newRecordAnnounced = true;
@@ -1890,7 +1919,15 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    chopper.update(dt, truckPos, truckFwd, starsNow, isBusted, elapsedSec);
+    chopper.update(
+      dt,
+      truckPos,
+      truckFwd,
+      starsNow,
+      isBusted,
+      elapsedSec,
+      policeHeat.chopperSwoopCooldownSec,
+    );
 
     // Step articulated TIMBER BOSS logging trailer, solid shield hits, drift whip wrecks & heavy log shedding
     if (loggingTrailer.isAttached() && !isBusted) {

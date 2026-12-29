@@ -902,6 +902,20 @@ body {
 .star.lit-blue {
   color: #3b82f6;
 }
+.wanted-stars.overdrive .star {
+  animation: star-overdrive-pulse 0.9s ease-in-out infinite alternate;
+}
+.wanted-stars.overdrive-max .star {
+  animation-duration: 0.45s;
+}
+@keyframes star-overdrive-pulse {
+  from {
+    text-shadow: 2px 2px 0 #000, 0 0 8px rgba(255, 45, 67, 0.75);
+  }
+  to {
+    text-shadow: 2px 2px 0 #000, 0 0 14px rgba(250, 204, 21, 0.95);
+  }
+}
 
 /* Bare floating GTA cash counter: zero card box! */
 .cash-block {

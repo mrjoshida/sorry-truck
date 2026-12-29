@@ -151,7 +151,7 @@ describe('GameState (Scoring, Polite Destruction, Wanted Stars, Vocal Arc, BUSTE
     expect(gs.getSnapshot().distanceMeters).toBe(0);
   });
 
-  it('applies diminishing returns to repeated repairs and escalates 5-star wear over time', () => {
+  it('applies diminishing returns to repeated repairs, removes passive 5-star wear, and records bustedCause', () => {
     const gs = new GameState();
     gs.startRun();
 
@@ -165,25 +165,33 @@ describe('GameState (Scoring, Polite Destruction, Wanted Stars, Vocal Arc, BUSTE
     expect(gs.repairRig(20)).toBe(90);
     expect(gs.repairRig(20)).toBe(97);
 
-    // startRun resets repair fatigue
+    // startRun resets repair fatigue and bustedCause
     gs.startRun();
     gs.applyDamage(60); // 40
     expect(gs.repairRig(20)).toBe(60);
+    expect(gs.getSnapshot().bustedCause).toBeNull();
+    expect(gs.getSnapshot().bustedDetail).toBe('');
 
-    // Escalating 5-star attrition: later 5-star second costs more health than first
+    // Zero passive HP drain at 5 stars when driving cleanly without police hits
     gs.startRun();
     for (let i = 0; i < 14; i++) gs.registerSmash(25000, 'GAS PUMP');
     expect(gs.getWantedStars()).toBe(5);
-    const earlyBefore = gs.getSnapshot().health;
-    gs.update(1.0, 20, 0);
-    const earlyDrop = earlyBefore - gs.getSnapshot().health;
+    const hpBefore = gs.getSnapshot().health;
+    for (let i = 0; i < 40; i++) {
+      expect(gs.update(1.0, 25, 0)).toBe(false);
+    }
+    expect(gs.getSnapshot().health).toBe(hpBefore);
 
-    // Advance 30s at low speed so fiveStarSec climbs without draining via early ticks
-    gs.update(30.0, 5, 0);
-    const lateBefore = gs.getSnapshot().health;
-    gs.update(1.0, 20, 0);
-    const lateDrop = lateBefore - gs.getSnapshot().health;
+    // Scaled boxed-in rate arrests faster and stamps bustedCause = 'boxed_in'
+    expect(gs.update(2.3, 1.0, 2, 1.35)).toBe(true);
+    expect(gs.getSnapshot().phase).toBe('busted');
+    expect(gs.getSnapshot().bustedCause).toBe('boxed_in');
+    expect(gs.getSnapshot().bustedDetail).toBe('BOXED IN BY POLICE');
 
-    expect(lateDrop).toBeGreaterThan(earlyDrop + 0.8);
+    // Damage arrest stamps bustedCause = 'health' and caller sourceLabel
+    gs.startRun();
+    expect(gs.applyDamage(105, 'POLICE RAM')).toBe(true);
+    expect(gs.getSnapshot().bustedCause).toBe('health');
+    expect(gs.getSnapshot().bustedDetail).toBe('POLICE RAM');
   });
 });

@@ -964,6 +964,18 @@ export class SorryTruck {
     }
   }
 
+  /** Lateral PIT maneuver yaw impulse imparted by State Patrol Interceptors. */
+  applyPitYawKick(yawDeltaRad: number): void {
+    if (this.bustedPoseActive || !Number.isFinite(yawDeltaRad)) return;
+    const clampedYaw = THREE.MathUtils.clamp(yawDeltaRad, -0.38, 0.38);
+    if (Math.abs(clampedYaw) < 1e-4) return;
+    const up = this.pos.clone().normalize();
+    this.forward.applyAxisAngle(up, clampedYaw);
+    this.forward.copy(parallelTransportForward(this.forward, up));
+    this.bodyRoll += THREE.MathUtils.clamp(-clampedYaw * 0.45, -0.18, 0.18);
+    this.syncTransform();
+  }
+
   /** Soft trunk bounce when bumping a tree below felling speed. */
   applyTreePush(pushOut: THREE.Vector3, slowImpactSpeed: number): void {
     if (this.bustedPoseActive || pushOut.lengthSq() < 1e-6) return;
