@@ -236,7 +236,9 @@ async function bootstrap(): Promise<void> {
     audio.triggerBustedSequence();
     newsTicker.pushEvent('busted');
     touchControls.setVisible(false);
-    void versionWatcher.checkForUpdate(false);
+    void versionWatcher.checkForUpdate(false).then((hasUpdate) => {
+      if (hasUpdate) modal.setUpdateAvailable(true);
+    });
 
     if (bustedReceiptTimeout !== null) window.clearTimeout(bustedReceiptTimeout);
     // Let the turntable scratch -> bleak cooling engine silence -> defeated muttering play for 2.6s before stamping BUSTED!
@@ -425,6 +427,14 @@ async function bootstrap(): Promise<void> {
         },
         () => renderer.render(),
       ),
+    {
+      isUpdateAvailable: () => versionWatcher.isUpdateAvailable(),
+      reloadNow: () => {
+        if (!versionWatcher.reloadIfUpdatePending()) {
+          window.location.reload();
+        }
+      },
+    },
   );
 
   let activeBroadcastLook: PhotoFilter = loadSavedBroadcastLook();

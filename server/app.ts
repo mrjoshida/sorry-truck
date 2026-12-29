@@ -8,6 +8,14 @@ import {
   type LeaderboardStore,
   type ScoreEntry,
 } from './leaderboardStore.js';
+import {
+  hashPlayerId,
+  logLeaderboardRejection,
+  sanitizePlayerName,
+  validateScoreSubmission,
+} from './leaderboardValidation.js';
+
+export { sanitizePlayerName };
 
 export interface AppOptions {
   store?: LeaderboardStore;
@@ -30,13 +38,59 @@ const MIME_TYPES: Record<string, string> = {
   '.wasm': 'application/wasm',
 };
 
-export function sanitizePlayerName(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  return raw
-    .replace(/[^A-Za-z0-9 _!.\-]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 12);
+const MAX_BODY_BYTES = 2048;
+const RATE_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 5;
+const REJECT_LIMIT_MAX = 20;
+const MAX_BUCKETS = 500;
+
+function pruneBuckets(buckets: Map<string, number[]>, now: number): void {
+  if (buckets.size <= MAX_BUCKETS) return;
+  for (const [key, timestamps] of buckets.entries()) {
+    const active = timestamps.filter((ts) => now - ts < RATE_WINDOW_MS);
+    if (active.length === 0) {
+      buckets.delete(key);
+    } else if (active.length !== timestamps.length) {
+      buckets.set(key, active);
+    }
+  }
+}
+
+async function readBoundedJson(req: Request): Promise<Record<string, unknown> | null> {
+  const contentLength = Number(req.headers.get('content-length') ?? '0');
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+    return null;
+  }
+  const reader = req.body?.getReader();
+  if (!reader) return null;
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(merged)) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export function createApp(opts: AppOptions = {}): Hono {
@@ -49,8 +103,9 @@ export function createApp(opts: AppOptions = {}): Hono {
   let cachedScores: ScoreEntry[] | null = null;
   let cachedAt = 0;
 
-  // Simple in-memory per-IP rate limiter: 5 submissions per 60s
+  // In-memory per-IP rate limiters: 5 valid submissions/min + 20 invalid/min throttle
   const rateBuckets = new Map<string, number[]>();
+  const rejectBuckets = new Map<string, number[]>();
 
   const leaderboardCacheHeader = `public, max-age=${Math.max(0, Math.round(cacheTtlMs / 1000))}, s-maxage=${Math.max(0, Math.round(cacheTtlMs / 1000))}`;
 
@@ -91,70 +146,66 @@ export function createApp(opts: AppOptions = {}): Hono {
       c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
       c.req.header('x-real-ip') ||
       'unknown';
-
     const now = Date.now();
-    const recent = (rateBuckets.get(ip) ?? []).filter((ts) => now - ts < 60_000);
-    if (recent.length >= 5) {
+    pruneBuckets(rateBuckets, now);
+    pruneBuckets(rejectBuckets, now);
+
+    const recordRejection = (
+      error: Parameters<typeof logLeaderboardRejection>[1],
+      meta: Parameters<typeof logLeaderboardRejection>[2],
+    ) => {
+      const recentRejects = (rejectBuckets.get(ip) ?? []).filter((ts) => now - ts < RATE_WINDOW_MS);
+      if (recentRejects.length >= REJECT_LIMIT_MAX) {
+        return c.json({ error: 'rate_limited', message: 'Slow down! Too many invalid requests.' }, 429);
+      }
+      recentRejects.push(now);
+      rejectBuckets.set(ip, recentRejects);
+      logLeaderboardRejection('hono', error, meta);
+      return c.json({ error }, 400);
+    };
+
+    const body = await readBoundedJson(c.req.raw);
+    if (!body) {
+      return recordRejection('invalid_json', { reason: 'invalid_json' });
+    }
+
+    // Validate before checking/bumping valid submission quota so typos never burn a player's 5/min quota
+    const validation = validateScoreSubmission(body);
+    if (!validation.ok) {
+      return recordRejection(validation.error, validation.meta);
+    }
+    const validated = validation.data;
+
+    // Reserve the slot synchronously before any async work to prevent concurrent TOCTOU bursts
+    const recent = (rateBuckets.get(ip) ?? []).filter((ts) => now - ts < RATE_WINDOW_MS);
+    if (recent.length >= RATE_LIMIT_MAX) {
       return c.json({ error: 'rate_limited', message: 'Slow down! Max 5 submissions per minute.' }, 429);
     }
+    recent.push(now);
+    rateBuckets.set(ip, recent);
 
-    let body: Record<string, unknown>;
-    try {
-      body = (await c.req.json()) as Record<string, unknown>;
-    } catch {
-      return c.json({ error: 'invalid_json' }, 400);
-    }
-
-    const name = sanitizePlayerName(body.name);
-    const apologiesOwed = Number(body.apologiesOwed);
-    const apologiesYelled = Number(body.apologiesYelled);
-    const maxStars = Number(body.maxStars);
-    const survivalSec = Number(body.survivalSec);
-
-    if (!name || name.length < 1) {
-      return c.json({ error: 'invalid_name' }, 400);
-    }
-    if (
-      !Number.isFinite(apologiesOwed) ||
-      !Number.isFinite(apologiesYelled) ||
-      !Number.isFinite(maxStars) ||
-      !Number.isFinite(survivalSec)
-    ) {
-      return c.json({ error: 'invalid_numbers' }, 400);
-    }
-    if (
-      apologiesOwed < 0 ||
-      apologiesYelled < 0 ||
-      maxStars < 0 ||
-      maxStars > 5 ||
-      survivalSec < 1 ||
-      survivalSec > 3600
-    ) {
-      return c.json({ error: 'out_of_range' }, 400);
-    }
-    // Anti-cheat sanity bound: reachable max score per second (x10 combo + 3x powerups + setpieces + cop wrecks)
-    const maxPlausibleScore = Math.round(survivalSec * 4_000_000 + 12_000_000);
-    if (apologiesOwed > maxPlausibleScore) {
-      return c.json({ error: 'implausible_score' }, 400);
-    }
-
+    const playerIdHash = validated.playerId ? await hashPlayerId(validated.playerId) : null;
     const entry: ScoreEntry = {
       id: randomUUID(),
-      name,
-      apologiesOwed: Math.round(apologiesOwed),
-      apologiesYelled: Math.min(2000, Math.round(apologiesYelled)),
-      maxStars: Math.round(maxStars),
-      survivalSec: Math.round(survivalSec),
+      name: validated.name,
+      apologiesOwed: validated.apologiesOwed,
+      apologiesYelled: validated.apologiesYelled,
+      maxStars: validated.maxStars,
+      survivalSec: validated.survivalSec,
       createdAt: new Date().toISOString(),
     };
 
     try {
-      await store.addScore(entry);
-      recent.push(now);
-      rateBuckets.set(ip, recent);
-      cachedScores = null; // Invalidate read cache so new score appears immediately!
-      return c.json({ entry }, 201);
+      const result = await store.upsertScore(entry, playerIdHash);
+      if (result.updated) {
+        cachedScores = null; // Invalidate read cache so new PB appears immediately!
+      }
+      return c.json({ entry: result.entry, updated: result.updated }, result.updated ? 201 : 200);
     } catch (err) {
+      // Roll back the reserved slot only if the store itself failed
+      const idx = recent.indexOf(now);
+      if (idx !== -1) recent.splice(idx, 1);
+      rateBuckets.set(ip, recent);
       console.error('Leaderboard write failed:', err);
       return c.json({ error: 'store_write_failed' }, 503);
     }
