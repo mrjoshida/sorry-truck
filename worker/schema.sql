@@ -5,11 +5,16 @@ CREATE TABLE IF NOT EXISTS scores (
   apologies_yelled INTEGER NOT NULL CHECK (apologies_yelled >= 0),
   max_stars INTEGER NOT NULL CHECK (max_stars >= 0 AND max_stars <= 5),
   survival_sec INTEGER NOT NULL CHECK (survival_sec >= 1 AND survival_sec <= 3600),
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  player_id_hash TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_scores_rank
   ON scores (apologies_owed DESC, survival_sec DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scores_player_hash
+  ON scores (player_id_hash)
+  WHERE player_id_hash IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS rate_limits (
   ip_hash TEXT PRIMARY KEY,

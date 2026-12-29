@@ -1,3 +1,9 @@
+import {
+  hashPlayerId,
+  logLeaderboardRejection,
+  validateScoreSubmission,
+} from '../server/leaderboardValidation';
+
 interface ScoreRow {
   id: string;
   name: string;
@@ -24,6 +30,24 @@ const RATE_LIMIT_MAX = 5;
 const LEADERBOARD_LIMIT = 25;
 const PRUNE_KEEP_ROWS = 100;
 const CACHE_TTL_SEC = 15;
+const REJECT_LOG_COOLDOWN_MS = 10_000;
+const MAX_REJECT_LOG_KEYS = 500;
+const lastRejectLogByReason = new Map<string, number>();
+
+function maybeLogWorkerRejection(
+  error: Parameters<typeof logLeaderboardRejection>[1],
+  meta: Parameters<typeof logLeaderboardRejection>[2],
+  nowMs: number,
+): void {
+  const key = `${error}:${meta.buildId ?? 'none'}`;
+  const last = lastRejectLogByReason.get(key) ?? 0;
+  if (nowMs - last < REJECT_LOG_COOLDOWN_MS) return;
+  if (lastRejectLogByReason.size >= MAX_REJECT_LOG_KEYS) {
+    lastRejectLogByReason.clear();
+  }
+  lastRejectLogByReason.set(key, nowMs);
+  logLeaderboardRejection('worker', error, meta);
+}
 
 function json(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -33,15 +57,6 @@ function json(body: unknown, status = 200, extraHeaders: Record<string, string> 
       ...extraHeaders,
     },
   });
-}
-
-function sanitizePlayerName(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  return raw
-    .replace(/[^A-Za-z0-9 _!.\-]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 12);
 }
 
 async function hashClientIp(ip: string): Promise<string> {
@@ -104,7 +119,7 @@ async function handleGetLeaderboard(env: Env): Promise<Response> {
     const { results } = await env.DB.prepare(
       `SELECT id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at
        FROM scores
-       ORDER BY apologies_owed DESC, survival_sec DESC
+       ORDER BY apologies_owed DESC, survival_sec DESC, created_at ASC
        LIMIT ?`,
     )
       .bind(LEADERBOARD_LIMIT)
@@ -123,31 +138,28 @@ async function handleGetLeaderboard(env: Env): Promise<Response> {
 }
 
 async function checkAndBumpRateLimit(env: Env, ipHash: string, nowMs: number): Promise<boolean> {
-  const existing = await env.DB.prepare(
-    'SELECT window_start_ms, hits FROM rate_limits WHERE ip_hash = ?',
+  const result = await env.DB.prepare(
+    `INSERT INTO rate_limits (ip_hash, window_start_ms, hits)
+     VALUES (?, ?, 1)
+     ON CONFLICT(ip_hash) DO UPDATE SET
+       window_start_ms = CASE WHEN (? - rate_limits.window_start_ms) >= ? THEN ? ELSE rate_limits.window_start_ms END,
+       hits = CASE WHEN (? - rate_limits.window_start_ms) >= ? THEN 1 ELSE rate_limits.hits + 1 END
+     WHERE (? - rate_limits.window_start_ms) >= ? OR rate_limits.hits < ?`,
   )
-    .bind(ipHash)
-    .first<{ window_start_ms: number; hits: number }>();
-
-  if (!existing || nowMs - existing.window_start_ms >= RATE_WINDOW_MS) {
-    await env.DB.prepare(
-      `INSERT INTO rate_limits (ip_hash, window_start_ms, hits)
-       VALUES (?, ?, 1)
-       ON CONFLICT(ip_hash) DO UPDATE SET window_start_ms = excluded.window_start_ms, hits = 1`,
+    .bind(
+      ipHash,
+      nowMs,
+      nowMs,
+      RATE_WINDOW_MS,
+      nowMs,
+      nowMs,
+      RATE_WINDOW_MS,
+      nowMs,
+      RATE_WINDOW_MS,
+      RATE_LIMIT_MAX,
     )
-      .bind(ipHash, nowMs)
-      .run();
-    return true;
-  }
-
-  if (existing.hits >= RATE_LIMIT_MAX) {
-    return false;
-  }
-
-  await env.DB.prepare('UPDATE rate_limits SET hits = hits + 1 WHERE ip_hash = ?')
-    .bind(ipHash)
     .run();
-  return true;
+  return (result.meta?.changes ?? 0) > 0;
 }
 
 async function handlePostLeaderboard(
@@ -155,48 +167,23 @@ async function handlePostLeaderboard(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
+  const nowMs = Date.now();
   // Parse and validate JSON BEFORE bumping rate limit so typos never burn a valid player's quota
   const body = await readBoundedJson(request);
   if (!body) {
+    maybeLogWorkerRejection('invalid_json', { reason: 'invalid_json' }, nowMs);
     return json({ error: 'invalid_json' }, 400);
   }
 
-  const name = sanitizePlayerName(body.name);
-  const apologiesOwed = Number(body.apologiesOwed);
-  const apologiesYelled = Number(body.apologiesYelled);
-  const maxStars = Number(body.maxStars);
-  const survivalSec = Number(body.survivalSec);
-
-  if (!name || name.length < 1) {
-    return json({ error: 'invalid_name' }, 400);
+  const validation = validateScoreSubmission(body);
+  if (!validation.ok) {
+    maybeLogWorkerRejection(validation.error, validation.meta, nowMs);
+    return json({ error: validation.error }, 400);
   }
-  if (
-    !Number.isFinite(apologiesOwed) ||
-    !Number.isFinite(apologiesYelled) ||
-    !Number.isFinite(maxStars) ||
-    !Number.isFinite(survivalSec)
-  ) {
-    return json({ error: 'invalid_numbers' }, 400);
-  }
-  if (
-    apologiesOwed < 0 ||
-    apologiesYelled < 0 ||
-    maxStars < 0 ||
-    maxStars > 5 ||
-    survivalSec < 1 ||
-    survivalSec > 3600
-  ) {
-    return json({ error: 'out_of_range' }, 400);
-  }
-
-  const maxPlausibleScore = Math.round(survivalSec * 4_000_000 + 12_000_000);
-  if (apologiesOwed > maxPlausibleScore) {
-    return json({ error: 'implausible_score' }, 400);
-  }
+  const validated = validation.data;
 
   const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
   const ipHash = await hashClientIp(ip);
-  const nowMs = Date.now();
 
   try {
     const allowed = await checkAndBumpRateLimit(env, ipHash, nowMs);
@@ -208,51 +195,95 @@ async function handlePostLeaderboard(
     }
   } catch (err) {
     console.error(JSON.stringify({ event: 'rate_limit_check_failed', error: String(err) }));
+    return json({ error: 'store_unavailable' }, 503);
   }
 
+  const playerIdHash = validated.playerId ? await hashPlayerId(validated.playerId) : null;
   const entry: ScoreEntry = {
     id: crypto.randomUUID(),
-    name,
-    apologiesOwed: Math.round(apologiesOwed),
-    apologiesYelled: Math.min(2000, Math.round(apologiesYelled)),
-    maxStars: Math.round(maxStars),
-    survivalSec: Math.round(survivalSec),
+    name: validated.name,
+    apologiesOwed: validated.apologiesOwed,
+    apologiesYelled: validated.apologiesYelled,
+    maxStars: validated.maxStars,
+    survivalSec: validated.survivalSec,
     createdAt: new Date().toISOString(),
   };
 
   try {
-    await env.DB.prepare(
-      `INSERT INTO scores (id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        entry.id,
-        entry.name,
-        entry.apologiesOwed,
-        entry.apologiesYelled,
-        entry.maxStars,
-        entry.survivalSec,
-        entry.createdAt,
+    let canonicalEntry: ScoreEntry | null = entry;
+    let updated = true;
+
+    if (playerIdHash) {
+      const writeResult = await env.DB.prepare(
+        `INSERT INTO scores (id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at, player_id_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(player_id_hash) WHERE player_id_hash IS NOT NULL DO UPDATE SET
+           name = excluded.name,
+           apologies_owed = excluded.apologies_owed,
+           apologies_yelled = excluded.apologies_yelled,
+           max_stars = excluded.max_stars,
+           survival_sec = excluded.survival_sec,
+           created_at = excluded.created_at
+         WHERE excluded.apologies_owed > scores.apologies_owed`,
       )
-      .run();
+        .bind(
+          entry.id,
+          entry.name,
+          entry.apologiesOwed,
+          entry.apologiesYelled,
+          entry.maxStars,
+          entry.survivalSec,
+          entry.createdAt,
+          playerIdHash,
+        )
+        .run();
+
+      updated = (writeResult.meta?.changes ?? 0) > 0;
+      const stored = await env.DB.prepare(
+        `SELECT id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at
+         FROM scores
+         WHERE player_id_hash = ?`,
+      )
+        .bind(playerIdHash)
+        .first<ScoreRow>();
+      canonicalEntry = stored ? mapRow(stored) : updated ? entry : null;
+    } else {
+      await env.DB.prepare(
+        `INSERT INTO scores (id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at, player_id_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+      )
+        .bind(
+          entry.id,
+          entry.name,
+          entry.apologiesOwed,
+          entry.apologiesYelled,
+          entry.maxStars,
+          entry.survivalSec,
+          entry.createdAt,
+        )
+        .run();
+    }
 
     // Keep D1 storage tiny forever asynchronously
-    ctx.waitUntil(
-      Promise.all([
+    const cleanupTasks: Array<Promise<unknown>> = [
+      env.DB.prepare('DELETE FROM rate_limits WHERE window_start_ms < ?')
+        .bind(nowMs - RATE_WINDOW_MS * 10)
+        .run(),
+    ];
+    if (updated) {
+      cleanupTasks.push(
         env.DB.prepare(
           `DELETE FROM scores WHERE id NOT IN (
-             SELECT id FROM scores ORDER BY apologies_owed DESC, survival_sec DESC LIMIT ?
+             SELECT id FROM scores ORDER BY apologies_owed DESC, survival_sec DESC, created_at ASC LIMIT ?
            )`,
         )
           .bind(PRUNE_KEEP_ROWS)
           .run(),
-        env.DB.prepare('DELETE FROM rate_limits WHERE window_start_ms < ?')
-          .bind(nowMs - RATE_WINDOW_MS * 10)
-          .run(),
-      ]),
-    );
+      );
+    }
+    ctx.waitUntil(Promise.all(cleanupTasks));
 
-    return json({ entry }, 201);
+    return json({ entry: canonicalEntry, updated }, updated ? 201 : 200);
   } catch (err) {
     console.error(JSON.stringify({ event: 'leaderboard_write_failed', error: String(err) }));
     return json({ error: 'store_write_failed' }, 503);

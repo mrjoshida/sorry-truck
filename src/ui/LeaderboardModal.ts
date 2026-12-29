@@ -1,4 +1,5 @@
 import { SMALL_EARTH_CIRCUMFERENCE_M, type GameSnapshot } from '../core/GameState';
+import { BUILD_ID } from '../core/BuildVersion';
 import { evaluateRunBadges } from '../core/Achievements';
 import { fetchLeaderboard, submitScore, type LeaderboardScore } from '../api/leaderboardClient';
 import { canNativeShareTicket, type TicketSaveResult } from './TicketPostcard';
@@ -8,6 +9,43 @@ import {
 } from '../render/HighlightGifExporter';
 
 export type ReplayUiState = 'idle' | 'loading' | 'ready' | 'unavailable';
+
+export interface LeaderboardUpdateHooks {
+  isUpdateAvailable: () => boolean;
+  reloadNow: () => void;
+}
+
+const PLAYER_ID_STORAGE_KEY = 'sorry_truck_player_id';
+const PLAYER_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
+function generatePlayerId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function getOrCreatePlayerId(): string | undefined {
+  try {
+    const existing = localStorage.getItem(PLAYER_ID_STORAGE_KEY);
+    if (existing && PLAYER_ID_PATTERN.test(existing)) {
+      return existing;
+    }
+    const created = generatePlayerId();
+    localStorage.setItem(PLAYER_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return undefined;
+  }
+}
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -43,6 +81,8 @@ function formatSubmitError(rawError?: string): string {
       return 'Hold your horses! Too many tickets filed this minute.';
     case 'invalid_name':
       return 'Sign your trucker handle before filing.';
+    case 'invalid_player_id':
+      return 'Browser badge looks smudged. Reload and try filing again.';
     case 'invalid_json':
     case 'invalid_numbers':
     case 'out_of_range':
@@ -126,6 +166,9 @@ export class LeaderboardModal {
   private readonly replayLoadingEl: HTMLElement | null;
   private readonly replayLabelEl: HTMLElement | null;
   private readonly saveGifBtn: HTMLButtonElement | null;
+  private readonly updateNoticeEl: HTMLElement | null;
+  private readonly reloadUpdateBtn: HTMLButtonElement | null;
+  private readonly updateHooks?: LeaderboardUpdateHooks;
   private replayGifUrl: string | null = null;
   private replayGifBlob: Blob | null = null;
   private replayGifLabel = 'HIGHWAY MAYHEM';
@@ -135,11 +178,14 @@ export class LeaderboardModal {
   private lastBestScore = 0;
   private lastIsNewPb = false;
   private submittedForRun = false;
+  private receiptGeneration = 0;
 
   constructor(
     onPlayAgain: () => void,
     onSaveTicket?: (snap: GameSnapshot, truckerName: string, bestScore: number, isNewPb: boolean) => Promise<TicketSaveResult>,
+    updateHooks?: LeaderboardUpdateHooks,
   ) {
+    this.updateHooks = updateHooks;
     this.bustedDialog = document.getElementById('busted-dialog') as HTMLDialogElement;
     this.lbDialog = document.getElementById('leaderboard-dialog') as HTMLDialogElement;
     this.infoDialog = document.getElementById('info-dialog') as HTMLDialogElement;
@@ -155,6 +201,13 @@ export class LeaderboardModal {
     this.replayLoadingEl = document.getElementById('rcpt-replay-loading');
     this.replayLabelEl = document.getElementById('rcpt-replay-label');
     this.saveGifBtn = document.getElementById('btn-save-gif') as HTMLButtonElement | null;
+    this.updateNoticeEl = document.getElementById('rcpt-update-notice');
+    this.reloadUpdateBtn = document.getElementById('btn-reload-update') as HTMLButtonElement | null;
+    if (this.reloadUpdateBtn) {
+      this.reloadUpdateBtn.addEventListener('click', () => {
+        this.updateHooks?.reloadNow();
+      });
+    }
     const defaultSaveLabel = canNativeShareTicket() ? 'SHARE TICKET' : 'SAVE TICKET';
     this.saveTicketBtn.textContent = defaultSaveLabel;
     if (this.saveGifBtn) {
@@ -194,8 +247,12 @@ export class LeaderboardModal {
     }
 
     // Restore last entered trucker name convenience
-    const savedName = localStorage.getItem('sorry_truck_name');
-    if (savedName) this.nameInput.value = savedName;
+    try {
+      const savedName = localStorage.getItem('sorry_truck_name');
+      if (savedName) this.nameInput.value = savedName;
+    } catch {
+      // Ignore storage access errors in restricted browsing modes
+    }
 
     // Reset returnValue on close per Modern Web Guidance
     for (const dlg of [this.bustedDialog, this.lbDialog, this.infoDialog]) {
@@ -272,22 +329,50 @@ export class LeaderboardModal {
       const name = this.nameInput.value.trim();
       if (!name) return;
 
+      const gen = this.receiptGeneration;
+      const runScore = this.lastSnapshot.apologiesOwed;
       this.submitBtn.disabled = true;
       this.submitStatus.textContent = 'Filing county apology report...';
-      localStorage.setItem('sorry_truck_name', name);
+      try {
+        localStorage.setItem('sorry_truck_name', name);
+      } catch {
+        // Ignore storage access errors in restricted browsing modes
+      }
 
       const res = await submitScore({
         name,
-        apologiesOwed: this.lastSnapshot.apologiesOwed,
+        apologiesOwed: runScore,
         apologiesYelled: this.lastSnapshot.apologiesYelled,
         maxStars: this.lastSnapshot.maxStars,
         survivalSec: Math.max(1, Math.round(this.lastSnapshot.survivalSec)),
+        playerId: getOrCreatePlayerId(),
+        propsSmashed: this.lastSnapshot.propsSmashed,
+        copsWrecked: this.lastSnapshot.copsWrecked,
+        buildId: BUILD_ID,
       });
+
+      if (gen !== this.receiptGeneration) return;
 
       if (res.ok) {
         this.submittedForRun = true;
-        this.submitStatus.textContent = 'Filed on the Global Most Wanted board!';
-        const scores = await fetchLeaderboard();
+        if (res.updated === false) {
+          const standing = res.entry?.apologiesOwed ?? this.lastBestScore;
+          if (standing > runScore) {
+            this.lastBestScore = Math.max(this.lastBestScore, standing);
+            try {
+              localStorage.setItem('sorry_truck_pb', String(this.lastBestScore));
+            } catch {
+              // Ignore storage access errors in restricted browsing modes
+            }
+            this.submitStatus.textContent = `Your higher warrant ($${standing.toLocaleString()}) still stands on the board!`;
+          } else {
+            this.submitStatus.textContent = `Matched your standing warrant ($${standing.toLocaleString()}) on the board!`;
+          }
+        } else {
+          this.submitStatus.textContent = 'Filed on the Global Most Wanted board!';
+        }
+        const scores = await fetchLeaderboard({ bustCache: true });
+        if (gen !== this.receiptGeneration) return;
         renderScores(this.bustedList, scores);
       } else {
         this.submitBtn.disabled = false;
@@ -296,16 +381,34 @@ export class LeaderboardModal {
     });
   }
 
+  setUpdateAvailable(available: boolean): void {
+    this.updateNoticeEl?.classList.toggle('hidden', !available);
+  }
+
   async openBustedReceipt(snap: GameSnapshot): Promise<void> {
+    this.receiptGeneration += 1;
+    const gen = this.receiptGeneration;
     this.lastSnapshot = snap;
     this.submittedForRun = false;
     this.submitBtn.disabled = false;
     this.submitStatus.textContent = '';
+    this.setUpdateAvailable(this.updateHooks?.isUpdateAvailable() ?? false);
 
-    const prevPb = Number(localStorage.getItem('sorry_truck_pb') || '0') || 0;
+    let prevPb = 0;
+    try {
+      prevPb = Number(localStorage.getItem('sorry_truck_pb') || '0') || 0;
+    } catch {
+      prevPb = 0;
+    }
     const isNewPb = snap.apologiesOwed > prevPb && snap.apologiesOwed > 0;
     const bestScore = Math.max(prevPb, snap.apologiesOwed);
-    if (isNewPb) localStorage.setItem('sorry_truck_pb', String(bestScore));
+    if (isNewPb) {
+      try {
+        localStorage.setItem('sorry_truck_pb', String(bestScore));
+      } catch {
+        // Ignore storage access errors in restricted browsing modes
+      }
+    }
     this.lastBestScore = bestScore;
     this.lastIsNewPb = isNewPb;
     this.saveTicketBtn.disabled = false;
@@ -345,6 +448,7 @@ export class LeaderboardModal {
     }
 
     const scores = await fetchLeaderboard();
+    if (gen !== this.receiptGeneration) return;
     renderScores(this.bustedList, scores);
   }
 
@@ -488,6 +592,7 @@ export class LeaderboardModal {
   }
 
   closeAll(): void {
+    this.receiptGeneration += 1;
     if (this.bustedDialog.open) void closeTopLayer(this.bustedDialog);
     if (this.lbDialog.open) void closeTopLayer(this.lbDialog);
     if (this.infoDialog.open) void closeTopLayer(this.infoDialog);

@@ -1742,6 +1742,8 @@ dialog::backdrop {
 
 #busted-dialog {
   margin: auto clamp(18px, 4vw, 52px) auto auto;
+  max-height: 94dvh;
+  overflow-y: auto;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1881,6 +1883,55 @@ dialog::backdrop {
   font-style: italic;
   font-size: 0.68rem;
   color: #3f3f46;
+}
+
+.rcpt-update-notice {
+  margin: 0 0 0.34rem;
+  padding: 0.24rem 0.42rem;
+  border: 2px solid #b91c1c;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: #7f1d1d;
+  background: rgba(185, 28, 28, 0.08);
+}
+
+.rcpt-update-notice.hidden {
+  display: none;
+}
+
+.rcpt-update-text {
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+}
+
+.btn-stamp-reload {
+  flex: 0 0 auto;
+  padding: 0.18rem 0.46rem;
+  border: 2px solid #b91c1c;
+  border-radius: 2px;
+  background: #b91c1c;
+  color: #fafaf9;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+.btn-stamp-reload:hover {
+  background: #991b1b;
+  border-color: #991b1b;
+}
+
+.btn-stamp-reload:focus-visible {
+  outline: 2px solid #1f2937;
+  outline-offset: 2px;
 }
 
 .receipt-rows {
