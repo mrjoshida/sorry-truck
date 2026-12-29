@@ -24,6 +24,9 @@ export class AudioEngine {
   private muted = false;
   private initialized = false;
   private bustedTimeout: number | null = null;
+  private currentRig = 'skull';
+  private engineProfile: 'diesel' | 'vtwin' = 'diesel';
+  private chopperJawTimer = 0;
   private readonly telemetrySnapshot: AudioMusicTelemetry = {
     muted: false,
     bpm: 142,
@@ -60,6 +63,7 @@ export class AudioEngine {
       this.voice = new VoiceArcPlayer(this.ctx, this.masterGain);
       this.sfx = new SfxEngine(this.ctx, this.masterGain, this.musicReactor);
       this.sfx.setMuted(this.muted);
+      this.sfx.setEngineProfile(this.engineProfile);
     }
 
     if (!this.muted && this.ctx.state === 'suspended') {
@@ -87,6 +91,8 @@ export class AudioEngine {
   startRunAudio(): void {
     this.clearBustedTimeout();
     this.voice?.stop();
+    this.sfx?.stopChopperRev();
+    this.chopperJawTimer = 0;
     if (this.sfx) {
       this.sfx.setMuted(this.muted);
       this.sfx.startChaseGroove();
@@ -95,9 +101,23 @@ export class AudioEngine {
     }
   }
 
+  setRigVariant(rig: string): void {
+    this.currentRig = rig;
+  }
+
+  setEngineProfile(profile: 'diesel' | 'vtwin'): void {
+    this.engineProfile = profile;
+    this.sfx?.setEngineProfile(profile);
+  }
+
   playApology(tier: VocalTier, interrupt = true): void {
     if (this.muted) return;
-    this.voice?.playTier(tier, interrupt);
+    if (this.currentRig === 'the-pack') {
+      this.chopperJawTimer = 0.95;
+      this.sfx?.playChopperRevHowl();
+    } else {
+      this.voice?.playTier(tier, interrupt);
+    }
   }
 
   playSmashSfx(kind: string): void {
@@ -146,6 +166,12 @@ export class AudioEngine {
   playAirHorn(): void {
     if (this.muted) return;
     this.sfx?.playAirHorn();
+  }
+
+  playChopperRevHowl(): void {
+    if (this.muted) return;
+    this.chopperJawTimer = 0.95;
+    this.sfx?.playChopperRevHowl();
   }
 
   playTireBlowout(): void {
@@ -228,6 +254,8 @@ export class AudioEngine {
   triggerBustedSequence(): void {
     this.clearBustedTimeout();
     this.voice?.stop();
+    this.sfx?.stopChopperRev();
+    this.chopperJawTimer = 0;
     this.sfx?.stopChaseGroove();
     if (this.muted) return;
     this.sfx?.playOneShot('record_scratch', 1.05, 1.0);
@@ -236,7 +264,7 @@ export class AudioEngine {
       if (this.muted) return;
       this.sfx?.startAftermathBed();
       this.bustedTimeout = window.setTimeout(() => {
-        if (this.muted) return;
+        if (this.muted || this.currentRig === 'the-pack') return;
         this.voice?.playTier('busted', true);
       }, 580);
     }, 290);
@@ -248,6 +276,16 @@ export class AudioEngine {
 
   getJawOpen01(dt: number, isBusted: boolean): number {
     if (this.muted) return 0;
+    if (this.chopperJawTimer > 0) {
+      this.chopperJawTimer = Math.max(0, this.chopperJawTimer - Math.max(0, dt));
+      if (!isBusted) {
+        const env = Math.min(1, this.chopperJawTimer / 0.95);
+        return Math.max(
+          this.voice ? this.voice.sampleJawOpen01(dt, isBusted) : 0,
+          0.35 + 0.65 * env * Math.abs(Math.sin(this.chopperJawTimer * 18)),
+        );
+      }
+    }
     return this.voice ? this.voice.sampleJawOpen01(dt, isBusted) : 0;
   }
 
