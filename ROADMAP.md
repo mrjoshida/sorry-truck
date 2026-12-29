@@ -58,7 +58,7 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 **Goal:** Split the three highest-churn large files into focused, testable modules with zero gameplay behavior change.
 
 **Target files:**
-- `src/main.ts` (~2,392 lines): Extract collision/damage orchestration (`src/game/CollisionDirector.ts`) and run-lifecycle/HUD sync (`src/game/RunController.ts`), targeting `< 1,000` lines in `src/main.ts`.
+- ~~`src/main.ts` (split into `src/game/CollisionDirector.ts`, `src/game/RunController.ts`, and `< 1,000`-line bootstrap).~~ *(Shipped)*
 - `src/world/DistrictSpawner.ts` (~2,634 lines): Split landmark mesh factories and district placement rules into `src/world/districts/`, keeping `tests/roadClearance.test.ts` green.
 - `src/world/BuildingArchitect.ts` (~2,198 lines): Separate procedural facade/material builders from runtime damage and collapse simulation.
 
