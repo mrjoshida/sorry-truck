@@ -232,7 +232,10 @@ describe('BustedAlibis cause heuristics and Mad-Libs generator', () => {
         );
         for (const field of [out.subtitle, out.headline, out.ticketAlibi]) {
           expect(field).not.toMatch(forbidden);
+          expect(field).not.toMatch(/in the fast lane.*in the fast lane/i);
         }
+        expect(out.subtitle.length).toBeLessThanOrEqual(200);
+        expect(out.subtitle.split('...').length).toBeLessThanOrEqual(5);
       }
     }
 

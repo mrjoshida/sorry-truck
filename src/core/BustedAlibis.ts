@@ -275,16 +275,16 @@ const SKULL_BANK: RigVoiceBank = {
     part: ['fanged grille', 'steel bumper', 'twin stacks', 'front axle', 'radiator'],
     tires: ['front steers', 'rear dualies', 'drive tires', 'all six tires'],
     claim: [
-      'the gas pedal welded itself to the floor',
-      'the brakes gave up three miles back',
-      'I yelled sorry the whole way through',
+      'the gas pedal welded to the floor',
+      'the brakes gave out miles back',
+      'I yelled sorry the whole way',
       'the air horn jammed wide open',
     ],
     excuse_note: [
-      'I was screaming sorry at 80 mph',
-      'I already apologized before impact',
-      'the throttle stuck wide open',
-      'nobody moved when I yelled sorry',
+      'screaming sorry at 80 mph',
+      'laying on the air horn',
+      'holding the throttle wide open',
+      'yelling sorry out the window',
     ],
     signoff: [
       "i said i was sorry... i'm sorry, i'm sorry...",
@@ -293,13 +293,13 @@ const SKULL_BANK: RigVoiceBank = {
       "why wouldn't this town get out of the way... i'm sorry...",
       "i'm sorry, i'm sorry, i couldn't stop...",
     ],
-    landmark: ['that gas station', 'the whole block', 'Main Street', 'that porch in the fast lane'],
+    landmark: ['that gas station', 'the whole block', 'Main Street', 'the county courthouse'],
   },
   culpritClauses: {
     spike_strip: [
-      'County spike strip tore my {tires} to shreds, still kept it floored',
-      'Blew right over those highway spikes on my {tires} at full throttle',
-      'Roadblock spikes peeled my {tires} off the rims, still would not lift',
+      'Spike strip tore my {tires} to shreds, still kept it floored',
+      'Blew over those highway spikes on my {tires} at full throttle',
+      'Roadblock spikes peeled my {tires} off, still would not lift',
     ],
     boxed_in: [
       'Took the whole precinct to pin 15 tons of runaway diesel in place',
@@ -312,7 +312,7 @@ const SKULL_BANK: RigVoiceBank = {
       'Skidded off the shoulder on wet lawn clippings with zero brakes left',
     ],
     heavy_enforcer: [
-      'Armored Enforcer met my {part} head on and finally stopped the freight train',
+      'Armored Enforcer met my {part} head on and stopped the train',
       'Six ton Enforcer rammed my {part} dead in the street',
       'Hit a rolling brick Enforcer full bore and folded my {part}',
     ],
@@ -332,14 +332,14 @@ const SKULL_BANK: RigVoiceBank = {
       'Patrol cruiser rammed my {part} hard enough to kill the engine',
     ],
     building_wall: [
-      'Somebody built a brick wall right in the fast lane outside {landmark}',
+      'Brick wall jumped into the fast lane outside {landmark}',
       'Concrete wall jumped straight in front of my {part} at 80 mph',
       'Plowed my {part} into solid masonry after flattening {landmark}',
     ],
     bare_rims: [
-      'Ground my {tires} down to flaming bare steel and kept hammering it',
-      'Zero rubber left on my {tires}, running pure diesel and rim sparks',
-      'Melted my {tires} to glowing steel rims miles before the ditch',
+      'Ground my {tires} to flaming steel and kept hammering it',
+      'Zero rubber on my {tires}, running pure diesel and sparks',
+      'Melted my {tires} to bare steel rims miles before the ditch',
     ],
     generic: [
       'Pedal stayed welded to the floor until my {part} finally blew',
@@ -391,16 +391,16 @@ const SKULL_BANK: RigVoiceBank = {
   },
   partingPleas: [
     '{signoff}',
-    'tell dispatch {claim}... {signoff}',
-    'officer, {claim}... {signoff}',
+    "tell dispatch {claim}, i'm sorry...",
+    "officer, {claim}, i'm sorry...",
   ],
   buildStatExcuses(snap, context, vars, culprit) {
     const pool: string[] = [];
     if (snap.buildingsSmashed >= 2) {
-      pool.push(`${vars.excuse_note} through ${plural(snap.buildingsSmashed, 'building', 'buildings')}`);
+      pool.push(`${vars.excuse_note} straight through ${plural(snap.buildingsSmashed, 'building', 'buildings')}`);
     }
     if (snap.treesFelled >= 3) {
-      pool.push(`flattened ${plural(snap.treesFelled, 'tree', 'trees')} because the wheel would not turn back`);
+      pool.push(`flattened ${plural(snap.treesFelled, 'tree', 'trees')} with the wheel locked hard`);
     }
     if (snap.copsWrecked >= 2) {
       pool.push(`ran over ${plural(snap.copsWrecked, 'cruiser', 'cruisers')} while screaming sorry`);
@@ -419,7 +419,7 @@ const SKULL_BANK: RigVoiceBank = {
       pool.push(`pushing 15 tons of ${JOB_FORM_LABELS[context.activeJobForm].skull} with zero brakes`);
     }
     if (context.weatherZone === 'coastal_storm') {
-      pool.push('hydroplaned straight through that coastal storm at full throttle');
+      pool.push('hydroplaned through that coastal storm at full throttle');
     } else if (context.weatherZone === 'harbor_fog') {
       pool.push('drove blind through harbor fog with the pedal pinned');
     } else if (context.weatherZone === 'neon_nightfall') {
