@@ -158,9 +158,11 @@ export class SorryTruck {
   >();
   private flannelApplied = false;
   private readonly variantModels = new Map<TruckVariant, THREE.Object3D>();
+  private readonly loadedVariantGlbs = new Set<TruckVariant>();
   private activeVariant: TruckVariant = 'skull';
   private graphicsQuality: GraphicsQuality = 'classic';
   private pitViperGlbRequested = false;
+  private thePackGlbRequested = false;
   private steamTimer = 0;
 
   // Star Fox / Doom Facecam wince & impact state
@@ -509,6 +511,45 @@ export class SorryTruck {
     this.applyModelGraphicsQuality(this.jobKitsGroup);
   }
 
+  private disposeModelResources(model: THREE.Object3D, extraMats: THREE.Material[] = []): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>(extraMats);
+    model.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) geometries.add(mesh.geometry);
+      const raw = mesh.material;
+      for (const m of Array.isArray(raw) ? raw : [raw]) {
+        if (m) materials.add(m);
+      }
+    });
+    for (const geo of geometries) geo.dispose();
+    for (const mat of materials) {
+      const std = mat as THREE.MeshStandardMaterial;
+      if (std.map && std.map !== this.flannelTex) std.map.dispose();
+      if (std.emissiveMap && std.emissiveMap !== std.map && std.emissiveMap !== this.flannelTex) {
+        std.emissiveMap.dispose();
+      }
+      mat.dispose();
+    }
+  }
+
+  private collectModelMaterials(model: THREE.Object3D): THREE.Material[] {
+    const seen = new Set<THREE.Material>();
+    model.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const raw = (obj as THREE.Mesh).material;
+      for (const m of Array.isArray(raw) ? raw : [raw]) {
+        if (m) seen.add(m);
+      }
+    });
+    return [...seen];
+  }
+
+  isVariantGlbLoaded(variant: TruckVariant): boolean {
+    return this.loadedVariantGlbs.has(variant);
+  }
+
   private ensureVariantModel(variant: TruckVariant): THREE.Object3D | undefined {
     const existing = this.variantModels.get(variant);
     if (existing) return existing;
@@ -528,13 +569,14 @@ export class SorryTruck {
             this.prepareModel(sculpted);
             this.applyModelGraphicsQuality(sculpted);
             const old = this.variantModels.get('pit-viper');
-            if (old) this.group.remove(old);
             this.variantModels.set('pit-viper', sculpted);
             sculpted.visible = this.activeVariant === 'pit-viper';
             this.group.add(sculpted);
+            this.loadedVariantGlbs.add('pit-viper');
             if (this.activeVariant === 'pit-viper') {
-              this.setVariant('pit-viper');
+              this.setVariant('pit-viper', true);
             }
+            if (old) this.group.remove(old);
           })
           .catch(() => {
             // Keep procedural fallback if GLB is unavailable
@@ -548,6 +590,34 @@ export class SorryTruck {
       this.applyModelGraphicsQuality(packModel);
       this.variantModels.set('the-pack', packModel);
       this.group.add(packModel);
+      if (!this.thePackGlbRequested && typeof window !== 'undefined') {
+        this.thePackGlbRequested = true;
+        const loader = new GLTFLoader();
+        loader
+          .loadAsync(versionedAssetUrl('/assets/models/the_pack_chopper.glb'))
+          .then((gltf) => {
+            const sculpted = gltf.scene;
+            this.prepareModel(sculpted);
+            this.applyModelGraphicsQuality(sculpted);
+            const old = this.variantModels.get('the-pack');
+            const oldMats = old ? this.collectModelMaterials(old) : [];
+            this.variantModels.set('the-pack', sculpted);
+            sculpted.visible = this.activeVariant === 'the-pack';
+            this.group.add(sculpted);
+            this.loadedVariantGlbs.add('the-pack');
+            if (this.activeVariant === 'the-pack') {
+              // Rebind and preserve active wheelie/wobble/pose BEFORE disposing replaced fallback
+              this.setVariant('the-pack', true);
+            }
+            if (old) {
+              this.group.remove(old);
+              this.disposeModelResources(old, oldMats);
+            }
+          })
+          .catch(() => {
+            // Keep procedural fallback if GLB is unavailable
+          });
+      }
       return packModel;
     }
     return undefined;
@@ -567,6 +637,7 @@ export class SorryTruck {
     this.prepareModel(skullModel);
     this.applyModelGraphicsQuality(skullModel);
     this.variantModels.set('skull', skullModel);
+    this.loadedVariantGlbs.add('skull');
     this.group.add(skullModel);
 
     if (kitsGltf) {
@@ -769,7 +840,10 @@ export class SorryTruck {
     return this.activeVariant;
   }
 
-  setVariant(variant: TruckVariant): void {
+  setVariant(variant: TruckVariant, preserveMotion = false): void {
+    const prevJawRotX = preserveMotion && this.jawPivot ? this.jawPivot.rotation.x : 0;
+    const prevShadesRot =
+      preserveMotion && this.sunglassesRoot ? this.sunglassesRoot.rotation.clone() : null;
     this.activeVariant = variant;
     const activeModel = this.ensureVariantModel(variant);
     for (const [id, model] of this.variantModels) {
@@ -781,11 +855,22 @@ export class SorryTruck {
     const defaultBlastHex = getRigFlavor(variant).shockwaveHex;
     this.shockwaveRingMat.uniforms.uColor.value.setHex(defaultBlastHex);
     this.shockwaveEchoMat.uniforms.uColor.value.setHex(defaultBlastHex);
-    this.chopperMechanic.reset();
-    this.wheeliePitchRad = 0;
-    this.clibbinsWobble = 0;
+    if (!preserveMotion) {
+      this.chopperMechanic.reset();
+      this.wheeliePitchRad = 0;
+      this.clibbinsWobble = 0;
+    }
     if (variant === 'the-pack' && this.wheelPivotFR) {
       this.wheelPivotFR.rotation.y = 0;
+    }
+    if (preserveMotion) {
+      if (this.jawPivot) this.jawPivot.rotation.x = prevJawRotX;
+      if (this.sunglassesRoot && prevShadesRot) this.sunglassesRoot.rotation.copy(prevShadesRot);
+      if (this.wheelPivotFL) this.wheelPivotFL.rotation.y = this.steerVisualAngle;
+      if (this.wheelPivotFR && variant !== 'the-pack') {
+        this.wheelPivotFR.rotation.y = this.steerVisualAngle;
+      }
+      for (const w of this.wheelNodes) w.rotation.x = this.wheelSpin;
     }
 
     // Sync current visual state onto the newly active rig
@@ -1161,7 +1246,9 @@ export class SorryTruck {
           ? 9.5
           : this.activeVariant === 'pit-viper'
             ? 0.58
-            : 1.3;
+            : this.activeVariant === 'the-pack'
+              ? 0.48
+              : 1.3;
       if (this.chromeInvincibleActive && !this.bustedPoseActive) {
         // Golden molten invincible shimmer tuned to preserve skull & headlight contrast
         const pulse = 1.0 + 0.18 * Math.sin(this.simTime * 16);

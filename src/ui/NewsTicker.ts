@@ -330,7 +330,12 @@ export class NewsTicker {
     this.root.classList.toggle('hidden', !visible);
   }
 
-  pushEvent(kind: NewsEventKind, count?: number, customHeadline?: string): void {
+  pushEvent(
+    kind: NewsEventKind,
+    count?: number,
+    customHeadline?: string,
+    forcePriority?: boolean,
+  ): void {
     if (!this.root || !this.textEl) return;
 
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -340,7 +345,7 @@ export class NewsTicker {
       kind === 'repair' ||
       kind === 'canopy' ||
       kind === 'powerup' ||
-      Boolean(customHeadline);
+      (forcePriority ?? Boolean(customHeadline));
 
     if (kind === 'busted') {
       this.isBusted = true;

@@ -375,5 +375,7 @@ export function registerDebugBridge(deps: DebugBridgeDeps): void {
       drawCalls: deps.guardrails.getDrawCallCount(),
     }),
     getPerfStats: () => deps.getPerfSnapshot(),
+    isRigGlbLoaded: (variant: 'skull' | 'pit-viper' | 'the-pack') =>
+      deps.truck.isVariantGlbLoaded(variant),
   };
 }
