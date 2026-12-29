@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PLANET_RADIUS } from '../world/PlanetMath';
 
-export type PhotoFilter = 'dusk' | 'vhs' | 'noir' | 'clean' | 'comic' | 'flir' | 'crt';
+export type PhotoFilter = 'dusk' | 'vhs' | 'noir' | 'clean' | 'comic' | 'flir' | 'crt' | 'dashcam';
 
 export interface PhotoFilterOption {
   id: PhotoFilter;
@@ -18,6 +18,7 @@ export const PHOTO_FILTERS: readonly PhotoFilterOption[] = [
   { id: 'comic', label: 'COMIC INK', shortLabel: 'COMIC', index: 4 },
   { id: 'flir', label: 'FLIR CH.04', shortLabel: 'FLIR', index: 5 },
   { id: 'crt', label: 'ARCADE CRT', shortLabel: 'CRT', index: 6 },
+  { id: 'dashcam', label: 'DASHCAM 98', shortLabel: 'DASH', index: 7 },
 ] as const;
 
 export const PHOTO_FILTER_INDEX: Readonly<Record<PhotoFilter, number>> = {
@@ -28,6 +29,7 @@ export const PHOTO_FILTER_INDEX: Readonly<Record<PhotoFilter, number>> = {
   comic: 4,
   flir: 5,
   crt: 6,
+  dashcam: 7,
 };
 
 export const BROADCAST_LOOK_STORAGE_KEY = 'sorry_truck_look';

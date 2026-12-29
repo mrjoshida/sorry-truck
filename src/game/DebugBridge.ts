@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
+import type { WeatherSnapshot, WeatherZoneId } from '../core/WeatherDirector';
 import type { GameState } from '../core/GameState';
 import type { JobFormManager, JobFormId, JobFormTier } from '../core/JobFormManager';
 import type { HighlightRecorder } from '../core/HighlightRecorder';
@@ -60,6 +61,8 @@ export interface DebugBridgeDeps {
   setpieces: SetpieceController;
   getGraphicsQuality: () => GraphicsQuality;
   applyGraphicsQuality: (q: GraphicsQuality) => void;
+  getWeatherState: () => WeatherSnapshot;
+  setWeatherOverride: (zone: WeatherZoneId | null, instant?: boolean) => WeatherSnapshot;
   getBroadcastLook: () => PhotoFilter;
   applyBroadcastLook: (look: PhotoFilter, announce: boolean) => void;
   setManualDamageOverride: (val: boolean) => void;
@@ -107,6 +110,9 @@ export function registerDebugBridge(deps: DebugBridgeDeps): void {
       if (q === 'classic' || q === 'ultra') deps.applyGraphicsQuality(q);
       return deps.getGraphicsQuality();
     },
+    getWeatherState: () => deps.getWeatherState(),
+    setWeatherOverride: (zone: WeatherZoneId | null, instant = false) =>
+      deps.setWeatherOverride(zone, instant),
     getBroadcastLook: () => deps.getBroadcastLook(),
     setBroadcastLook: (look: string) => {
       if (isValidPhotoFilter(look)) deps.applyBroadcastLook(look, false);

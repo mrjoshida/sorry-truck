@@ -24,18 +24,20 @@ function assertAscendingSmoothstepLiterals(source: string, label: string): numbe
 }
 
 describe('Broadcast live look shaders', () => {
-  it('cycles through all 7 broadcast looks in order and wraps back to dusk', () => {
+  it('cycles through all 8 broadcast looks in order and wraps back to dusk', () => {
     let cur = PHOTO_FILTERS[0].id;
     const seen = [cur];
     for (let i = 0; i < PHOTO_FILTERS.length - 1; i++) {
       cur = nextBroadcastLook(cur);
       seen.push(cur);
     }
-    expect(seen).toEqual(['dusk', 'vhs', 'noir', 'clean', 'comic', 'flir', 'crt']);
+    expect(seen).toEqual(['dusk', 'vhs', 'noir', 'clean', 'comic', 'flir', 'crt', 'dashcam']);
     expect(nextBroadcastLook(cur)).toBe('dusk');
     expect(getBroadcastLookShortLabel('comic')).toBe('COMIC');
     expect(getBroadcastLookLabel('flir')).toBe('FLIR CH.04');
+    expect(getBroadcastLookLabel('dashcam')).toBe('DASHCAM 98');
     expect(isValidPhotoFilter('crt')).toBe(true);
+    expect(isValidPhotoFilter('dashcam')).toBe(true);
     expect(isValidPhotoFilter('bogus')).toBe(false);
   });
 
@@ -45,6 +47,10 @@ describe('Broadcast live look shaders', () => {
     expect(frag).toContain('COMIC INK');
     expect(frag).toContain('FLIR CH.04');
     expect(frag).toContain('ARCADE CRT');
+    expect(frag).toContain('DASHCAM 98');
+    expect(frag).toContain('uRain');
+    expect(frag).toContain('uFog');
+    expect(frag).toContain('uNight');
     expect(frag).toContain('ign(');
     expect(frag).toContain('hiOver');
     // Every pow() call must guard its base with max(1e-4, ...)
@@ -65,7 +71,7 @@ describe('Broadcast live look shaders', () => {
     expect(planetSrc).toContain('pIsConcrete');
   });
 
-  it('exposes all 7 unique render styles on the title screen from PHOTO_FILTERS', () => {
+  it('exposes all 8 unique render styles on the title screen from PHOTO_FILTERS', () => {
     const ids = new Set<string>();
     const indices = new Set<number>();
     for (const f of PHOTO_FILTERS) {
@@ -75,7 +81,7 @@ describe('Broadcast live look shaders', () => {
       ids.add(f.id);
       indices.add(f.index);
     }
-    expect(PHOTO_FILTERS).toHaveLength(7);
+    expect(PHOTO_FILTERS).toHaveLength(8);
 
     const hudSrc = readFileSync(join(process.cwd(), 'src/ui/HudOverlay.ts'), 'utf8');
     expect(hudSrc).toContain('PHOTO_FILTERS.map(');

@@ -31,6 +31,7 @@ describe('PhotoMode state clamping and filter mapping', () => {
       comic: 4,
       flir: 5,
       crt: 6,
+      dashcam: 7,
     });
     expect(filterToIndex('dusk')).toBe(0);
     expect(filterToIndex('vhs')).toBe(1);
@@ -39,6 +40,7 @@ describe('PhotoMode state clamping and filter mapping', () => {
     expect(filterToIndex('comic')).toBe(4);
     expect(filterToIndex('flir')).toBe(5);
     expect(filterToIndex('crt')).toBe(6);
+    expect(filterToIndex('dashcam')).toBe(7);
   });
 
   it('clamps distance, pitchOffset, and rollDeg within bounds and sanitizes NaN', () => {

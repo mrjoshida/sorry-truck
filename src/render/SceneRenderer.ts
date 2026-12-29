@@ -6,6 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GraphicsQuality } from '../core/GraphicsQuality';
+import type { WeatherSnapshot } from '../core/WeatherDirector';
 import { ColorGradePass } from './ColorGradePass';
 
 export type PerformanceTier = 'high' | 'medium' | 'low';
@@ -100,6 +101,27 @@ export class SceneRenderer {
   private readonly _sunDir = new THREE.Vector3();
   private perfTier: PerformanceTier = 'high';
   private graphicsQuality: GraphicsQuality = 'classic';
+  private weatherSnapshot: WeatherSnapshot | null = null;
+  private readonly _baseFogColor = new THREE.Color(0x3a4a66);
+  private readonly _baseZenith = new THREE.Color(0x141c36);
+  private readonly _baseMid = new THREE.Color(0x2b4c6f);
+  private readonly _baseHorizon = new THREE.Color(0xe67e4d);
+  private readonly _baseGlow = new THREE.Color(0xf5b874);
+  private readonly _baseNadir = new THREE.Color(0x1b2438);
+  private readonly _fogMixColor = new THREE.Color(0x6b7f91);
+  private readonly _stormFogColor = new THREE.Color(0x283548);
+  private readonly _nightFogColor = new THREE.Color(0x1b1e3d);
+  private readonly _stormZenith = new THREE.Color(0x0b1224);
+  private readonly _nightZenith = new THREE.Color(0x08081e);
+  private readonly _fogHorizon = new THREE.Color(0x7c8fa0);
+  private readonly _stormHorizon = new THREE.Color(0x4b5c74);
+  private readonly _nightHorizon = new THREE.Color(0x8a3a9c);
+  private readonly _nightGlow = new THREE.Color(0x4ee6ff);
+  private readonly _fogWork = new THREE.Color();
+  private readonly _sunWork = new THREE.Color();
+  private readonly _hemiWork = new THREE.Color();
+  private readonly _rimWork = new THREE.Color();
+  private readonly _nightRim = new THREE.Color(0xff4fd8);
   private classicEnvTex!: THREE.Texture;
   private ultraEnvTex: THREE.Texture | null = null;
   private hemiLight!: THREE.HemisphereLight;
@@ -513,8 +535,89 @@ export class SceneRenderer {
     // 5. Desktop SMAA anti-aliasing in Ultra only (safe non-MSAA render targets everywhere)
     this.smaaPass.enabled = !this.isMobile && isUltra;
 
+    // Preserve active dynamic weather tint/fog/intensity when toggling Classic <-> Ultra
+    this.applyWeatherAtmosphere();
+
     // 6. Higher DPR cap for crisp 35mm Live rendering
     this.handleResize();
+  }
+
+  setWeatherAtmosphere(snapshot: WeatherSnapshot | null): void {
+    this.weatherSnapshot = snapshot;
+    this.applyWeatherAtmosphere();
+  }
+
+  private applyWeatherAtmosphere(): void {
+    const isUltra = this.graphicsQuality === 'ultra';
+    const baseFogHex = isUltra ? 0x5a4552 : 0x3a4a66;
+    const baseFogDensity = isUltra ? 0.0036 : 0.0028;
+    const baseSunHex = isUltra ? 0xff9a4c : 0xff9c54;
+    const baseSunInt = isUltra ? 2.85 : 2.65;
+    const baseHemiHex = isUltra ? 0x5c82bf : 0x52749e;
+    const baseHemiInt = isUltra ? 0.82 : 0.72;
+    const baseRimHex = isUltra ? 0x66c2ff : 0x6ec5ff;
+    const baseRimInt = isUltra ? 0.78 : 0.0;
+
+    const w = this.weatherSnapshot;
+    const fog01 = w ? w.fog01 : 0;
+    const rain01 = w ? w.rain01 : 0;
+    const night01 = w ? w.night01 : 0;
+
+    this._baseFogColor.setHex(baseFogHex);
+    this._fogWork.copy(this._baseFogColor);
+    if (fog01 > 0.001) this._fogWork.lerp(this._fogMixColor, Math.min(1, fog01 * 0.62));
+    if (rain01 > 0.001) this._fogWork.lerp(this._stormFogColor, Math.min(1, rain01 * 0.45));
+    if (night01 > 0.001) this._fogWork.lerp(this._nightFogColor, Math.min(1, night01 * 0.68));
+
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this._fogWork);
+      this.scene.fog.density = baseFogDensity * (w ? w.fogDensityScale : 1);
+    }
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(this._fogWork);
+    }
+
+    this._sunWork.setHex(baseSunHex);
+    if (rain01 > 0.001) this._sunWork.lerp(this._stormHorizon, rain01 * 0.35);
+    if (night01 > 0.001) this._sunWork.lerp(this._nightHorizon, night01 * 0.48);
+    this.sunLight.color.copy(this._sunWork);
+    this.sunLight.intensity = baseSunInt * (w ? w.sunIntensityScale : 1);
+
+    this._hemiWork.setHex(baseHemiHex);
+    if (fog01 > 0.001) this._hemiWork.lerp(this._fogMixColor, fog01 * 0.35);
+    if (night01 > 0.001) this._hemiWork.lerp(this._nightFogColor, night01 * 0.35);
+    this.hemiLight.color.copy(this._hemiWork);
+    this.hemiLight.intensity = baseHemiInt * (w ? w.hemiIntensityScale : 1);
+
+    this._rimWork.setHex(baseRimHex);
+    if (night01 > 0.001) this._rimWork.lerp(this._nightRim, night01 * 0.65);
+    this.rimLight.color.copy(this._rimWork);
+    this.rimLight.intensity = baseRimInt * (w ? w.rimIntensityScale : 1);
+
+    this.skyUniforms.zenithColor.value.copy(this._baseZenith);
+    this.skyUniforms.midColor.value.copy(this._baseMid);
+    this.skyUniforms.horizonColor.value.copy(this._baseHorizon);
+    this.skyUniforms.glowColor.value.copy(this._baseGlow);
+    this.skyUniforms.nadirColor.value.copy(this._baseNadir);
+
+    if (fog01 > 0.001) {
+      this.skyUniforms.midColor.value.lerp(this._fogMixColor, fog01 * 0.55);
+      this.skyUniforms.horizonColor.value.lerp(this._fogHorizon, fog01 * 0.62);
+      this.skyUniforms.glowColor.value.lerp(this._fogHorizon, fog01 * 0.52);
+    }
+    if (rain01 > 0.001) {
+      this.skyUniforms.zenithColor.value.lerp(this._stormZenith, rain01 * 0.55);
+      this.skyUniforms.midColor.value.lerp(this._stormFogColor, rain01 * 0.48);
+      this.skyUniforms.horizonColor.value.lerp(this._stormHorizon, rain01 * 0.52);
+    }
+    if (night01 > 0.001) {
+      this.skyUniforms.zenithColor.value.lerp(this._nightZenith, night01 * 0.72);
+      this.skyUniforms.midColor.value.lerp(this._nightFogColor, night01 * 0.58);
+      this.skyUniforms.horizonColor.value.lerp(this._nightHorizon, night01 * 0.62);
+      this.skyUniforms.glowColor.value.lerp(this._nightGlow, night01 * 0.42);
+    }
+
+    this.colorGradePass.setWeather(rain01, fog01, night01);
   }
 
   getPerformanceTier(): PerformanceTier {

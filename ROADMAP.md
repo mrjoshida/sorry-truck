@@ -44,11 +44,12 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 - **Upgraded THE_PACK Chopper GLB & Flavor Copy (`#31`):** Sculpted Blender 5.3.1 `the_pack_chopper.glb` (`<= 34` intact visible draw calls) replacing procedural fallback asynchronously, semi-transparent tinted biker visor revealing `GlowingEyePupil` in HOG CAM, and full `VariantFlavor.ts` horn, busted, and 360/720 stunt headline wiring.
 - **World Prop, Civilian & SWAT Van Refinement (`#32`, `P2-5`):** Added tactical armor trim, downward windshield sun visor, rear grab rails with brackets, amber hazard stripe, glazing/chrome contrast, pickup bed-mounted roll bar, hatchback roof rails with feet, sedan beltline/trunk molding and twin exhausts, and architectural prop accents across `swat_van.glb`, `civilian_cars.glb`, and `world_props.glb`, plus strict binary GLB contract checks in `tests/worldModelsGlb.test.ts`.
 - **Destruction & Midair Chaos Polish (`P2-3`):** Snapped utility poles chain-arc nearby props (`PropPhysicsPool.triggerBlast` bounded queue into gas pumps), collapsed landmark rubble zones slow and fishtail pursuing cruisers (`PoliceDirector.applyRubbleTrap`), explosions/collapses trigger high-intensity bystander panic scatter (`BystanderCrowd.scatterFrom`), and civilian traffic laterally swerves with roll recovery (`CivilianTraffic.panicSwerveFrom`), all with zero extra draw calls.
+- **Dynamic Weather Shifts & `DASHCAM 98` Look (`P2-4`):** Added pure `WeatherDirector.ts` smoothly shifting fog, rain, sky, lights, sleet/mist particles, and Ultra-gated post-process atmosphere across `HARBOR FOG`, `COASTAL STORM`, and `NEON NIGHTFALL` zones while preserving exact `dusk` spawn baseline, plus the 8th live broadcast look (`DASHCAM 98`) and compact `#hud-weather-chip`.
 - **Collision-Reactive Audio Baseline (`MusicReactor.ts`):** Cassette pitch-skip dips, demolition LPF beat-drops, ascending E-minor pentatonic streaks, airborne HPF shimmer, low-health tape flutter, and chaos overdrive/cowbell.
 
 ## Priority P0 / P1 Status
 
-`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, `P2-1`, `P2-3`, `P2-5`, `P2-6`, and `P2-7` are shipped on `main`. Remaining open work is tracked under Priority P2 below.
+`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, `P2-1`, `P2-3`, `P2-4`, `P2-5`, `P2-6`, and `P2-7` are shipped on `main`. Remaining open work is tracked under Priority P2 below.
 
 ## Priority P2: Architecture, World & Audio
 
@@ -62,11 +63,3 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 - `src/world/BuildingArchitect.ts` (~2,198 lines): Separate procedural facade/material builders from runtime damage and collapse simulation.
 
 **Acceptance & QA:** Complete as separate behavior-preserving PRs (one file per PR). Static checks, full Vitest suite, `qa_perf_audit.mjs`, and `qa_e2e_screenshots.mjs` all pass unchanged.
-
-### `P2-4`: Extra Zone/Chaos Shaders & Dynamic Weather Shifts
-
-**Goal:** Introduce mid-run visual atmosphere shifts tied to biome zones or wanted level.
-
-**Target files:** `src/render/ColorGradePass.ts`, `src/render/SceneRenderer.ts`, `src/render/ParticleSystem.ts`, `src/ui/HudOverlay.ts`.
-
-**Scope:** Prototype coastal rainstorm, harbor fogbank, or neon nightfall shifts plus optional extra broadcast shader modes. Keep heavy effects gated to `ultra` with clean `classic` fallback and zero blackout/NaN regressions.
