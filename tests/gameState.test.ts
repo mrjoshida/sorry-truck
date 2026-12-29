@@ -194,4 +194,53 @@ describe('GameState (Scoring, Polite Destruction, Wanted Stars, Vocal Arc, BUSTE
     expect(gs.getSnapshot().bustedCause).toBe('health');
     expect(gs.getSnapshot().bustedDetail).toBe('POLICE RAM');
   });
+
+  it('scores midair spins with combo scaling, caps at x10, arms Polite Destruction, and resets midairSpins', () => {
+    const gs = new GameState();
+    gs.startRun();
+    expect(gs.getSnapshot().lastCallout).toBe('HIT SPACE TO APOLOGIZE!');
+
+    // Cold combo + boost 1 -> x1 (1.0x), clears opening hint, arms +50% Polite Destruction
+    const first = gs.registerMidairSpin(10_000, 1, 1.0);
+    expect(first).toEqual({ awarded: 10_000, combo: 1 });
+    expect(gs.getSnapshot().midairSpins).toBe(1);
+    expect(gs.getWantedStars()).toBe(1);
+    expect(gs.getSnapshot().lastCallout).toBe('');
+
+    const polite = gs.triggerApology();
+    expect(polite.politeBonus).toBe(5_000);
+    expect(gs.getSnapshot().apologiesOwed).toBe(15_000);
+
+    // Active combo + boost 2 -> x3 (1.4x) with scoreMultiplier 1.5
+    const second = gs.registerMidairSpin(20_000, 2, 1.5);
+    expect(second).toEqual({ awarded: 42_000, combo: 3 });
+    expect(gs.getSnapshot().midairSpins).toBe(2);
+    expect(gs.getWantedStars()).toBe(3);
+
+    // Push combo past cap of 10 -> comboScale stays capped at 2.8x
+    for (let i = 0; i < 4; i++) {
+      gs.registerMidairSpin(5_000, 4, 1.0);
+    }
+    const capped = gs.registerMidairSpin(10_000, 4, 1.0);
+    expect(capped).toEqual({ awarded: 28_000, combo: 10 });
+
+    // Sanitizes non-finite and negative inputs safely without mutating spin count or Polite window
+    const spinsBeforeSanitize = gs.getSnapshot().midairSpins;
+    const sanitized = gs.registerMidairSpin(-5_000, Number.NaN, Number.POSITIVE_INFINITY);
+    expect(Number.isFinite(sanitized.awarded)).toBe(true);
+    expect(sanitized.awarded).toBe(0);
+    expect(sanitized.combo).toBe(10);
+    expect(gs.getSnapshot().midairSpins).toBe(spinsBeforeSanitize);
+    const nanBase = gs.registerMidairSpin(Number.NaN, -3, -2);
+    expect(nanBase).toEqual({ awarded: 0, combo: 10 });
+    expect(gs.getSnapshot().midairSpins).toBe(spinsBeforeSanitize);
+    const politeAfterInvalid = gs.triggerApology();
+    expect(politeAfterInvalid.politeBonus).toBe(14_000);
+
+    // Resets cleanly on startRun and ignores calls outside playing phase
+    gs.forceBusted();
+    expect(gs.registerMidairSpin(10_000, 2, 1.0)).toEqual({ awarded: 0, combo: 10 });
+    gs.startRun();
+    expect(gs.getSnapshot().midairSpins).toBe(0);
+  });
 });

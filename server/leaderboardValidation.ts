@@ -40,6 +40,7 @@ export interface ValidatedScoreSubmission {
   playerId: string | null;
   propsSmashed: number | null;
   copsWrecked: number | null;
+  midairSpins: number | null;
   buildId: string | null;
 }
 
@@ -50,6 +51,7 @@ export interface RejectionLogMeta {
   maxPlausibleScore?: number;
   propsSmashed?: number | null;
   copsWrecked?: number | null;
+  midairSpins?: number | null;
   buildId?: string | null;
 }
 
@@ -203,6 +205,20 @@ export function validateScoreSubmission(body: Record<string, unknown>): Validati
     };
   }
 
+  const midairSpinsCheck = parseOptionalCount(body.midairSpins);
+  if (!midairSpinsCheck.ok) {
+    return {
+      ok: false,
+      error: midairSpinsCheck.error,
+      meta: {
+        reason: midairSpinsCheck.error,
+        survivalSec: Math.round(survivalSec),
+        apologiesOwed: Math.round(apologiesOwed),
+        buildId,
+      },
+    };
+  }
+
   const roundedOwed = Math.round(apologiesOwed);
   const roundedSurvival = Math.round(survivalSec);
   const roundedStars = Math.round(maxStars);
@@ -218,6 +234,7 @@ export function validateScoreSubmission(body: Record<string, unknown>): Validati
         maxPlausibleScore,
         propsSmashed: propsCheck.value,
         copsWrecked: copsCheck.value,
+        midairSpins: midairSpinsCheck.value,
         buildId,
       },
     };
@@ -234,16 +251,19 @@ export function validateScoreSubmission(body: Record<string, unknown>): Validati
         maxPlausibleScore,
         propsSmashed: propsCheck.value,
         copsWrecked: copsCheck.value,
+        midairSpins: midairSpinsCheck.value,
         buildId,
       },
     };
   }
 
+  const noSpins = midairSpinsCheck.value === null || midairSpinsCheck.value === 0;
   if (
     propsCheck.value !== null &&
     copsCheck.value !== null &&
     propsCheck.value === 0 &&
     copsCheck.value === 0 &&
+    noSpins &&
     roundedOwed > ZERO_ACTIVITY_SCORE_THRESHOLD
   ) {
     return {
@@ -256,6 +276,7 @@ export function validateScoreSubmission(body: Record<string, unknown>): Validati
         maxPlausibleScore,
         propsSmashed: propsCheck.value,
         copsWrecked: copsCheck.value,
+        midairSpins: midairSpinsCheck.value,
         buildId,
       },
     };
@@ -272,6 +293,7 @@ export function validateScoreSubmission(body: Record<string, unknown>): Validati
       playerId: playerIdCheck.playerId,
       propsSmashed: propsCheck.value,
       copsWrecked: copsCheck.value,
+      midairSpins: midairSpinsCheck.value,
       buildId,
     },
   };
@@ -293,6 +315,7 @@ export function logLeaderboardRejection(
   if (meta.maxPlausibleScore !== undefined) safeMeta.maxPlausibleScore = meta.maxPlausibleScore;
   if (meta.propsSmashed !== undefined) safeMeta.propsSmashed = meta.propsSmashed;
   if (meta.copsWrecked !== undefined) safeMeta.copsWrecked = meta.copsWrecked;
+  if (meta.midairSpins !== undefined) safeMeta.midairSpins = meta.midairSpins;
   if (meta.buildId !== undefined) safeMeta.buildId = meta.buildId;
   console.warn(JSON.stringify(safeMeta));
 }

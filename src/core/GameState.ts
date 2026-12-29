@@ -14,6 +14,7 @@ export interface GameSnapshot {
   copsWrecked: number;
   distanceMeters: number;
   bigAirCount: number;
+  midairSpins: number;
   hornHonks: number;
   missionsCompleted: number;
   combo: number;
@@ -48,6 +49,7 @@ export class GameState {
   private copsWrecked = 0;
   private distanceMeters = 0;
   private bigAirCount = 0;
+  private midairSpins = 0;
   private hornHonks = 0;
   private missionsCompleted = 0;
   private combo = 0;
@@ -79,6 +81,7 @@ export class GameState {
     this.copsWrecked = 0;
     this.distanceMeters = 0;
     this.bigAirCount = 0;
+    this.midairSpins = 0;
     this.hornHonks = 0;
     this.missionsCompleted = 0;
     this.combo = 0;
@@ -149,6 +152,39 @@ export class GameState {
     this.comboTimer = this.getEffectiveComboWindow();
     this.updateWantedStars();
     return bonus;
+  }
+
+  registerMidairSpin(
+    baseDollars: number,
+    comboBoost = 1,
+    scoreMultiplier = 1.0,
+  ): { awarded: number; combo: number } {
+    if (this.phase !== 'playing') return { awarded: 0, combo: this.combo };
+    const safeBase = Number.isFinite(baseDollars) ? Math.max(0, baseDollars) : 0;
+    if (safeBase <= 0) return { awarded: 0, combo: this.combo };
+    const safeBoost = Number.isFinite(comboBoost)
+      ? Math.min(4, Math.max(1, Math.round(comboBoost)))
+      : 1;
+    const safeMult = Number.isFinite(scoreMultiplier) ? Math.max(1, scoreMultiplier) : 1;
+
+    this.combo =
+      this.comboTimer > 0
+        ? Math.min(10, this.combo + safeBoost)
+        : Math.min(10, safeBoost);
+    this.comboTimer = this.getEffectiveComboWindow();
+    const comboScale = 1 + (this.combo - 1) * 0.2;
+    const awarded = Math.round(safeBase * comboScale * safeMult);
+    this.apologiesOwed += awarded;
+    this.midairSpins += 1;
+    this.lastSmashAge = 0;
+    this.lastSmashAwarded = awarded;
+    this.politeClaimedForLastSmash = false;
+    this.updateWantedStars();
+    if (this.lastCallout === 'HIT SPACE TO APOLOGIZE!' || this.lastCallout === "TAP I'M SORRRY!") {
+      this.lastCallout = '';
+      this.lastCalloutAge = 99;
+    }
+    return { awarded, combo: this.combo };
   }
 
   registerBonus(dollars: number, _label?: string): number {
@@ -338,6 +374,7 @@ export class GameState {
       copsWrecked: this.copsWrecked,
       distanceMeters: this.distanceMeters,
       bigAirCount: this.bigAirCount,
+      midairSpins: this.midairSpins,
       hornHonks: this.hornHonks,
       missionsCompleted: this.missionsCompleted,
       combo: this.combo,

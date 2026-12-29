@@ -7,6 +7,7 @@ import type { HighlightRecorder } from '../core/HighlightRecorder';
 import type { HeadlightState, TruckDamageModel, WheelId } from '../core/TruckDamageModel';
 import type { MissionDirector } from '../core/MissionDirector';
 import type { PowerupManager, PowerupType } from '../core/PowerupManager';
+import type { StuntTracker } from '../core/StuntTracker';
 import type { VersionWatcher } from '../core/BuildVersion';
 import { BUILD_ID } from '../core/BuildVersion';
 import type { InputManager } from '../core/InputManager';
@@ -52,6 +53,7 @@ export interface DebugBridgeDeps {
   highlightRecorder: HighlightRecorder;
   missions: MissionDirector;
   powerupManager: PowerupManager;
+  stuntTracker: StuntTracker;
   versionWatcher: VersionWatcher;
   input: InputManager;
   audio: AudioEngine;
@@ -222,6 +224,12 @@ export function registerDebugBridge(deps: DebugBridgeDeps): void {
       deps.truck.launchJump(17.5);
       deps.setPeakAirAlt(Math.max(deps.getPeakAirAlt(), 6.2));
       return { launched: true, peakAirAlt: deps.getPeakAirAlt() };
+    },
+    getStuntState: () => deps.stuntTracker.getState(),
+    triggerTestSpinJump: (upSpeed = 16.5) => {
+      const safeUp = Number.isFinite(upSpeed) ? Math.max(0, Math.min(35, upSpeed)) : 16.5;
+      deps.truck.launchJump(safeUp);
+      return { launched: true, upSpeed: safeUp };
     },
     getNearestUtilityPole: () => {
       const p = deps.worldHandle.utilityPoles.getNearestIntactPosition(deps.truck.getPosition());

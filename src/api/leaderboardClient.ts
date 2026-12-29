@@ -17,6 +17,7 @@ export interface SubmitScorePayload {
   playerId?: string;
   propsSmashed?: number;
   copsWrecked?: number;
+  midairSpins?: number;
   buildId?: string;
 }
 

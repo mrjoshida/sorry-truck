@@ -348,6 +348,7 @@ export class LeaderboardModal {
         playerId: getOrCreatePlayerId(),
         propsSmashed: this.lastSnapshot.propsSmashed,
         copsWrecked: this.lastSnapshot.copsWrecked,
+        midairSpins: this.lastSnapshot.midairSpins,
         buildId: BUILD_ID,
       });
 

@@ -68,6 +68,46 @@ describe('Shared leaderboard validator', () => {
     });
     expect(zeroStars.ok).toBe(false);
     if (!zeroStars.ok) expect(zeroStars.error).toBe('implausible_score');
+
+    // Allow legitimate ramp-only stunt runs when midairSpins > 0
+    const rampOnly = validateScoreSubmission({
+      name: 'SPINNER',
+      apologiesOwed: 1_500_000,
+      apologiesYelled: 8,
+      maxStars: 5,
+      survivalSec: 45,
+      propsSmashed: 0,
+      copsWrecked: 0,
+      midairSpins: 3,
+    });
+    expect(rampOnly.ok).toBe(true);
+    if (rampOnly.ok) expect(rampOnly.data.midairSpins).toBe(3);
+
+    // Still reject zero props/cops/spins above threshold
+    const zeroActivity = validateScoreSubmission({
+      name: 'ZEROACT',
+      apologiesOwed: 1_500_000,
+      apologiesYelled: 8,
+      maxStars: 5,
+      survivalSec: 45,
+      propsSmashed: 0,
+      copsWrecked: 0,
+      midairSpins: 0,
+    });
+    expect(zeroActivity.ok).toBe(false);
+    if (!zeroActivity.ok) expect(zeroActivity.error).toBe('implausible_score');
+
+    // Reject coerced midairSpins
+    const badSpins = validateScoreSubmission({
+      name: 'BADSPIN',
+      apologiesOwed: 50_000,
+      apologiesYelled: 2,
+      maxStars: 2,
+      survivalSec: 20,
+      midairSpins: '3',
+    });
+    expect(badSpins.ok).toBe(false);
+    if (!badSpins.ok) expect(badSpins.error).toBe('invalid_numbers');
   });
 });
 
