@@ -41,6 +41,7 @@ function makeDirectorWithUnit(pos: THREE.Vector3, vel: THREE.Vector3, hp = 100) 
     vel: vel.clone(),
     flankSide: 0,
     stunTimer: 0,
+    rubbleSlowTimer: 0,
     ramCooldown: 0,
     trailerHitCooldown: 0,
     nearMissCooldown: 10,

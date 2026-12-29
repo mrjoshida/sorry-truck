@@ -42,12 +42,13 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 - **Portable QA Scripts (`#29`, `P2-1`):** `scripts/qa_ultra_blackout.mjs` and `scripts/qa_replay_gif.mjs` (validating all 3 rigs across macOS/Linux/CI via `playwright-core` / `CHROMIUM_PATH`, cropped playfield luminance, HTTP/console/WebGL checks, and `os.tmpdir()` scratch handling).
 - **Expanded Collision-Reactive Audio (`#30`, `P2-6`):** Per-Job-Form musical texture accents (`logging`, `dozer`, `tanker`, `broadcast`), `onComboMilestone` (`x5`/`x8`/`x10`) stingers, and `onChopperSwat` LPF/pitch flourish across pure `MusicReactor.ts` and Web Audio `SfxEngine.ts`.
 - **Upgraded THE_PACK Chopper GLB & Flavor Copy (`#31`):** Sculpted Blender 5.3.1 `the_pack_chopper.glb` (`<= 34` intact visible draw calls) replacing procedural fallback asynchronously, semi-transparent tinted biker visor revealing `GlowingEyePupil` in HOG CAM, and full `VariantFlavor.ts` horn, busted, and 360/720 stunt headline wiring.
-- **World Prop, Civilian & SWAT Van Refinement (`P2-5`):** Added tactical armor trim, downward windshield sun visor, rear grab rails with brackets, amber hazard stripe, glazing/chrome contrast, pickup bed-mounted roll bar, hatchback roof rails with feet, sedan beltline/trunk molding and twin exhausts, and architectural prop accents across `swat_van.glb`, `civilian_cars.glb`, and `world_props.glb`, plus strict binary GLB contract checks in `tests/worldModelsGlb.test.ts`.
+- **World Prop, Civilian & SWAT Van Refinement (`#32`, `P2-5`):** Added tactical armor trim, downward windshield sun visor, rear grab rails with brackets, amber hazard stripe, glazing/chrome contrast, pickup bed-mounted roll bar, hatchback roof rails with feet, sedan beltline/trunk molding and twin exhausts, and architectural prop accents across `swat_van.glb`, `civilian_cars.glb`, and `world_props.glb`, plus strict binary GLB contract checks in `tests/worldModelsGlb.test.ts`.
+- **Destruction & Midair Chaos Polish (`P2-3`):** Snapped utility poles chain-arc nearby props (`PropPhysicsPool.triggerBlast` bounded queue into gas pumps), collapsed landmark rubble zones slow and fishtail pursuing cruisers (`PoliceDirector.applyRubbleTrap`), explosions/collapses trigger high-intensity bystander panic scatter (`BystanderCrowd.scatterFrom`), and civilian traffic laterally swerves with roll recovery (`CivilianTraffic.panicSwerveFrom`), all with zero extra draw calls.
 - **Collision-Reactive Audio Baseline (`MusicReactor.ts`):** Cassette pitch-skip dips, demolition LPF beat-drops, ascending E-minor pentatonic streaks, airborne HPF shimmer, low-health tape flutter, and chaos overdrive/cowbell.
 
 ## Priority P0 / P1 Status
 
-`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, `P2-1`, `P2-5`, `P2-6`, and `P2-7` are shipped on `main`. Remaining open work is tracked under Priority P2 below.
+`P0-1`, `P0-2`, `P1-1`, `P1-2`, `P1-3`, `P2-1`, `P2-3`, `P2-5`, `P2-6`, and `P2-7` are shipped on `main`. Remaining open work is tracked under Priority P2 below.
 
 ## Priority P2: Architecture, World & Audio
 
@@ -61,14 +62,6 @@ This document tracks prioritized future features, lookdev upgrades, performance 
 - `src/world/BuildingArchitect.ts` (~2,198 lines): Separate procedural facade/material builders from runtime damage and collapse simulation.
 
 **Acceptance & QA:** Complete as separate behavior-preserving PRs (one file per PR). Static checks, full Vitest suite, `qa_perf_audit.mjs`, and `qa_e2e_screenshots.mjs` all pass unchanged.
-
-### `P2-3`: Destruction & Midair Chaos Polish
-
-**Goal:** Deepen setpiece chain reactions and civilian/crowd reactions without raising draw calls.
-
-**Target files:** `src/game/SetpieceController.ts`, `src/world/PropPhysicsPool.ts`, `src/world/BreakableDebrisPool.ts`, `src/entities/BystanderCrowd.ts`, `src/entities/CivilianTraffic.ts`.
-
-**Scope:** Let snapped utility poles ignite or knock nearby props, make collapsed roofs/towers trap or slow chasing cruisers, and add richer panic scatter/swerve states for bystanders and civilian cars.
 
 ### `P2-4`: Extra Zone/Chaos Shaders & Dynamic Weather Shifts
 

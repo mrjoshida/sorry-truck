@@ -49,6 +49,10 @@ interface TrafficCar {
   dir: number;
   offset: number;
   laneOffsetMeters: number;
+  swerveTimer: number;
+  swerveDir: number;
+  swerveOffsetM: number;
+  swerveRollRad: number;
   speed: number;
   pos: THREE.Vector3;
   hitCooldown: number;
@@ -644,6 +648,8 @@ export class CivilianTraffic {
   private readonly _scenicP1 = new THREE.Vector3();
   private readonly _scenicFwd = new THREE.Vector3();
   private readonly _scenicRight = new THREE.Vector3();
+  private readonly _swerveRollQuat = new THREE.Quaternion();
+  private readonly _axisZ = new THREE.Vector3(0, 0, 1);
   private readonly _hits: TrafficHit[] = [];
 
   constructor(scene: THREE.Scene, sharedKit?: SharedVehicleKit) {
@@ -707,6 +713,10 @@ export class CivilianTraffic {
         dir,
         offset,
         laneOffsetMeters,
+        swerveTimer: 0,
+        swerveDir: 0,
+        swerveOffsetM: 0,
+        swerveRollRad: 0,
         speed: 0.105 + (i % 4) * 0.018,
         pos: new THREE.Vector3(),
         hitCooldown: 0,
@@ -731,6 +741,10 @@ export class CivilianTraffic {
       c.angle = c.initialAngle;
       c.hitCooldown = 0;
       c.knockTimer = 0;
+      c.swerveTimer = 0;
+      c.swerveDir = 0;
+      c.swerveOffsetM = 0;
+      c.swerveRollRad = 0;
       c.knockVel.set(0, 0, 0);
       c.tumbleRateX = 0;
       c.tumbleRateY = 0;
@@ -741,6 +755,35 @@ export class CivilianTraffic {
       c.attachedDetach.visible = true;
       this.syncCruiseTransform(c);
     }
+  }
+
+  /** Trigger lateral panic swerve away from explosions, snapped poles, horns, or setpiece collapses. */
+  panicSwerveFrom(origin: THREE.Vector3, radius = 26): number {
+    const rSq = radius * radius;
+    let swerved = 0;
+    for (const c of this.cars) {
+      if (c.knockTimer > 0) continue;
+      if (c.pos.distanceToSquared(origin) > rSq) continue;
+      this._up.copy(c.pos).normalize();
+      this._scenicFwd.set(0, 0, -1).applyQuaternion(c.mesh.quaternion);
+      this._scenicRight.crossVectors(this._scenicFwd, this._up);
+      if (this._scenicRight.lengthSq() > 1e-6) this._scenicRight.normalize();
+      else this._scenicRight.set(1, 0, 0);
+      this._away.copy(c.pos).sub(origin);
+      const side = this._away.dot(this._scenicRight) >= 0 ? 1 : -1;
+      c.swerveDir = side;
+      c.swerveTimer = Math.max(c.swerveTimer, 2.1);
+      swerved++;
+    }
+    return swerved;
+  }
+
+  getCarStateForTest(): ReadonlyArray<{ swerveTimer: number; swerveOffsetM: number; swerveRollRad: number }> {
+    return this.cars.map((c) => ({
+      swerveTimer: c.swerveTimer,
+      swerveOffsetM: c.swerveOffsetM,
+      swerveRollRad: c.swerveRollRad,
+    }));
   }
 
   update(
@@ -797,13 +840,35 @@ export class CivilianTraffic {
           c.detachActive = false;
           c.looseDetach.visible = false;
           c.attachedDetach.visible = true;
+          c.swerveTimer = 0;
+          c.swerveDir = 0;
+          c.swerveOffsetM = 0;
+          c.swerveRollRad = 0;
           c.angle += 0.6;
           this.syncCruiseTransform(c);
         }
         continue;
       }
 
-      c.angle += c.dir * c.speed * dt;
+      const speedMult = c.swerveTimer > 0 ? 1.32 : 1.0;
+      if (c.swerveTimer > 0) {
+        c.swerveTimer = Math.max(0, c.swerveTimer - dt);
+        const targetOff = c.swerveDir * 2.4 * Math.min(1, c.swerveTimer / 0.65);
+        // Lean roof outward away from turn direction like real suspension roll
+        const targetRoll = c.swerveDir * 0.16 * Math.min(1, c.swerveTimer / 0.65);
+        const alpha = 1 - Math.exp(-7.5 * dt);
+        c.swerveOffsetM = THREE.MathUtils.lerp(c.swerveOffsetM, targetOff, alpha);
+        c.swerveRollRad = THREE.MathUtils.lerp(c.swerveRollRad, targetRoll, alpha);
+      } else if (Math.abs(c.swerveOffsetM) > 0.005 || Math.abs(c.swerveRollRad) > 0.002) {
+        const recover = 1 - Math.exp(-4.5 * dt);
+        c.swerveOffsetM = THREE.MathUtils.lerp(c.swerveOffsetM, 0, recover);
+        c.swerveRollRad = THREE.MathUtils.lerp(c.swerveRollRad, 0, recover);
+      } else {
+        c.swerveOffsetM = 0;
+        c.swerveRollRad = 0;
+      }
+
+      c.angle += c.dir * c.speed * speedMult * dt;
       this.syncCruiseTransform(c);
 
       const dSq = c.pos.distanceToSquared(truckPos);
@@ -855,10 +920,14 @@ export class CivilianTraffic {
 
   private syncCruiseTransform(c: TrafficCar): void {
     if (c.lane === 'equator') {
-      const lat = c.offset;
+      const lat = c.offset + c.dir * (c.swerveOffsetM / PLANET_RADIUS);
       const lon = c.angle;
       const heading = c.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
       writeSurfaceTransform(lat, lon, heading, 0, c.pos, c.mesh.quaternion);
+      if (Math.abs(c.swerveRollRad) > 0.001) {
+        this._swerveRollQuat.setFromAxisAngle(this._axisZ, c.swerveRollRad);
+        c.mesh.quaternion.multiply(this._swerveRollQuat);
+      }
       c.mesh.position.copy(c.pos);
       return;
     }
@@ -879,7 +948,7 @@ export class CivilianTraffic {
     c.pos
       .copy(this._scenicP0)
       .multiplyScalar(PLANET_RADIUS)
-      .addScaledVector(this._scenicRight, c.laneOffsetMeters)
+      .addScaledVector(this._scenicRight, c.laneOffsetMeters + c.swerveOffsetM)
       .normalize()
       .multiplyScalar(PLANET_RADIUS);
 
@@ -887,5 +956,9 @@ export class CivilianTraffic {
     parallelTransportForwardInto(this._scenicFwd, this._up, this._scenicFwd);
     c.mesh.position.copy(c.pos);
     writeSurfaceQuaternion(c.pos, this._scenicFwd, c.mesh.quaternion);
+    if (Math.abs(c.swerveRollRad) > 0.001) {
+      this._swerveRollQuat.setFromAxisAngle(this._axisZ, c.swerveRollRad);
+      c.mesh.quaternion.multiply(this._swerveRollQuat);
+    }
   }
 }

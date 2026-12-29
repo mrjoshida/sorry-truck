@@ -858,6 +858,16 @@ async function bootstrap(): Promise<void> {
       inheritVel: truck.getVelocity(),
     });
     highlightRecorder.recordEvent('pole_snap', ev.label);
+    bystanders.scatterFrom(ev.pos, 26, true);
+    traffic.panicSwerveFrom(ev.pos, 24);
+    props.triggerBlast(
+      ev.pos,
+      9.5,
+      16,
+      (pEv) => handlePropSmashEvent(pEv, scoreMult),
+      'POLE ARC CHAIN!',
+      1,
+    );
     juice.spawnPopup(
       ev.pos.clone().addScaledVector(ev.up, 3.8),
       `+$${awarded.toLocaleString()} ${ev.label}`,
@@ -913,7 +923,8 @@ async function bootstrap(): Promise<void> {
       hitStopTimer = Math.max(hitStopTimer, 0.05);
       truck.triggerWince(1.0);
       triggerHaptic([70, 30, 70]);
-      bystanders.scatterFrom(ev.position, 34);
+      bystanders.scatterFrom(ev.position, 34, true);
+      traffic.panicSwerveFrom(ev.position, 30);
       audio.playApology(state.getVocalTier(), false);
 
       setpieces?.notifyCanopyPumpExploded(ev.position, combo, scoreMult);
@@ -953,6 +964,8 @@ async function bootstrap(): Promise<void> {
     truck,
     police,
     chopper,
+    bystanders,
+    traffic,
     handleCruiserWreck,
     handleRampBackHit,
     setImpactFlash: (v) => {
@@ -1214,6 +1227,7 @@ async function bootstrap(): Promise<void> {
       triggerHaptic(22);
       truck.triggerHornBounce();
       bystanders.scatterFrom(hornPos, 38);
+      traffic.panicSwerveFrom(hornPos, 28);
       police.applyHornStartle(hornPos, 11);
       newsTicker.pushEvent(
         'horn',

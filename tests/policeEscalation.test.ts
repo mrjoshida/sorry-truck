@@ -142,6 +142,7 @@ describe('PoliceEscalation overdrive tiers and PoliceDirector archetypes', () =>
       vel: new THREE.Vector3(0, 0, -25),
       flankSide: 1,
       stunTimer: 0,
+      rubbleSlowTimer: 0,
       ramCooldown: 0,
       trailerHitCooldown: 0,
       nearMissCooldown: 10,
