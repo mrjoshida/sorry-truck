@@ -177,12 +177,19 @@ export class LeaderboardModal {
   private lastSnapshot: GameSnapshot | null = null;
   private lastBestScore = 0;
   private lastIsNewPb = false;
+  private lastTicketAlibi = '';
   private submittedForRun = false;
   private receiptGeneration = 0;
 
   constructor(
     onPlayAgain: () => void,
-    onSaveTicket?: (snap: GameSnapshot, truckerName: string, bestScore: number, isNewPb: boolean) => Promise<TicketSaveResult>,
+    onSaveTicket?: (
+      snap: GameSnapshot,
+      truckerName: string,
+      bestScore: number,
+      isNewPb: boolean,
+      ticketAlibi?: string,
+    ) => Promise<TicketSaveResult>,
     updateHooks?: LeaderboardUpdateHooks,
   ) {
     this.updateHooks = updateHooks;
@@ -309,6 +316,7 @@ export class LeaderboardModal {
         this.nameInput.value.trim(),
         this.lastBestScore,
         this.lastIsNewPb,
+        this.lastTicketAlibi || undefined,
       );
       if (result === 'cancelled') {
         this.saveTicketBtn.textContent = defaultLabel;
@@ -386,10 +394,11 @@ export class LeaderboardModal {
     this.updateNoticeEl?.classList.toggle('hidden', !available);
   }
 
-  async openBustedReceipt(snap: GameSnapshot, subtitle?: string): Promise<void> {
+  async openBustedReceipt(snap: GameSnapshot, subtitle?: string, ticketAlibi?: string): Promise<void> {
     this.receiptGeneration += 1;
     const gen = this.receiptGeneration;
     this.lastSnapshot = snap;
+    this.lastTicketAlibi = (ticketAlibi || subtitle || '').trim();
     this.submittedForRun = false;
     this.submitBtn.disabled = false;
     this.submitStatus.textContent = '';

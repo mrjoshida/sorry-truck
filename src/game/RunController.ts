@@ -11,7 +11,7 @@ import type { InputManager } from '../core/InputManager';
 import type { MissionDirector } from '../core/MissionDirector';
 import type { PowerupManager } from '../core/PowerupManager';
 import type { StuntTracker } from '../core/StuntTracker';
-import { getRigFlavor } from '../core/VariantFlavor';
+import { buildBustedCopy, type BustedContext } from '../core/BustedAlibis';
 import type { AudioEngine } from '../audio/AudioEngine';
 import type { HudOverlay } from '../ui/HudOverlay';
 import type { NewsTicker } from '../ui/NewsTicker';
@@ -99,6 +99,7 @@ export interface RunControllerDeps {
   getSetpieces: () => SetpieceController | null;
   onResetCollisionState: () => void;
   onClearDriftRoll: () => void;
+  getBustContext?: () => BustedContext;
 }
 
 /**
@@ -306,13 +307,14 @@ export class RunController {
     this.deps.chaseCam.resetBusted();
     this.deps.audio.updateChopperAudio(false, 999);
     this.deps.audio.triggerBustedSequence();
-    this.deps.newsTicker.pushEvent(
-      'busted',
-      undefined,
-      this.deps.truck.getVariant() === 'the-pack'
-        ? getRigFlavor('the-pack').headlineBusted
-        : undefined,
-    );
+    const bustedSnap = this.deps.state.getSnapshot();
+    const bustTelemetry = this.deps.getBustContext?.() ?? {};
+    const bustedCopy = buildBustedCopy(this.deps.truck.getVariant(), bustedSnap, {
+      ...bustTelemetry,
+      activeJobForm: this.deps.jobForms.getActiveForm(),
+      weatherZone: this.deps.weatherDirector.getSnapshot().zone,
+    });
+    this.deps.newsTicker.pushEvent('busted', undefined, bustedCopy.headline);
     this.deps.touchControls.setVisible(false);
     void this.deps.versionWatcher.checkForUpdate(false).then((hasUpdate) => {
       if (hasUpdate) this.deps.modal.setUpdateAvailable(true);
@@ -327,7 +329,7 @@ export class RunController {
       const missionsEl = document.getElementById('rcpt-missions');
       if (missionsEl) missionsEl.textContent = String(snap.missionsCompleted);
       this.deps.modal.setReplayLoading();
-      this.deps.modal.openBustedReceipt(snap, getRigFlavor(this.deps.truck.getVariant()).bustedSubtitle);
+      this.deps.modal.openBustedReceipt(snap, bustedCopy.subtitle, bustedCopy.ticketAlibi);
 
       window.requestAnimationFrame(() => {
         if (this.runGeneration !== bustedGen) return;

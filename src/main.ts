@@ -181,7 +181,7 @@ async function bootstrap(): Promise<void> {
     () => {
       void runControllerRef?.startNewRun();
     },
-    (snap, truckerName, bestScore, isNewPb) =>
+    (snap, truckerName, bestScore, isNewPb, ticketAlibi) =>
       saveCitationPostcard(
         canvas,
         {
@@ -199,6 +199,7 @@ async function bootstrap(): Promise<void> {
           bigAirCount: snap.bigAirCount,
           missionsCompleted: snap.missionsCompleted,
           truckerName,
+          ticketAlibi,
         },
         () => renderer.render(),
       ),
@@ -331,6 +332,7 @@ async function bootstrap(): Promise<void> {
     getSetpieces: () => setpieces,
     onResetCollisionState: () => collisionDirectorRef?.resetPerRun(),
     onClearDriftRoll: () => collisionDirectorRef?.setLastDriftRoll(0),
+    getBustContext: () => collisionDirectorRef?.getBustTelemetry() ?? {},
   });
   runControllerRef = runController;
 

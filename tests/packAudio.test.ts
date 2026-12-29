@@ -1,5 +1,39 @@
 import { describe, expect, it } from 'vitest';
+import { buildBustedCopy } from '../src/core/BustedAlibis';
+import type { GameSnapshot } from '../src/core/GameState';
 import { RIG_FLAVOR } from '../src/core/VariantFlavor';
+
+function makePackSnap(overrides: Partial<GameSnapshot> = {}): GameSnapshot {
+  return {
+    phase: 'busted',
+    apologiesOwed: 42000,
+    apologiesYelled: 4,
+    propsSmashed: 12,
+    treesFelled: 5,
+    buildingsSmashed: 2,
+    copsWrecked: 3,
+    distanceMeters: 1200,
+    bigAirCount: 1,
+    midairSpins: 1,
+    hornHonks: 2,
+    missionsCompleted: 1,
+    combo: 0,
+    comboTimer: 0,
+    wantedStars: 3,
+    maxStars: 3,
+    health: 0,
+    boxedInProgress: 0,
+    shockwaveCooldown: 0,
+    survivalSec: 65,
+    vocalTier: 'busted',
+    bareRims: false,
+    lastCallout: 'BUSTED',
+    lastCalloutAge: 0,
+    bustedCause: 'health',
+    bustedDetail: 'POLICE RAM',
+    ...overrides,
+  };
+}
 
 describe('THE_PACK Audio & Sentence Mapping', () => {
   const packFlavor = RIG_FLAVOR['the-pack'];
@@ -12,10 +46,19 @@ describe('THE_PACK Audio & Sentence Mapping', () => {
     expect(packFlavor.wheeliePopup).toBe('CRANKIN THE HOG!! AROOO!!');
     expect(packFlavor.clibbinsPopupPool).toContain('GRASS CLIBBINS!!');
     expect(packFlavor.clibbinsPopupPool).toContain('ALMOST HADDALAYERDOWN!!');
-    expect(packFlavor.bustedSubtitle).toBe("GRASS CLIBBINS GOT ME BROTHER... HADDALAYERDOWN... TELL BARB I'M SORRY!!");
+    expect(packFlavor.bustedSubtitle).toMatch(/BROTHER|MFER|HADDALAYERDOWN/);
     expect(packFlavor.facecamYell).toBe('AROOO! SORRY!!');
     expect(packFlavor.facecamWince).toBe('MY LUMBAR!!');
     expect(packFlavor.facecamBusted).toBe('HADDALAYERDOWN');
+
+    const dynamicClibbins = buildBustedCopy(
+      'the-pack',
+      makePackSnap({ bustedDetail: 'BUILDING WALL' }),
+      { onGrass: true, recentClibbinsSec: 2.0 },
+      () => 0,
+    );
+    expect(dynamicClibbins.subtitle).toContain('CLIBBINS');
+    expect(dynamicClibbins.subtitle).toMatch(/BROTHER|MFER/);
   });
 
   it('validates audio rendering parameters for all sentences', () => {

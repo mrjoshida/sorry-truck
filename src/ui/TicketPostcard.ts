@@ -16,6 +16,7 @@ export interface CitationPostcardData {
   bigAirCount?: number;
   missionsCompleted?: number;
   truckerName?: string;
+  ticketAlibi?: string;
   badges?: RunBadge[];
 }
 
@@ -29,6 +30,57 @@ function formatTime(sec: number): string {
   const m = Math.floor(s / 60);
   const rem = s % 60;
   return `${m}:${rem.toString().padStart(2, '0')}`;
+}
+
+/**
+ * Word-wraps text into at most `maxLines` lines that each fit within `maxWidth`
+ * according to `measureWidth`, ellipsizing the final line if it would overflow.
+ */
+export function wrapTextToLines(
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+  measureWidth: (sample: string) => number,
+): string[] {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned || maxLines <= 0 || maxWidth <= 0) return [];
+  const words = cleaned.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  const clampWithEllipsis = (raw: string): string => {
+    const suffix = '...';
+    let candidate = raw.trimEnd();
+    while (candidate.length > 1 && measureWidth(`${candidate}${suffix}`) > maxWidth) {
+      candidate = candidate.slice(0, -1).trimEnd();
+    }
+    return `${candidate}${suffix}`;
+  };
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const next = current ? `${current} ${word}` : word;
+    if (measureWidth(next) <= maxWidth) {
+      current = next;
+      continue;
+    }
+    if (lines.length === maxLines - 1) {
+      const remainder = current ? `${current} ${words.slice(i).join(' ')}` : words.slice(i).join(' ');
+      lines.push(clampWithEllipsis(remainder));
+      return lines;
+    }
+    if (current) {
+      lines.push(current);
+      current = word;
+    } else {
+      lines.push(clampWithEllipsis(word));
+      current = '';
+    }
+  }
+  if (current) {
+    lines.push(measureWidth(current) <= maxWidth ? current : clampWithEllipsis(current));
+  }
+  return lines.slice(0, maxLines);
 }
 
 function drawRoundedRect(
@@ -369,8 +421,8 @@ function drawThermalTicket(ctx: CanvasRenderingContext2D, data: CitationPostcard
   const globeLaps = (Math.max(0, data.distanceMeters ?? 0) / SMALL_EARTH_CIRCUMFERENCE_M).toFixed(1);
   const bestScore = Math.max(data.bestScore ?? 0, data.apologiesOwed);
 
-  let rowY = 216;
-  const rowStep = 21;
+  let rowY = 212;
+  const rowStep = 19;
   drawTicketRow(ctx, 'SORRYS YELLED', String(Math.max(0, Math.round(data.apologiesYelled))), rowY, padL, padR);
   rowY += rowStep;
   drawTicketRow(ctx, 'COPS WRECKED', copsWrecked, rowY, padL, padR, {
@@ -392,7 +444,7 @@ function drawThermalTicket(ctx: CanvasRenderingContext2D, data: CitationPostcard
   }
 
   // Divider before stamps
-  const stampDividerY = rowY + 12;
+  const stampDividerY = rowY + 10;
   ctx.save();
   ctx.strokeStyle = '#8b816e';
   ctx.lineWidth = 1.5;
@@ -418,13 +470,13 @@ function drawThermalTicket(ctx: CanvasRenderingContext2D, data: CitationPostcard
   ctx.fillStyle = '#5a5042';
   ctx.font = '700 11px "JetBrains Mono", "SFMono-Regular", Menlo, monospace';
   ctx.textAlign = 'left';
-  ctx.fillText('ENDORSEMENT STAMPS', padL, stampDividerY + 18);
+  ctx.fillText('ENDORSEMENT STAMPS', padL, stampDividerY + 16);
 
-  const gridTop = stampDividerY + 28;
+  const gridTop = stampDividerY + 24;
   const colGap = 10;
-  const rowGap = 9;
+  const rowGap = 8;
   const cellW = (padR - padL - colGap) * 0.5;
-  const cellH = 42;
+  const cellH = 38;
 
   badges.slice(0, 4).forEach((badge, idx) => {
     const col = idx % 2;
@@ -455,16 +507,47 @@ function drawThermalTicket(ctx: CanvasRenderingContext2D, data: CitationPostcard
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     const prefix = badge.earned ? '✓ ' : '□ ';
-    ctx.fillText(`${prefix}${badge.label}`, bx + 8, by + 19);
+    ctx.fillText(`${prefix}${badge.label}`, bx + 8, by + 16);
 
     ctx.fillStyle = badge.earned ? '#7f2420' : '#9c9281';
     ctx.font = '700 9px "JetBrains Mono", "SFMono-Regular", Menlo, monospace';
-    ctx.fillText(badge.hint, bx + 8, by + 34);
+    ctx.fillText(badge.hint, bx + 8, by + 30);
     ctx.restore();
   });
 
+  // Optional 2-line wrapped ALIBI statement above the signature block
+  const alibiText = (data.ticketAlibi || '').trim();
+  if (alibiText) {
+    const alibiDividerY = gridTop + cellH * 2 + rowGap + 9;
+    ctx.save();
+    ctx.strokeStyle = '#beb49e';
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(padL, alibiDividerY);
+    ctx.lineTo(padR, alibiDividerY);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.font = 'italic 700 10.5px "JetBrains Mono", "SFMono-Regular", Menlo, monospace';
+    ctx.fillStyle = '#3b3329';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    const wrapped = wrapTextToLines(
+      `ALIBI: "${alibiText}"`,
+      padR - padL,
+      2,
+      (sample) => ctx.measureText(sample).width,
+    );
+    wrapped.forEach((line, i) => {
+      ctx.fillText(line, padL, alibiDividerY + 15 + i * 14);
+    });
+    ctx.restore();
+  }
+
   // Signature block
-  const sigY = 514;
+  const sigY = 524;
   const signer = (data.truckerName || '').trim() || 'Sorrry Steve';
   ctx.save();
   ctx.fillStyle = '#1f2438';
