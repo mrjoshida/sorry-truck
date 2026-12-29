@@ -18,6 +18,8 @@ import {
 } from './core/GraphicsQuality';
 import { PropPhysicsPool } from './world/PropPhysicsPool';
 import { populateSmallEarth } from './world/DistrictSpawner';
+import { sampleRoadAtUnit } from './world/RoadNetwork';
+import { getRigFlavor } from './core/VariantFlavor';
 import { evaluateDirectionalRamp } from './world/RampPhysics';
 import { PowerupSystem } from './world/PowerupSystem';
 import { HighwayGuardrails } from './world/HighwayGuardrails';
@@ -249,7 +251,7 @@ async function bootstrap(): Promise<void> {
       const missionsEl = document.getElementById('rcpt-missions');
       if (missionsEl) missionsEl.textContent = String(snap.missionsCompleted);
       modal.setReplayLoading();
-      modal.openBustedReceipt(snap);
+      modal.openBustedReceipt(snap, getRigFlavor(truck.getVariant()).bustedSubtitle);
 
       window.requestAnimationFrame(() => {
         if (runGeneration !== bustedGen) return;
@@ -468,6 +470,8 @@ async function bootstrap(): Promise<void> {
     onSelectTruck: (variant: TruckVariant) => {
       truck.setVariant(variant);
       saveTruckVariant(variant);
+      audio.setRigVariant(variant);
+      audio.setEngineProfile(variant === 'the-pack' ? 'vtwin' : 'diesel');
       truck.triggerHornBounce();
       truck.triggerApologyVisual();
     },
@@ -487,6 +491,8 @@ async function bootstrap(): Promise<void> {
   hud.setSelectedTruck(truck.getVariant());
   hud.setBroadcastLook(activeBroadcastLook);
   renderer.setFilterMode(filterToIndex(activeBroadcastLook));
+  audio.setRigVariant(truck.getVariant());
+  audio.setEngineProfile(truck.getVariant() === 'the-pack' ? 'vtwin' : 'diesel');
 
   let activeGraphicsQuality: GraphicsQuality = loadSavedGraphicsQuality();
   let appliedGraphicsQuality: GraphicsQuality = 'classic';
@@ -1159,9 +1165,7 @@ async function bootstrap(): Promise<void> {
         ? 0x38bdf8
         : fuelRunnerActive
           ? 0xff7a12
-          : truck.getVariant() === 'pit-viper'
-            ? 0xff2bd6
-            : 0x39ff14;
+          : getRigFlavor(truck.getVariant()).shockwaveHex;
       const blastRadius = 26 * apologyRadiusScale;
       truck.triggerApologyVisual(apologyRadiusScale, blastColor);
       particles.emitApologyWave(apPos, apUp, blastRadius, blastColor);
@@ -1189,19 +1193,29 @@ async function bootstrap(): Promise<void> {
       juice.spawnPopup(apPos.clone().addScaledVector(apUp, 4.3), 'AUTO SORRY PULSE!', '#39ff14');
     }
 
-    // Handle KeyH Air Horn
+    // Handle KeyH Air Horn / Chopper Rev + Wolf Howl
     if (!isBusted && input.consumeHorn() && hornCooldown <= 0) {
       hornCooldown = 0.55;
       const hornPos = truck.getPosition();
       const hornUp = hornPos.clone().normalize();
+      const isPack = truck.getVariant() === 'the-pack';
       state.registerHorn();
-      audio.playAirHorn();
+      if (isPack) {
+        audio.playChopperRevHowl();
+        truck.triggerBackfire(particles);
+      } else {
+        audio.playAirHorn();
+      }
       triggerHaptic(22);
       truck.triggerHornBounce();
       bystanders.scatterFrom(hornPos, 38);
       police.applyHornStartle(hornPos, 11);
       newsTicker.pushEvent('horn', state.getSnapshot().hornHonks);
-      juice.spawnPopup(hornPos.clone().addScaledVector(hornUp, 4.0), 'HONK!!', '#facc15');
+      juice.spawnPopup(
+        hornPos.clone().addScaledVector(hornUp, 4.0),
+        isPack ? 'AROOOOO!!' : 'HONK!!',
+        isPack ? '#ff8800' : '#facc15',
+      );
     }
 
     // Handle KeyJ cycle unlocked Job Form rig kits
@@ -1236,6 +1250,8 @@ async function bootstrap(): Promise<void> {
       const apPos = truck.getPosition();
       const apUp = apPos.clone().normalize();
       const blueAfterburner = jobForms.hasBlueAfterburner();
+      const rigFlavor = getRigFlavor(truck.getVariant());
+      const isPack = truck.getVariant() === 'the-pack';
       audio.playApology(res.tier, true);
 
       if (res.shockwaveFired) {
@@ -1243,9 +1259,7 @@ async function bootstrap(): Promise<void> {
           ? 0x38bdf8
           : fuelRunnerActive
             ? 0xff7a12
-            : truck.getVariant() === 'pit-viper'
-              ? 0xff2bd6
-              : 0x39ff14;
+            : rigFlavor.shockwaveHex;
         const blastRadius = 26 * apologyRadiusScale;
         truck.triggerApologyVisual(apologyRadiusScale, blastColor);
         truck.triggerBackfire(particles, fuelRunnerActive, blueAfterburner);
@@ -1286,11 +1300,17 @@ async function bootstrap(): Promise<void> {
         } else if (pushed > 0) {
           juice.spawnPopup(
             apPos.clone().addScaledVector(apUp, 4.2),
-            `SORRY BLAST! x${pushed}`,
-            blueAfterburner ? '#7dd3fc' : fuelRunnerActive ? '#fb923c' : '#f7f3e3',
+            isPack ? `AROOO BLAST! x${pushed}` : `SORRY BLAST! x${pushed}`,
+            blueAfterburner ? '#7dd3fc' : fuelRunnerActive ? '#fb923c' : isPack ? '#ff9900' : '#f7f3e3',
           );
         } else {
-          juice.spawnPopup(apPos.clone().addScaledVector(apUp, 4.2), "I'M SORRRY!", '#f7f3e3');
+          const pool = rigFlavor.sorryPopupPool;
+          const text = pool[Math.floor(Math.random() * pool.length)] ?? "I'M SORRRY!";
+          juice.spawnPopup(
+            apPos.clone().addScaledVector(apUp, 4.2),
+            text,
+            isPack ? '#ff9900' : '#f7f3e3',
+          );
         }
         if (pushed > 0) {
           chaseCam.addShake(0.48);
@@ -1310,7 +1330,11 @@ async function bootstrap(): Promise<void> {
             '#4ade80',
           );
         } else {
-          juice.spawnPopup(apPos.clone().addScaledVector(apUp, 4.0), 'SORRY! (RECHARGING)', '#cbd5e1');
+          juice.spawnPopup(
+            apPos.clone().addScaledVector(apUp, 4.0),
+            isPack ? 'AROOO! (RECHARGING)' : 'SORRY! (RECHARGING)',
+            '#cbd5e1',
+          );
         }
       }
     }
@@ -1353,7 +1377,12 @@ async function bootstrap(): Promise<void> {
     }
     const dmgSnapNow = truckDamage.getSnapshot();
 
-    const { isDrifting, bareRims, landedBigAir } = truck.update(
+    let onGrass = false;
+    if (!isBusted && truck.getVariant() === 'the-pack') {
+      const p = tmpUpNow.copy(truck.getPosition()).normalize();
+      onGrass = !sampleRoadAtUnit(p.x, p.y, p.z).onRoad;
+    }
+    const { isDrifting, bareRims, landedBigAir, wheelieCallout, clibbinsTriggered } = truck.update(
       dt,
       drive,
       buildings,
@@ -1456,6 +1485,7 @@ async function bootstrap(): Promise<void> {
         chromeInvincible: isInvincible,
         damageState: dmgSnapNow,
       },
+      onGrass,
     );
 
     const truckPos = truck.getPosition();
@@ -1463,6 +1493,18 @@ async function bootstrap(): Promise<void> {
     const truckVel = truck.getVelocity();
     const truckAlt = truck.getAltitude();
     const upNow = tmpUpNow.copy(truckPos).normalize();
+
+    if (!isBusted && wheelieCallout) {
+      const flavor = getRigFlavor(truck.getVariant());
+      juice.spawnPopup(truckPos.clone().addScaledVector(upNow, 4.4), flavor.wheeliePopup, '#ff9900');
+    }
+    if (!isBusted && clibbinsTriggered) {
+      const flavor = getRigFlavor(truck.getVariant());
+      const clibText =
+        flavor.clibbinsPopupPool[Math.floor(Math.random() * flavor.clibbinsPopupPool.length)] ??
+        'GRASS CLIBBINS!!';
+      juice.spawnPopup(truckPos.clone().addScaledVector(upNow, 4.2), clibText, '#84cc16');
+    }
 
     if (!isBusted && bareRims && !prevBareRims) {
       audio.playTireBlowout();

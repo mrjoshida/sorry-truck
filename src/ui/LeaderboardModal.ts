@@ -385,7 +385,7 @@ export class LeaderboardModal {
     this.updateNoticeEl?.classList.toggle('hidden', !available);
   }
 
-  async openBustedReceipt(snap: GameSnapshot): Promise<void> {
+  async openBustedReceipt(snap: GameSnapshot, subtitle?: string): Promise<void> {
     this.receiptGeneration += 1;
     const gen = this.receiptGeneration;
     this.lastSnapshot = snap;
@@ -414,6 +414,10 @@ export class LeaderboardModal {
     this.saveTicketBtn.disabled = false;
     this.saveTicketBtn.textContent = canNativeShareTicket() ? 'SHARE TICKET' : 'SAVE TICKET';
 
+    const subtitleEl = this.bustedDialog.querySelector('.busted-subtitle');
+    if (subtitleEl) {
+      subtitleEl.textContent = subtitle || '"i\'m sorry... i\'m sorry... i\'m sorry..."';
+    }
     document.getElementById('rcpt-score')!.textContent = `$${snap.apologiesOwed.toLocaleString()}`;
     document.getElementById('rcpt-pb')!.textContent = `$${bestScore.toLocaleString()}`;
     document.getElementById('rcpt-new-pb')?.classList.toggle('hidden', !isNewPb);

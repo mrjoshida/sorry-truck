@@ -25,6 +25,10 @@ export class SfxEngine {
   private noiseBuffer: AudioBuffer | null = null;
 
   private engineOsc: OscillatorNode | null = null;
+  private engineProfile: 'diesel' | 'vtwin' = 'diesel';
+  private vtwinPhase = 0;
+  private lastDrivingTime = -1;
+  private activeRevSource: AudioBufferSourceNode | null = null;
   private engineGain: GainNode | null = null;
   private rimGain: GainNode | null = null;
   private sirenOsc: OscillatorNode | null = null;
@@ -78,6 +82,7 @@ export class SfxEngine {
       this.sirenGain?.gain.setTargetAtTime(0, t, 0.012);
       this.rimGain?.gain.cancelScheduledValues(t);
       this.rimGain?.gain.setTargetAtTime(0, t, 0.012);
+      this.stopChopperRev();
       this.stopAftermath();
     } else if (this.musicTimer !== null) {
       this.musicBus.gain.cancelScheduledValues(t);
@@ -583,6 +588,46 @@ export class SfxEngine {
     g.connect(this.dest);
     osc.start(t);
     osc.stop(t + 0.18);
+  }
+
+  stopChopperRev(): void {
+    if (this.activeRevSource) {
+      try {
+        this.activeRevSource.stop();
+      } catch {
+        // Already ended
+      }
+      this.activeRevSource = null;
+    }
+  }
+
+  setEngineProfile(profile: 'diesel' | 'vtwin'): void {
+    this.engineProfile = profile;
+    if (profile !== 'vtwin') {
+      this.vtwinPhase = 0;
+      this.lastDrivingTime = -1;
+    }
+  }
+
+  /** Plays the real motorcycle rev sound effect when THE_PACK revs or yells (interrupts previous rev). */
+  playChopperRevHowl(): void {
+    if (this.muted) return;
+    this.stopChopperRev();
+    const buf = this.sfxBuffers.get('motorcycle_rev');
+    if (!buf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    g.gain.value = 1.05;
+    src.connect(g);
+    g.connect(this.dest);
+    this.activeRevSource = src;
+    src.onended = () => {
+      if (this.activeRevSource === src) {
+        this.activeRevSource = null;
+      }
+    };
+    src.start();
   }
 
   /** Authentic dual-tone semi-truck brass air horn with Doppler tail. */
@@ -1120,7 +1165,18 @@ export class SfxEngine {
     if (this.engineOsc && this.engineGain) {
       if (silenced) {
         this.engineGain.gain.setTargetAtTime(0, t, this.muted ? 0.012 : 0.08);
+        this.lastDrivingTime = t;
+      } else if (this.engineProfile === 'vtwin') {
+        // Continuous phase-accumulated 45-degree V-twin choppy cadence (no t * freq jump)
+        const dt = this.lastDrivingTime < 0 ? 0.016 : Math.max(0, Math.min(0.05, t - this.lastDrivingTime));
+        this.lastDrivingTime = t;
+        const lfoHz = 7.5 + speedRatio * 14;
+        this.vtwinPhase = (this.vtwinPhase + dt * Math.PI * 2 * lfoHz) % (Math.PI * 2);
+        const chop = 0.72 + 0.28 * Math.sin(this.vtwinPhase);
+        this.engineOsc.frequency.setTargetAtTime(34 + speedRatio * 94, t, 0.035);
+        this.engineGain.gain.setTargetAtTime((0.075 + speedRatio * 0.125) * chop, t, 0.009);
       } else {
+        this.lastDrivingTime = t;
         this.engineOsc.frequency.setTargetAtTime(42 + speedRatio * 64, t, 0.06);
         this.engineGain.gain.setTargetAtTime(0.06 + speedRatio * 0.11, t, 0.08);
       }
