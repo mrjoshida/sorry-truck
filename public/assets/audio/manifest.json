@@ -23,7 +23,7 @@
   },
   "sfx": {
     "whoosh_r2l": "/assets/audio/sfx_whoosh_r2l.mp3",
-    "whoosh_l2r": "/assets/audio/sfx_l2r.mp3",
+    "whoosh_l2r": "/assets/audio/sfx_whoosh_l2r.mp3",
     "flame_roar": "/assets/audio/sfx_flame_roar.mp3",
     "sparks_grind": "/assets/audio/sfx_sparks_grind.mp3",
     "window_rattle": "/assets/audio/sfx_window_rattle.mp3",

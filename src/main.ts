@@ -457,6 +457,7 @@ async function bootstrap(): Promise<void> {
     onSelectTruck: (variant: TruckVariant) => {
       truck.setVariant(variant);
       saveTruckVariant(variant);
+      audio.setRigVariant(variant);
       audio.setEngineProfile(variant === 'the-pack' ? 'vtwin' : 'diesel');
       truck.triggerHornBounce();
       truck.triggerApologyVisual();
@@ -477,6 +478,7 @@ async function bootstrap(): Promise<void> {
   hud.setSelectedTruck(truck.getVariant());
   hud.setBroadcastLook(activeBroadcastLook);
   renderer.setFilterMode(filterToIndex(activeBroadcastLook));
+  audio.setRigVariant(truck.getVariant());
   audio.setEngineProfile(truck.getVariant() === 'the-pack' ? 'vtwin' : 'diesel');
 
   let activeGraphicsQuality: GraphicsQuality = loadSavedGraphicsQuality();

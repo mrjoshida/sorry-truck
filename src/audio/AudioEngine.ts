@@ -25,7 +25,12 @@ export class AudioEngine {
   private muted = false;
   private initialized = false;
   private bustedTimeout: number | null = null;
+  private currentRig = 'skull';
   private selectedTrackIndex = 0;
+
+  setRigVariant(rig: string): void {
+    this.currentRig = rig;
+  }
   private runsStarted = 0;
   private readonly telemetrySnapshot: AudioMusicTelemetry = {
     muted: false,
@@ -117,7 +122,7 @@ export class AudioEngine {
 
   playApology(tier: VocalTier, interrupt = true): void {
     if (this.muted) return;
-    if (localStorage.getItem('sorry_truck_rig') === 'the-pack') {
+    if (this.currentRig === 'the-pack') {
       this.sfx?.playChopperRevHowl();
     } else {
       this.voice?.playTier(tier, interrupt);
