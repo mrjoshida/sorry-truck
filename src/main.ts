@@ -435,6 +435,7 @@ async function bootstrap(): Promise<void> {
     highlightRecorder,
     missions,
     powerupManager,
+    stuntTracker,
     versionWatcher,
     input,
     audio,

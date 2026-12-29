@@ -199,6 +199,16 @@ export class AudioEngine {
     this.sfx?.playMissionComplete();
   }
 
+  playSpinMilestone(tier: number): void {
+    if (this.muted) return;
+    this.sfx?.playSpinMilestone(tier);
+  }
+
+  playSpinLanding(tier: number): void {
+    if (this.muted) return;
+    this.sfx?.playSpinLanding(tier);
+  }
+
   playCameraShutter(): void {
     if (this.muted) return;
     this.sfx?.playCameraShutter();

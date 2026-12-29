@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildThePackChopperModel } from '../src/entities/ThePackChopperModel';
 import { isValidTruckVariant } from '../src/entities/SorryTruck';
-import { getRigFlavor } from '../src/core/VariantFlavor';
+import { getRigFlavor, getStuntTrickLabel } from '../src/core/VariantFlavor';
 
 function countVisibleMeshes(root: THREE.Object3D): number {
   let count = 0;
@@ -194,8 +194,12 @@ describe('THE_PACK Skeleton Chopper model & GLB contract', () => {
       flavor.facecamYell,
       flavor.facecamWince,
       flavor.facecamBusted,
+      flavor.stunt180Label,
       flavor.stunt360Label,
+      flavor.stunt540Label,
       flavor.stunt720Label,
+      flavor.stunt1080Label,
+      flavor.stuntMegaLabel,
       flavor.headlineHorn,
       flavor.headlineBusted,
       ...flavor.sorryPopupPool,
@@ -205,5 +209,44 @@ describe('THE_PACK Skeleton Chopper model & GLB contract', () => {
     for (const s of strings) {
       expect(s).not.toMatch(/[\u2013\u2014]/);
     }
+
+    const skullFlavor = getRigFlavor('skull');
+    expect(getStuntTrickLabel(skullFlavor, { id: 'spin180', nominalDegrees: 180 })).toBe(
+      skullFlavor.stunt180Label,
+    );
+    expect(getStuntTrickLabel(skullFlavor, { id: 'spin360', nominalDegrees: 360 })).toBe(
+      skullFlavor.stunt360Label,
+    );
+    expect(getStuntTrickLabel(skullFlavor, { id: 'spin540', nominalDegrees: 540 })).toBe(
+      skullFlavor.stunt540Label,
+    );
+    expect(getStuntTrickLabel(skullFlavor, { id: 'spin720', nominalDegrees: 720 })).toBe(
+      skullFlavor.stunt720Label,
+    );
+    expect(getStuntTrickLabel(skullFlavor, { id: 'spin1080', nominalDegrees: 1080 })).toBe(
+      skullFlavor.stunt1080Label,
+    );
+    expect(getStuntTrickLabel(skullFlavor, { id: 'spin1080', nominalDegrees: 1440 })).toBe(
+      `1440 ${skullFlavor.stuntMegaLabel}`,
+    );
+
+    expect(getStuntTrickLabel(flavor, { id: 'spin180', nominalDegrees: 180 })).toBe(
+      flavor.stunt180Label,
+    );
+    expect(getStuntTrickLabel(flavor, { id: 'spin360', nominalDegrees: 360 })).toBe(
+      flavor.stunt360Label,
+    );
+    expect(getStuntTrickLabel(flavor, { id: 'spin540', nominalDegrees: 540 })).toBe(
+      flavor.stunt540Label,
+    );
+    expect(getStuntTrickLabel(flavor, { id: 'spin720', nominalDegrees: 720 })).toBe(
+      flavor.stunt720Label,
+    );
+    expect(getStuntTrickLabel(flavor, { id: 'spin1080', nominalDegrees: 1080 })).toBe(
+      flavor.stunt1080Label,
+    );
+    expect(getStuntTrickLabel(flavor, { id: 'spin1080', nominalDegrees: 1440 })).toBe(
+      `1440 ${flavor.stuntMegaLabel}`,
+    );
   });
 });

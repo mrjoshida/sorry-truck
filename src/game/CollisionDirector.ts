@@ -35,7 +35,7 @@ import type { InputManager } from '../core/InputManager';
 import type { MissionDirector, MissionEventType } from '../core/MissionDirector';
 import type { PowerupManager, PowerupType } from '../core/PowerupManager';
 import { triggerHaptic, type StuntTracker } from '../core/StuntTracker';
-import { getRigFlavor } from '../core/VariantFlavor';
+import { getRigFlavor, getStuntTrickLabel } from '../core/VariantFlavor';
 import type { WeatherDirector } from '../core/WeatherDirector';
 import type { AudioEngine } from '../audio/AudioEngine';
 import type { HudOverlay } from '../ui/HudOverlay';
@@ -43,6 +43,14 @@ import type { NewsTicker } from '../ui/NewsTicker';
 import type { LeaderboardModal } from '../ui/LeaderboardModal';
 import type { PhotoMode } from '../ui/PhotoMode';
 import type { SetpieceController } from './SetpieceController';
+
+function getSpinTierColor(tier: number): string {
+  if (tier === 1) return '#38bdf8';
+  if (tier === 2) return '#39ff14';
+  if (tier === 3) return '#a3e635';
+  if (tier === 4) return '#facc15';
+  return '#ff2bd6';
+}
 
 export interface CollisionDirectorDeps {
   world: RAPIER.World;
@@ -962,20 +970,6 @@ export class CollisionDirector {
       this.recentApologyBurstTimer = Math.max(0, this.recentApologyBurstTimer - dt);
     }
     const prevAlt = truck.getAltitude();
-    if (prevAlt > 0.25 && !isBusted) {
-      this.airborneTimer += dt;
-      this.peakAirAlt = Math.max(this.peakAirAlt, prevAlt);
-    } else if (prevAlt <= 0.25) {
-      this.airborneTimer = 0;
-    }
-    const stuntRes = isBusted
-      ? { visualSpinYawRad: 0, landingTrick: null, spinRateRad: 0 }
-      : stuntTracker.update(dt, {
-          airborne: prevAlt > 0.25,
-          steer: drive.steer,
-          drift: drive.drift,
-          airTime: this.airborneTimer,
-        });
 
     const repairEvents = truckDamage.update(dt);
     if (repairEvents.poppedWheels.length > 0) {
@@ -1101,7 +1095,7 @@ export class CollisionDirector {
           if (bustedNow) onTriggerBusted();
         }
       },
-      stuntRes.visualSpinYawRad,
+      undefined,
       {
         speedMultiplier: powerupManager.getSpeedMultiplier(),
         turboEspresso: powerupManager.hasTurboEspresso(),
@@ -1116,6 +1110,29 @@ export class CollisionDirector {
     const truckVel = truck.getVelocity();
     const truckAlt = truck.getAltitude();
     const upNow = this.tmpUpNow.copy(truckPos).normalize();
+    const bustedNow = state.getSnapshot().phase === 'busted';
+
+    if (truckAlt > 0 && !bustedNow) {
+      this.airborneTimer += dt;
+      this.peakAirAlt = Math.max(this.peakAirAlt, truckAlt);
+    } else if (truckAlt <= 0) {
+      this.airborneTimer = 0;
+    }
+    const stuntRes = bustedNow
+      ? {
+          visualSpinYawRad: 0,
+          landingTrick: null,
+          milestoneTrick: null,
+          spinRateRad: 0,
+          airDegrees: 0,
+        }
+      : stuntTracker.update(dt, {
+          airborne: truckAlt > 0,
+          steer: drive.steer,
+          drift: drive.drift,
+          airTime: this.airborneTimer,
+        });
+    truck.setExtraSpinYaw(stuntRes.visualSpinYawRad);
 
     if (!isBusted && wheelieCallout) {
       const flavor = getRigFlavor(truck.getVariant());
@@ -1244,25 +1261,52 @@ export class CollisionDirector {
         this.activatePowerup(pType);
       }
 
-      let airStuntRecorded = false;
-      if (stuntRes.landingTrick) {
-        const tr = stuntRes.landingTrick;
-        const stuntFlavor = getRigFlavor(truck.getVariant());
-        const stuntLabel = tr.id === 'spin720' ? stuntFlavor.stunt720Label : stuntFlavor.stunt360Label;
-        const awarded = state.registerBonus(tr.dollars * scoreMult, stuntLabel);
-        audio.notifyMusicCollision('landing', state.getSnapshot().combo);
-        highlightRecorder.recordEvent('stunt', stuntLabel);
+      if (!bustedNow && stuntRes.milestoneTrick) {
+        const ms = stuntRes.milestoneTrick;
+        const msLabel =
+          ms.nominalDegrees > 1080
+            ? `${ms.nominalDegrees}° MEGA SPIN!!!`
+            : ms.nominalDegrees >= 720
+              ? `${ms.nominalDegrees}° SPIN!!!`
+              : ms.nominalDegrees >= 360
+                ? `${ms.nominalDegrees}° SPIN!!`
+                : `${ms.nominalDegrees}° SPIN!`;
         juice.spawnPopup(
-          truckPos.clone().addScaledVector(upNow, 4.5),
-          `${stuntLabel} +$${awarded.toLocaleString()}`,
-          '#39ff14',
+          truckPos.clone().addScaledVector(upNow, 4.4),
+          msLabel,
+          getSpinTierColor(ms.tier),
         );
-        newsTicker.pushEvent('stunt', undefined, `${stuntLabel} LANDED!`);
-        triggerHaptic([40, 25, 65]);
-        this.recordMissionEvent('air_stunt', 1);
-        airStuntRecorded = true;
+        audio.playSpinMilestone(ms.tier);
+        juice.triggerBoostLines(Math.min(1.0, 0.32 + ms.tier * 0.14));
+        triggerHaptic(14);
       }
-      if (landedBigAir || (prevAlt > 0.25 && truckAlt <= 0.05 && this.peakAirAlt >= 2.8)) {
+
+      let airStuntRecorded = false;
+      let landingSpin: { label: string; tier: number; awarded: number } | null = null;
+      if (!bustedNow && stuntRes.landingTrick) {
+        const tr = stuntRes.landingTrick;
+        const stuntLabel = getStuntTrickLabel(getRigFlavor(truck.getVariant()), tr);
+        const { awarded, combo } = state.registerMidairSpin(tr.dollars, tr.comboBoost, scoreMult);
+        audio.notifyComboMilestone(combo);
+        audio.playSpinLanding(tr.tier);
+        audio.notifyMusicCollision('landing', combo);
+        highlightRecorder.recordEvent('stunt', stuntLabel);
+        this.recordMissionEvent('air_stunt', 1);
+        newsTicker.pushEvent('stunt', undefined, `${stuntLabel} LANDED!`);
+        chaseCam.addShake(Math.min(0.95, 0.24 + tr.tier * 0.14));
+        triggerHaptic(
+          tr.tier >= 5
+            ? [55, 25, 85, 25, 95]
+            : tr.tier >= 4
+              ? [45, 25, 75]
+              : tr.tier >= 2
+                ? [35, 20, 55]
+                : 28,
+        );
+        airStuntRecorded = true;
+        landingSpin = { label: stuntLabel, tier: tr.tier, awarded };
+      }
+      if (!bustedNow && (landedBigAir || (prevAlt > 0.25 && truckAlt <= 0.05 && this.peakAirAlt >= 2.8))) {
         const slamRes = evaluateAirSlam({ landedBigAir, peakAirAlt: this.peakAirAlt });
         if (slamRes.triggered) {
           const slamPolice = police.applyAirSlam(
@@ -1299,21 +1343,35 @@ export class CollisionDirector {
         }
         this.peakAirAlt = 0;
       }
-      if (landedBigAir) {
-        const airBonus = state.registerBigAir(scoreMult);
-        chaseCam.addShake(0.5);
+      let airBonus = 0;
+      if (!bustedNow && landedBigAir) {
+        airBonus = state.registerBigAir(scoreMult);
         audio.playSmashSfx('traffic');
-        if (!airStuntRecorded) audio.notifyMusicCollision('landing', state.getSnapshot().combo);
-        highlightRecorder.recordEvent('big_air', 'BIG AIR!!');
-        triggerHaptic(30);
-        juice.spawnPopup(
-          truckPos.clone().addScaledVector(upNow, 3.8),
-          `BIG AIR! +$${airBonus.toLocaleString()}`,
-          '#facc15',
-        );
-        newsTicker.pushEvent('bigair', state.getSnapshot().bigAirCount);
         particles.emitSparks(truckPos.clone(), truckFwd.clone().negate(), upNow, 10);
-        if (!airStuntRecorded) this.recordMissionEvent('air_stunt', 1);
+        if (!airStuntRecorded) {
+          chaseCam.addShake(0.5);
+          audio.notifyMusicCollision('landing', state.getSnapshot().combo);
+          highlightRecorder.recordEvent('big_air', 'BIG AIR!!');
+          triggerHaptic(30);
+          juice.spawnPopup(
+            truckPos.clone().addScaledVector(upNow, 3.8),
+            `BIG AIR! +$${airBonus.toLocaleString()}`,
+            '#facc15',
+          );
+          newsTicker.pushEvent('bigair', state.getSnapshot().bigAirCount);
+          this.recordMissionEvent('air_stunt', 1);
+        }
+      }
+      if (landingSpin) {
+        const totalAwarded = landingSpin.awarded + airBonus;
+        juice.spawnPopup(
+          truckPos.clone().addScaledVector(upNow, 4.7),
+          `${landingSpin.label} +$${totalAwarded.toLocaleString()}`,
+          getSpinTierColor(landingSpin.tier),
+        );
+        if (landingSpin.tier >= 2) {
+          state.showBanner(landingSpin.label);
+        }
       }
 
       // Stamp dual rubber/ember skid marks while drifting or riding bare steel rims

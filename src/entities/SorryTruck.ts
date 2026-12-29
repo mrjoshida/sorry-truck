@@ -1299,7 +1299,7 @@ export class SorryTruck {
     particles: ParticleSystem,
     health01: number,
     onBuildingBounce?: (info: BuildingBounceInfo) => void,
-    extraSpinYawRad = 0,
+    extraSpinYawRad?: number,
     buffs?: TruckPowerupState,
     onGrass = false,
   ): {
@@ -1310,7 +1310,9 @@ export class SorryTruck {
     clibbinsTriggered: boolean;
   } {
     this.simTime += dt;
-    this.extraSpinYawRad = extraSpinYawRad;
+    if (extraSpinYawRad !== undefined) {
+      this.extraSpinYawRad = extraSpinYawRad;
+    }
     const speedMult = Math.max(1.0, buffs?.speedMultiplier ?? 1.0);
     const turboEspresso = Boolean(buffs?.turboEspresso);
     const damageState = buffs?.damageState;
@@ -1429,7 +1431,8 @@ export class SorryTruck {
     const right = new THREE.Vector3().crossVectors(this.forward, up).normalize();
     const fwdSpeed = this.velocity.dot(this.forward);
     const latSpeed = this.velocity.dot(right);
-    const isDrifting = input.drift && Math.abs(fwdSpeed) > 8.0;
+    const isAirborne = this.altitude > 0 || this.altVel > 0;
+    const isDrifting = !isAirborne && input.drift && Math.abs(fwdSpeed) > 8.0;
 
     const maxSpeed = 35.0 * speedMult;
     const accel = (input.throttle >= 0 ? 28.0 : 22.0) * speedMult;
@@ -1441,7 +1444,8 @@ export class SorryTruck {
 
     // Steering responsiveness scales cleanly with motion (supports tight drift whip + blown tire pull!)
     const steerScale = Math.min(1.0, Math.abs(fwdSpeed) / 5.5 + 0.15);
-    const turnRate = (isDrifting ? 2.55 : 1.75) * steerScale;
+    const airTurnScale = isAirborne ? 0.22 : 1.0;
+    const turnRate = (isDrifting ? 2.55 : 1.75) * steerScale * airTurnScale;
     const reverseSign = fwdSpeed < -0.8 ? -1 : 1;
     const effectiveSteer = input.steer + (damageState?.steeringPull ?? 0);
     const yawDelta = -effectiveSteer * turnRate * reverseSign * dt;
@@ -1699,6 +1703,15 @@ export class SorryTruck {
       this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
       const q = this.group.quaternion;
       this.body.setNextKinematicRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
+    }
+  }
+
+  setExtraSpinYaw(yawRad: number): void {
+    const nextYaw = Number.isFinite(yawRad) ? yawRad : 0;
+    if (nextYaw === this.extraSpinYawRad) return;
+    this.extraSpinYawRad = nextYaw;
+    if (!this.bustedPoseActive) {
+      this.syncTransform(false);
     }
   }
 

@@ -1,3 +1,5 @@
+import type { StuntTrickId } from './StuntTracker';
+
 /**
  * Pure headless flavor & copy overrides keyed by playable vehicle variant.
  * Keeps r/THE_PACK wholesome-aggro biker copy centralized (ALL CAPS, PG-13,
@@ -19,8 +21,12 @@ export interface RigFlavorPack {
   readonly facecamWince: string;
   readonly facecamBusted: string;
   readonly facecamTiers: readonly [string, string, string, string];
+  readonly stunt180Label: string;
   readonly stunt360Label: string;
+  readonly stunt540Label: string;
   readonly stunt720Label: string;
+  readonly stunt1080Label: string;
+  readonly stuntMegaLabel: string;
   readonly shockwaveHex: number;
   readonly headlineHorn: string;
   readonly headlineBusted: string;
@@ -38,8 +44,12 @@ const DEFAULT_FLAVOR: RigFlavorPack = {
   facecamWince: 'WINCE!!',
   facecamBusted: 'BUSTED...',
   facecamTiers: ['POLITE', 'PANICKING', 'SPIRALING', 'EXHAUSTED'],
+  stunt180Label: '180 POLITE TWIST!',
   stunt360Label: '360 APOLOGY SPIN!',
+  stunt540Label: '540 EXCUSE ME SPIN!',
   stunt720Label: '720 DOUBLE SORRY!!',
+  stunt1080Label: '1080 TRIPLE APOLOGY!!',
+  stuntMegaLabel: 'MEGA APOLOGY SPIN!!',
   shockwaveHex: 0x39ff14,
   headlineHorn: 'SUSPECT BLARES AIR HORN AND APOLOGIZES TO TRAFFIC',
   headlineBusted: 'SUSPECT FINALLY PULLED OVER, STILL APOLOGIZING',
@@ -67,8 +77,12 @@ const THE_PACK_FLAVOR: RigFlavorPack = {
   facecamWince: 'MY LUMBAR!!',
   facecamBusted: 'HADDALAYERDOWN',
   facecamTiers: ["CRANKIN' HOG", 'SPEAK UP!!', 'NEED WATER!', 'PAST BEDTIME'],
+  stunt180Label: '180 RESPECTFUL TURN!!',
   stunt360Label: '360 HOG CRANK SPIN!!',
+  stunt540Label: "540 CRANKIN' TWIST!!",
   stunt720Label: '720 BADAZZ ZIPPER MERGE!!',
+  stunt1080Label: '1080 TRIPLE HOG CRANK!!',
+  stuntMegaLabel: 'BADAZZ MEGA CRANK!!',
   shockwaveHex: 0xff5a00,
   headlineHorn: 'SKELETON BIKER YELLS: DRINK WATER AND CALL YOUR MOM!',
   headlineBusted: 'CLIBBINS ON ASPHALT! SKELETON RIG HADDALAYERDOWN!',
@@ -82,4 +96,24 @@ export const RIG_FLAVOR: Record<PlayableRigId, RigFlavorPack> = {
 
 export function getRigFlavor(variant: PlayableRigId): RigFlavorPack {
   return RIG_FLAVOR[variant];
+}
+
+export function getStuntTrickLabel(
+  flavor: RigFlavorPack,
+  trick: { id: StuntTrickId; nominalDegrees: number },
+): string {
+  switch (trick.id) {
+    case 'spin180':
+      return flavor.stunt180Label;
+    case 'spin360':
+      return flavor.stunt360Label;
+    case 'spin540':
+      return flavor.stunt540Label;
+    case 'spin720':
+      return flavor.stunt720Label;
+    case 'spin1080':
+      return trick.nominalDegrees > 1080
+        ? `${trick.nominalDegrees} ${flavor.stuntMegaLabel}`
+        : flavor.stunt1080Label;
+  }
 }

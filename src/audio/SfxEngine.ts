@@ -1076,6 +1076,68 @@ export class SfxEngine {
     body.stop(t + 0.1);
   }
 
+  /** Rising E-minor pentatonic chirp fired live as the rig crosses 180/360/540/720/1080+ midair. */
+  playSpinMilestone(tier: number): void {
+    if (this.muted) return;
+    try {
+      const t = this.ctx.currentTime;
+      const safeTier = Number.isFinite(tier) ? Math.max(1, Math.round(tier)) : 1;
+      const scale = [392.0, 493.88, 587.33, 659.25, 783.99, 987.77];
+      const idx = Math.min(scale.length - 1, safeTier - 1);
+      const freq = scale[idx];
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.18, t + 0.11);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.18, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(g);
+      g.connect(this.dest);
+      osc.start(t);
+      osc.stop(t + 0.16);
+    } catch {
+      // Ignore closed or suspended AudioContext edge cases
+    }
+  }
+
+  /** Rising arcade chord flourish when landing a midair spin bonus. */
+  playSpinLanding(tier: number): void {
+    if (this.muted) return;
+    try {
+      const t = this.ctx.currentTime;
+      const safeTier = Number.isFinite(tier) ? Math.max(1, Math.round(tier)) : 1;
+      const notes =
+        safeTier <= 1
+          ? [392.0, 587.33]
+          : safeTier <= 3
+            ? [392.0, 493.88, 659.25]
+            : [392.0, 493.88, 659.25, 987.77];
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.frequency.setValueAtTime(safeTier >= 4 ? 3200 : 2400, t);
+      flt.Q.value = 1.2;
+      flt.connect(this.dest);
+      notes.forEach((freq, i) => {
+        const start = t + i * 0.032;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = safeTier >= 4 && i >= 2 ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(0.15 + Math.min(0.08, safeTier * 0.015), start + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+        osc.connect(g);
+        g.connect(flt);
+        osc.start(start);
+        osc.stop(start + 0.3);
+      });
+    } catch {
+      // Ignore closed or suspended AudioContext edge cases
+    }
+  }
+
   /** Punchy 4-note brass/arcade victory fanfare on mission completion. */
   playMissionComplete(): void {
     if (this.muted) return;

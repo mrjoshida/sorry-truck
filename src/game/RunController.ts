@@ -297,6 +297,7 @@ export class RunController {
 
   triggerBusted = (): void => {
     this.deps.onClearDriftRoll();
+    this.deps.stuntTracker.reset();
     const bustedGen = this.runGeneration;
     const highlightClip = this.deps.highlightRecorder.getBestClip();
     this.deps.photoMode.setActive(false);
