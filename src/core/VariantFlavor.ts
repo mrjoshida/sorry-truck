@@ -57,6 +57,8 @@ const DEFAULT_FLAVOR: RigFlavorPack = {
 
 const PIT_VIPER_FLAVOR: RigFlavorPack = {
   ...DEFAULT_FLAVOR,
+  bustedSubtitle: 'Turbo lag hit at the apex... tell my pit crew I won on style points.',
+  headlineBusted: 'NEON RIG PULLED OVER! DRIVER INSISTS IT WAS A QUALIFYING LAP',
   shockwaveHex: 0xff2bd6,
 };
 

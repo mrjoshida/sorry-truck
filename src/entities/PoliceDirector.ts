@@ -109,6 +109,7 @@ export interface PoliceUpdateResult {
   nearMissCount: number;
   spikeStripHit: boolean;
   spikeStripsCrushed: number;
+  lastDamagingUnitType: PoliceUnitType | null;
 }
 
 interface UnitSpecs {
@@ -234,6 +235,7 @@ export class PoliceDirector {
     nearMissCount: 0,
     spikeStripHit: false,
     spikeStripsCrushed: 0,
+    lastDamagingUnitType: null,
   };
   private readonly spikeBarGeo = new THREE.BoxGeometry(7.2, 0.24, 0.72);
   private readonly spikeGeo = new THREE.ConeGeometry(0.11, 0.36, 4);
@@ -767,6 +769,7 @@ export class PoliceDirector {
       nearMissCount: 0,
       spikeStripHit: false,
       spikeStripsCrushed: 0,
+      lastDamagingUnitType: null,
     };
   }
 
@@ -1011,6 +1014,7 @@ export class PoliceDirector {
     result.nearMissCount = 0;
     result.spikeStripHit = false;
     result.spikeStripsCrushed = 0;
+    result.lastDamagingUnitType = null;
 
     if (isBusted || !this.template) return result;
 
@@ -1326,6 +1330,7 @@ export class PoliceDirector {
             u.hp -= ramDmg;
             if (!chromeInvincible) {
               result.damageToPlayer += specs.ramDmgFast * heat.ramDamageScale;
+              result.lastDamagingUnitType = uType;
             }
             if (u.hp <= 0) {
               this.destroyUnit(u, 'ram', this._up, particles, result);
@@ -1357,6 +1362,7 @@ export class PoliceDirector {
           } else {
             if (!chromeInvincible) {
               result.damageToPlayer += specs.ramDmgSlow * heat.ramDamageScale;
+              result.lastDamagingUnitType = uType;
             }
             result.shoveToPlayer.addScaledVector(this._away, uType === 'enforcer' ? -9.5 : -6.5);
             u.vel.addScaledVector(this._away, 10.0 * specs.shockwaveKnockbackScale);

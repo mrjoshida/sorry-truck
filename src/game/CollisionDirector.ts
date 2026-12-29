@@ -27,7 +27,7 @@ import type { LoggingTrailer } from '../entities/LoggingTrailer';
 import type { CivilianTraffic } from '../entities/CivilianTraffic';
 import type { NewsChopper } from '../entities/NewsChopper';
 import type { GameState } from '../core/GameState';
-import { computePoliceHeat, type PoliceHeatTier } from '../core/PoliceEscalation';
+import { computePoliceHeat, type PoliceHeatTier, type PoliceUnitType } from '../core/PoliceEscalation';
 import type { JobFormManager } from '../core/JobFormManager';
 import type { HighlightRecorder } from '../core/HighlightRecorder';
 import type { TruckDamageModel } from '../core/TruckDamageModel';
@@ -123,6 +123,9 @@ export class CollisionDirector {
   private manualDamageOverride = false;
   private trailerSmokeTimer = 0;
   private lastTrailerWhip01 = 0;
+  private lastOnGrass = false;
+  private recentClibbinsSec = 0;
+  private lastDamagingUnitType: PoliceUnitType | null = null;
 
   private readonly zeroVel = new THREE.Vector3();
   private readonly tmpUpNow = new THREE.Vector3();
@@ -208,6 +211,18 @@ export class CollisionDirector {
     return this.activeSlowMoScale;
   }
 
+  getBustTelemetry(): {
+    onGrass: boolean;
+    recentClibbinsSec: number;
+    lastDamagingUnitType: PoliceUnitType | null;
+  } {
+    return {
+      onGrass: this.lastOnGrass,
+      recentClibbinsSec: this.recentClibbinsSec,
+      lastDamagingUnitType: this.lastDamagingUnitType,
+    };
+  }
+
   setActiveSlowMoScale(val: number): void {
     this.activeSlowMoScale = val;
   }
@@ -236,6 +251,9 @@ export class CollisionDirector {
     this.manualDamageOverride = false;
     this.trailerSmokeTimer = 0;
     this.lastTrailerWhip01 = 0;
+    this.lastOnGrass = false;
+    this.recentClibbinsSec = 0;
+    this.lastDamagingUnitType = null;
   }
 
   recordMissionEvent = (eventType: MissionEventType, amount = 1): void => {
@@ -991,10 +1009,12 @@ export class CollisionDirector {
     const dmgSnapNow = truckDamage.getSnapshot();
 
     let onGrass = false;
-    if (!isBusted && truck.getVariant() === 'the-pack') {
+    if (!isBusted) {
       const p = this.tmpUpNow.copy(truck.getPosition()).normalize();
       onGrass = !sampleRoadAtUnit(p.x, p.y, p.z).onRoad;
     }
+    this.lastOnGrass = onGrass;
+    const packOnGrass = truck.getVariant() === 'the-pack' ? onGrass : false;
     const { isDrifting, bareRims, landedBigAir, wheelieCallout, clibbinsTriggered } = truck.update(
       dt,
       drive,
@@ -1088,9 +1108,10 @@ export class CollisionDirector {
           triggerHaptic(28);
         }
         if (!isInvincible) {
+          this.lastDamagingUnitType = null;
           const bustedNow = state.applyDamage(
             impactSpeed * 0.45 * jobForms.getBuildingDamageTakenScale(),
-            'HEAVY IMPACT',
+            'BUILDING WALL',
           );
           if (bustedNow) onTriggerBusted();
         }
@@ -1102,7 +1123,7 @@ export class CollisionDirector {
         chromeInvincible: isInvincible,
         damageState: dmgSnapNow,
       },
-      onGrass,
+      packOnGrass,
     );
 
     const truckPos = truck.getPosition();
@@ -1139,11 +1160,14 @@ export class CollisionDirector {
       juice.spawnPopup(truckPos.clone().addScaledVector(upNow, 4.4), flavor.wheeliePopup, '#ff9900');
     }
     if (!isBusted && clibbinsTriggered) {
+      this.recentClibbinsSec = 3.5;
       const flavor = getRigFlavor(truck.getVariant());
       const clibText =
         flavor.clibbinsPopupPool[Math.floor(Math.random() * flavor.clibbinsPopupPool.length)] ??
         'GRASS CLIBBINS!!';
       juice.spawnPopup(truckPos.clone().addScaledVector(upNow, 4.2), clibText, '#84cc16');
+    } else if (!isBusted && this.recentClibbinsSec > 0) {
+      this.recentClibbinsSec = Math.max(0, this.recentClibbinsSec - dt);
     }
 
     if (!isBusted && bareRims && !this.prevBareRims) {
@@ -1599,10 +1623,17 @@ export class CollisionDirector {
       let bustedNow = false;
       if (!isInvincible && policeRes.damageToPlayer > 0) {
         truck.triggerWince(Math.min(1, policeRes.damageToPlayer / 8));
-        bustedNow = state.applyDamage(
-          policeRes.damageToPlayer,
-          policeRes.spikeStripHit ? 'SPIKE STRIP' : 'POLICE RAM',
-        );
+        this.lastDamagingUnitType = policeRes.spikeStripHit ? null : policeRes.lastDamagingUnitType;
+        const policeDamageSource = policeRes.spikeStripHit
+          ? 'SPIKE STRIP'
+          : policeRes.lastDamagingUnitType === 'enforcer'
+            ? 'HEAVY ENFORCER'
+            : policeRes.lastDamagingUnitType === 'swat'
+              ? 'SWAT RAM'
+              : policeRes.lastDamagingUnitType === 'interceptor'
+                ? 'INTERCEPTOR PIT'
+                : 'POLICE RAM';
+        bustedNow = state.applyDamage(policeRes.damageToPlayer, policeDamageSource);
       }
       if (!bustedNow) {
         bustedNow = state.update(
