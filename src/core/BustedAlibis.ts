@@ -272,154 +272,164 @@ const PACK_BANK: RigVoiceBank = {
 
 const SKULL_BANK: RigVoiceBank = {
   slots: {
-    part: ['front mudflaps', 'good radiator', 'left mirror', 'front bumper', 'chrome grille'],
-    tires: ['front steers', 'rear dualies', 'drive tires', 'all six radials'],
-    person: ['dispatch', 'my route manager', 'the bakery owner', 'my insurance guy', 'Aunt Linda'],
-    signoff: [
-      "it'll buff right out",
-      'I left my number on the windshield',
-      'I am genuinely so sorry',
-      'I will bring donuts Monday',
-      'put the drywall on my tab',
+    part: ['fanged grille', 'steel bumper', 'twin stacks', 'front axle', 'radiator'],
+    tires: ['front steers', 'rear dualies', 'drive tires', 'all six tires'],
+    claim: [
+      'the gas pedal welded to the floor',
+      'the brakes gave out miles back',
+      'I yelled sorry the whole way',
+      'the air horn jammed wide open',
     ],
-    excuse_note: ['my turn signal was on', 'I waved twice', 'I checked both mirrors', 'I tapped the horn politely'],
-    shop: ['the pastry shop', 'the hardware store', 'city hall', 'the dry cleaner'],
+    excuse_note: [
+      'screaming sorry at 80 mph',
+      'laying on the air horn',
+      'holding the throttle wide open',
+      'yelling sorry out the window',
+    ],
+    signoff: [
+      "i said i was sorry... i'm sorry, i'm sorry...",
+      "the gas pedal stuck... i'm sorry, i'm sorry...",
+      "no brakes, just diesel and regret... i'm sorry...",
+      "why wouldn't this town get out of the way... i'm sorry...",
+      "i'm sorry, i'm sorry, i couldn't stop...",
+    ],
+    landmark: ['that gas station', 'the whole block', 'Main Street', 'the county courthouse'],
   },
   culpritClauses: {
     spike_strip: [
-      'Ope, that spike strip took out my {tires}',
-      'Gosh, drove right over those county spikes on my {tires}',
-      'Well shoot, those roadblock spikes shredded my {tires}',
+      'Spike strip tore my {tires} to shreds, still kept it floored',
+      'Blew over those highway spikes on my {tires} at full throttle',
+      'Roadblock spikes peeled my {tires} off, still would not lift',
     ],
     boxed_in: [
-      'Ope, got myself boxed in real polite by the whole precinct',
-      'Gosh, nowhere left to parallel park with all these cruisers',
-      'Pinned in tight on all four corners, officer',
+      'Took the whole precinct to pin 15 tons of runaway diesel in place',
+      'Four squad cars wedged my {part} shut before I could break loose',
+      'Pinned in a steel cage of cruisers with the pedal still jammed down',
     ],
     clibbins: [
-      'Ope, slid off onto the lawn clippings and lost the rear axle',
-      'Gosh, wet shoulder grass got under my {tires}',
-      'Sorry about the turf divots, slipped right off the shoulder',
+      'Hit wet shoulder grass at 75 mph and sent the rear axle sideways',
+      'Slick turf under my {tires} spun the rig straight into the ditch',
+      'Skidded off the shoulder on wet lawn clippings with zero brakes left',
     ],
     heavy_enforcer: [
-      'Ope, that heavy enforcer really stood its ground against my {part}',
-      'Gosh, did not see an armored enforcer in my blind spot',
-      'Big enforcer truck nudged my {part} right to a stop',
+      'Armored Enforcer met my {part} head on and stopped the train',
+      'Six ton Enforcer rammed my {part} dead in the street',
+      'Hit a rolling brick Enforcer full bore and folded my {part}',
     ],
     swat_ram: [
-      'Ope, a SWAT van bumped my {part} pretty firm there',
-      'Gosh, SWAT really did not want to let me merge',
-      'Caught a sturdy shove from the SWAT van, my mistake',
+      'SWAT van slammed my {part} broadside at full boost',
+      'Tactical SWAT ram crunched my {part} into the curb',
+      'Took a full speed SWAT hit to the {part} while screaming sorry',
     ],
     interceptor_pit: [
-      'Ope, that interceptor gave my {part} a textbook PIT tap',
-      'Gosh, got spun neatly by an interceptor cruiser',
-      'Fast interceptor hooked my bumper before I could yield',
+      'Interceptor hooked my {part} and whipped 15 tons into a ditch spin',
+      'High speed interceptor PIT spun the skull rig straight off the asphalt',
+      'State interceptor clipped my rear quarter mid meltdown',
     ],
     police_ram: [
-      'Ope, traded paint with a county cruiser on my {part}',
-      'Gosh, deputy clipped my {part} mid apology',
-      'Patrol cruiser tapped my rig clean out of commission',
+      'County cruiser body checked my {part} right off the fast lane',
+      'Took a squad car straight to the {part} with the throttle pinned',
+      'Patrol cruiser rammed my {part} hard enough to kill the engine',
     ],
     building_wall: [
-      'Ope, misjudged the turning radius on that brick wall',
-      'Gosh, that storefront corner snuck right up on my {part}',
-      'Clipped the masonry outside {shop} with my {part}',
+      'Brick wall jumped into the fast lane outside {landmark}',
+      'Concrete wall jumped straight in front of my {part} at 80 mph',
+      'Plowed my {part} into solid masonry after flattening {landmark}',
     ],
     bare_rims: [
-      'Ope, wore all six tires down to bare rims',
-      'Gosh, been coasting on sparks and good manners since mile two',
-      'Ran clean out of tread on my {tires}',
+      'Ground my {tires} to flaming steel and kept hammering it',
+      'Zero rubber on my {tires}, running pure diesel and sparks',
+      'Melted my {tires} to bare steel rims miles before the ditch',
     ],
     generic: [
-      'Ope, looks like my semi finally called it a shift',
-      'Gosh, pulled over to file my own paperwork',
-      'Sorry to hold up traffic, my {part} gave up',
+      'Pedal stayed welded to the floor until my {part} finally blew',
+      'Fifteen tons of diesel and regret finally ran out of road',
+      'My {part} gave out before my foot ever left the gas',
     ],
   },
   headlines: {
     spike_strip: [
-      'COUNTY SPIKE STRIP STOPS POLITE SEMI, DRIVER APOLOGIZES TO TIRES',
-      'SPIKES HALT SKULL RIG! TRUCKER OFFERS TO SWEEP UP RUBBER',
+      'COUNTY SPIKE STRIP SHREDS RUNAWAY SKULL SEMI! DRIVER STILL FLOORING IT ON SPARKS!',
+      'HIGHWAY SPIKES HALT 15 TON MENACE! SUSPECT SCREAMS SORRY FROM DITCH!',
     ],
     boxed_in: [
-      'DEPUTIES BOX IN POLITE SEMI! DRIVER THANKS THEM FOR THE ESCORT',
-      'SKULL TRUCK CORRALLED DOWNTOWN, STILL SAYING SORRY',
+      'ENTIRE PRECINCT CORRALS RUNAWAY SKULL RIG! PEDAL STILL WELDED TO FLOOR!',
+      'SQUAD CARS PIN FLAMING SKULL SEMI! DRIVER MUTTERS SORRY IN STEAM CLOUD!',
     ],
     clibbins: [
-      'POLITE SEMI SKIDS ON WET GRASS! PARKS DEPT RECEIVES APOLOGY CARD',
-      'LAWN DETOUR ENDS SKULL TRUCK CHASE! DRIVER OFFERS TO RESEED',
+      'RUNAWAY SKULL SEMI SKIDS OFF WET SHOULDER! DITCH CLAIMS 15 TON FREIGHT TRAIN!',
+      'SLICK GRASS SPINS OUT SKULL RIG AT 75 MPH! SUSPECT STILL APOLOGIZING!',
     ],
     heavy_enforcer: [
-      'HEAVY ENFORCER HALTS SKULL SEMI! TRUCKER COMPLIMENTS BUMPER STEEL',
-      'ARMORED UNIT ENDS POLITE PURSUIT WITHOUT FURTHER DRYWALL LOSS',
+      'HEAVY ENFORCER HALTS RUNAWAY SKULL SEMI IN HEAD ON COLLISION!',
+      'ARMORED ENFORCER STOPS 15 TON MENACE! BOTH BUMPERS REDUCED TO SCRAP!',
     ],
     swat_ram: [
-      'SWAT VAN RAMS SKULL SEMI TO STOP! SUSPECT OFFERS HANDSHAKE',
-      'TACTICAL RAM ENDS APOLOGY SPREE! TRUCKER VERY REMORSEFUL',
+      'SWAT VAN SLAMS RUNAWAY SKULL RIG INTO CURB! CHASE ENDS IN DIESEL SMOKE!',
+      'TACTICAL RAM HALTS SCREAMING SKULL SEMI! SHADES STILL GLOWING!',
     ],
     interceptor_pit: [
-      'INTERCEPTOR PITS POLITE SEMI! DRIVER RATES SPIN VERY COURTEOUS',
-      'HIGHWAY PIT MANEUVER STOPS SKULL RIG AFTER POLITE WAVE',
+      'STATE INTERCEPTOR PITS RUNAWAY SKULL RIG! 15 TONS SENT SPINNING INTO DITCH!',
+      'HIGH SPEED PIT MANEUVER ENDS SKULL SEMI RAMPAGE!',
     ],
     police_ram: [
-      'PATROL CRUISER HALTS SKULL SEMI! DRIVER STILL APOLOGIZING',
-      'COUNTY DEPUTIES BUMP POLITE TRUCKER TO CURB',
+      'COUNTY CRUISER RAMS RUNAWAY SKULL SEMI TO FIERY HALT!',
+      'DEPUTIES SMASH SCREAMING SKULL RIG OFF FAST LANE!',
     ],
     building_wall: [
-      'DOWNTOWN BRICK WALL STOPS SKULL SEMI! DRIVER LEAVES INSURANCE NOTE',
-      'MASONRY WINS STANDOFF WITH APOLOGETIC TRUCKER',
+      'CONCRETE WALL FINALLY STOPS RUNAWAY SKULL SEMI! DRIVER BLAMES ZONING!',
+      'DOWNTOWN MASONRY WINS STANDOFF WITH 15 TON SKULL RIG!',
     ],
     bare_rims: [
-      'SKULL SEMI STOPS ON BARE RIMS! DRIVER SORRY ABOUT ROAD SCRATCHES',
-      'NO TREAD LEFT: POLITE TRUCKER FINALLY COASTS TO HALT',
+      'SKULL SEMI GRINDS TO HALT ON FLAMING BARE STEEL! ROADWAY SCORCHED!',
+      'NO TIRES, NO BRAKES: RUNAWAY SKULL RIG SPARKS OUT IN DITCH!',
     ],
     generic: [
-      'SUSPECT FINALLY PULLED OVER, STILL APOLOGIZING',
-      'POLITE SKULL SEMI CITED! DRIVER SIGNS TICKET WITH SMILEY FACE',
+      'RUNAWAY SKULL SEMI FINALLY STOPPED IN DITCH, STILL SCREAMING SORRY!',
+      '15 TON MENACE WRECKED! DRIVER MUTTERS GAS PEDAL STUCK!',
     ],
   },
   partingPleas: [
-    'tell {person} {signoff}...',
-    'please let {person} know {signoff}...',
-    'if you see {person}, tell them {signoff}...',
+    '{signoff}',
+    "tell dispatch {claim}, i'm sorry...",
+    "officer, {claim}, i'm sorry...",
   ],
   buildStatExcuses(snap, context, vars, culprit) {
     const pool: string[] = [];
     if (snap.buildingsSmashed >= 2) {
-      pool.push(`${vars.excuse_note} before those ${plural(snap.buildingsSmashed, 'building', 'buildings')}`);
+      pool.push(`${vars.excuse_note} straight through ${plural(snap.buildingsSmashed, 'building', 'buildings')}`);
     }
     if (snap.treesFelled >= 3) {
-      pool.push(`those ${plural(snap.treesFelled, 'tree', 'trees')} were leaning anyway`);
+      pool.push(`flattened ${plural(snap.treesFelled, 'tree', 'trees')} with the wheel locked hard`);
     }
     if (snap.copsWrecked >= 2) {
-      pool.push(`only nudged ${plural(snap.copsWrecked, 'cruiser', 'cruisers')} by accident`);
+      pool.push(`ran over ${plural(snap.copsWrecked, 'cruiser', 'cruisers')} while screaming sorry`);
     }
     if (snap.apologiesYelled === 0) {
-      pool.push('meant to yell sorry, lost my voice');
+      pool.push('blew my vocal cords out before I could even hit the horn');
     }
     if (snap.survivalSec > 0 && snap.survivalSec < 15) {
-      pool.push(`barely made it ${Math.max(1, Math.round(snap.survivalSec))} seconds out of the depot`);
+      pool.push(`wrecked a whole zip code in ${Math.max(1, Math.round(snap.survivalSec))} seconds flat`);
     }
     if (snap.bareRims && culprit !== 'bare_rims') {
       const laps = (Math.max(0, snap.distanceMeters) / SMALL_EARTH_CIRCUMFERENCE_M).toFixed(1);
-      pool.push(`running bare rims after ${laps} globe laps`);
+      pool.push(`roaring on bare steel rims after ${laps} globe laps`);
     }
     if (context.activeJobForm && context.activeJobForm !== 'stock') {
-      pool.push(`still getting used to this ${JOB_FORM_LABELS[context.activeJobForm].skull}`);
+      pool.push(`pushing 15 tons of ${JOB_FORM_LABELS[context.activeJobForm].skull} with zero brakes`);
     }
     if (context.weatherZone === 'coastal_storm') {
-      pool.push('wipers could not keep up with that coastal storm');
+      pool.push('hydroplaned through that coastal storm at full throttle');
     } else if (context.weatherZone === 'harbor_fog') {
-      pool.push('harbor fog hid the whole curb');
+      pool.push('drove blind through harbor fog with the pedal pinned');
     } else if (context.weatherZone === 'neon_nightfall') {
-      pool.push('all those neon lights threw off my depth perception');
+      pool.push('neon nightfall glare could not stop my glowing shades');
     }
     if (pool.length === 0) {
       pool.push(
-        `${vars.excuse_note} the whole time`,
-        'my coffee spilled right on the gearshift',
-        'the GPS swore this was a frontage road',
+        `${vars.excuse_note} the entire way`,
+        'the brakes burned off three blocks ago',
+        'diesel fumes and adrenaline took the wheel',
       );
     }
     return pool;

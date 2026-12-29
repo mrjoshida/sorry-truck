@@ -199,6 +199,56 @@ describe('BustedAlibis cause heuristics and Mad-Libs generator', () => {
     }
   });
 
+  it('keeps skull voice bank in manic runaway-semi tone with zero timid Midwest phrasing', () => {
+    const forbidden = /\b(ope|gosh|aunt linda|pastry|bakery|donuts|drywall|insurance|smiley face|polite|courteous)\b/i;
+    const details = [
+      'SPIKE STRIP',
+      'BOXED IN BY POLICE',
+      'HEAVY ENFORCER',
+      'SWAT RAM',
+      'INTERCEPTOR PIT',
+      'POLICE RAM',
+      'BUILDING WALL',
+      '',
+    ];
+    for (const detail of details) {
+      for (let seed = 1; seed <= 15; seed++) {
+        const out = buildBustedCopy(
+          'skull',
+          makeSnapshot({
+            bustedDetail: detail,
+            bustedCause: detail === 'BOXED IN BY POLICE' ? 'boxed_in' : 'health',
+            apologiesYelled: seed % 3 === 0 ? 0 : seed,
+            bareRims: seed % 2 === 0,
+            survivalSec: seed % 4 === 0 ? 9 : 75,
+          }),
+          {
+            onGrass: detail === '' && seed % 2 === 0,
+            recentClibbinsSec: detail === 'BUILDING WALL' && seed === 15 ? 1.5 : 0,
+            activeJobForm: seed % 2 === 0 ? 'dozer' : 'stock',
+            weatherZone: seed % 3 === 0 ? 'coastal_storm' : 'dusk',
+          },
+          mulberry32(seed * 73 + detail.length),
+        );
+        for (const field of [out.subtitle, out.headline, out.ticketAlibi]) {
+          expect(field).not.toMatch(forbidden);
+          expect(field).not.toMatch(/in the fast lane.*in the fast lane/i);
+        }
+        expect(out.subtitle.length).toBeLessThanOrEqual(200);
+        expect(out.subtitle.split('...').length).toBeLessThanOrEqual(5);
+      }
+    }
+
+    const skullFlavor = getRigFlavor('skull');
+    expect(skullFlavor.bustedSubtitle).toContain("i'm sorry");
+    expect(skullFlavor.bustedSubtitle).not.toMatch(forbidden);
+    expect(skullFlavor.sorryPopupPool.length).toBeGreaterThanOrEqual(4);
+    for (const popup of skullFlavor.sorryPopupPool) {
+      expect(popup).not.toMatch(/[\u2013\u2014]/);
+      expect(popup).not.toMatch(forbidden);
+    }
+  });
+
   it('wraps ticket alibi lines within postcard width with zero overflow', () => {
     const measure = (s: string) => s.length * 6.4;
     const maxWidth = 358;

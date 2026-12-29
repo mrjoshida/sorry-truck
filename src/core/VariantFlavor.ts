@@ -35,10 +35,15 @@ export interface RigFlavorPack {
 const DEFAULT_FLAVOR: RigFlavorPack = {
   facecamLabel: 'CAB CAM',
   sorryBtnMain: "I'M SORRRY!",
-  sorryPopupPool: ["I'M SORRRY!"],
+  sorryPopupPool: [
+    "I'M SORRRY!!",
+    'PEDAL ONLY GOES DOWN!!',
+    "NO BRAKES!! I'M SORRRY!!",
+    'I ALREADY APOLOGIZED, MOVE!!',
+  ],
   wheeliePopup: 'WHEELIE!',
   clibbinsPopupPool: ['WHOA!'],
-  bustedSubtitle: "i'm sorry... i'm sorry... i'm sorry...",
+  bustedSubtitle: "i said i was sorry... the gas pedal stuck... i'm sorry, i'm sorry...",
   facecamIdle: 'POLITE',
   facecamYell: "I'M SORRRY!!",
   facecamWince: 'WINCE!!',
@@ -52,11 +57,12 @@ const DEFAULT_FLAVOR: RigFlavorPack = {
   stuntMegaLabel: 'MEGA APOLOGY SPIN!!',
   shockwaveHex: 0x39ff14,
   headlineHorn: 'SUSPECT BLARES AIR HORN AND APOLOGIZES TO TRAFFIC',
-  headlineBusted: 'SUSPECT FINALLY PULLED OVER, STILL APOLOGIZING',
+  headlineBusted: 'RUNAWAY SKULL SEMI FINALLY STOPPED IN DITCH, STILL SCREAMING SORRY!',
 };
 
 const PIT_VIPER_FLAVOR: RigFlavorPack = {
   ...DEFAULT_FLAVOR,
+  sorryPopupPool: ["I'M SORRRY!"],
   bustedSubtitle: 'Turbo lag hit at the apex... tell my pit crew I won on style points.',
   headlineBusted: 'NEON RIG PULLED OVER! DRIVER INSISTS IT WAS A QUALIFYING LAP',
   shockwaveHex: 0xff2bd6,
