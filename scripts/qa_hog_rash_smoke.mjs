@@ -265,6 +265,9 @@ async function main() {
     if (afterCombat.nitro < 60) {
       throw new Error(`Expected Shift+Space steal to grant +20 nitro without firing plain Shift boost, got ${afterCombat.nitro}`);
     }
+    if (afterCombat.activeTraffic > 4) {
+      throw new Error(`Expected lighter spaced traffic (<= 4 active incl patrol), got ${afterCombat.activeTraffic}`);
+    }
     await page.screenshot({ path: join(OUT_DIR, 'hog_rash_gameplay_desktop.png') });
 
     // Verify mid-swing rival duel HUD and flank badge visible during active duel (before resetting for Shift test)
@@ -367,6 +370,53 @@ async function main() {
     }
     if (dmgState.drawCalls > 350) throw new Error(`Damage stage 2 draw calls exceeded 350: ${dmgState.drawCalls}`);
     await page.screenshot({ path: join(OUT_DIR, 'hog_rash_damage_stage2.png') });
+
+    // Verify wreckable Patrol Cruiser duel (#hud-rival-bar shows PATROL CRUISER, melee wrecks it)
+    await page.evaluate(() => {
+      window.__hogRash.spawnPatrolCruiserDuelScenario();
+    });
+    await waitFrames(page, 6);
+    const cruiserHud = await page.evaluate(() => ({
+      visible: !document.getElementById('hud-rival-bar')?.hidden,
+      name: document.getElementById('hud-rival-name')?.textContent?.trim() || '',
+    }));
+    if (!cruiserHud.visible || cruiserHud.name !== 'PATROL CRUISER') {
+      throw new Error(`Expected PATROL CRUISER HUD bar, got ${JSON.stringify(cruiserHud)}`);
+    }
+    for (let i = 0; i < 6; i++) {
+      const st = await page.evaluate(() => window.__hogRash.getState());
+      if (st.patrolsWrecked >= 1) break;
+      await page.keyboard.down('Space');
+      await page.keyboard.up('Space');
+      let wrecked = false;
+      for (let step = 0; step < 10; step++) {
+        await waitFrames(page, 2);
+        const cur = await page.evaluate(() => window.__hogRash.getState());
+        if (cur.patrolsWrecked >= 1) {
+          wrecked = true;
+          break;
+        }
+      }
+      if (wrecked) break;
+    }
+    const cruiserAfter = await page.evaluate(() => window.__hogRash.getState());
+    console.log('[patrol_wreck]', JSON.stringify({ patrolsWrecked: cruiserAfter.patrolsWrecked, bounty: cruiserAfter.bounty, lastCallout: cruiserAfter.lastCallout, drawCalls: cruiserAfter.drawCalls }));
+    if (cruiserAfter.patrolsWrecked < 1) {
+      throw new Error(`Expected patrol cruiser to be wreckable via Space melee, got ${JSON.stringify(cruiserAfter)}`);
+    }
+    if (cruiserAfter.drawCalls > 350) throw new Error(`Patrol wreck draw calls exceeded 350: ${cruiserAfter.drawCalls}`);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_patrol_wreck.png') });
+
+    // Verify NPC vehicles launch visibly off stunt ramps
+    await page.evaluate(() => {
+      window.__hogRash.spawnNpcRampScenario();
+    });
+    await page.waitForFunction(() => window.__hogRash?.getState().npcAirborneCount >= 1, undefined, { timeout: 4000 });
+    await waitFrames(page, 2);
+    const npcRampState = await page.evaluate(() => window.__hogRash.getState());
+    console.log('[npc_ramp]', JSON.stringify({ npcAirborneCount: npcRampState.npcAirborneCount, drawCalls: npcRampState.drawCalls }));
+    if (npcRampState.drawCalls > 350) throw new Error(`NPC ramp draw calls exceeded 350: ${npcRampState.drawCalls}`);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_npc_ramp.png') });
 
     // Advance to Desert biome & confirm Road Boss spawns
     await page.evaluate(() => {

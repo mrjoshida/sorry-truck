@@ -568,14 +568,16 @@ export class HighwayWorldView {
       }
     }
 
-    // Gather nearby chunk hazards and pickups around player for cheap physics queries
+    // Gather nearby chunk hazards (2 chunks ahead so NPC cars/rivals see upcoming ramps & barriers)
     const hazards: ChunkFeatureSet['hazards'] = [];
     const pickups: ChunkFeatureSet['pickups'] = [];
-    for (let idx = Math.max(0, centerChunk - 1); idx <= centerChunk + 1; idx++) {
+    for (let idx = Math.max(0, centerChunk - 1); idx <= centerChunk + 2; idx++) {
       const c = this.chunks.get(idx);
       if (!c) continue;
       for (const h of c.features.hazards) hazards.push(h);
-      for (const pu of c.features.pickups) pickups.push(pu);
+      if (idx <= centerChunk + 1) {
+        for (const pu of c.features.pickups) pickups.push(pu);
+      }
     }
     return { hazards, pickups };
   }
