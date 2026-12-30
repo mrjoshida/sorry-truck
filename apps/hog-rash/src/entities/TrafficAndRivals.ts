@@ -19,6 +19,9 @@ export interface TrafficCar extends NearMissTarget {
   active: boolean;
   isPatrol: boolean;
   hitCooldownSec: number;
+  wobbleTimer: number;
+  wobbleDir: number;
+  enemyHitCooldownSec: number;
   redBeacon?: THREE.Mesh;
   blueBeacon?: THREE.Mesh;
 }
@@ -32,12 +35,133 @@ export interface EnemyEntity {
   leanRad: number;
   attackCooldown: number;
   hitPlayerThisSwing: boolean;
+  lastHitByPlayerTimer: number;
   knockoutY: number;
   knockoutVy: number;
   knockoutSpin: number;
   nearMissAwarded: boolean;
   beaconRed?: THREE.Mesh;
   beaconBlue?: THREE.Mesh;
+}
+
+export interface TrafficCrashEvent {
+  id: string;
+  kind: EnemyKind;
+  name?: string;
+  oncoming: boolean;
+  playerAssisted: boolean;
+  knockedOut: boolean;
+}
+
+export function resolveEnemyTrafficAvoidanceLatX(
+  enemyS: number,
+  desiredLatX: number,
+  cars: ReadonlyArray<{ active: boolean; oncoming: boolean; s: number; lateralX: number; halfWidth: number }>,
+  maxLatX: number,
+): number {
+  let nearestDs = Infinity;
+  let threat: { lateralX: number; halfWidth: number } | null = null;
+  for (const car of cars) {
+    if (!car.active) continue;
+    const ds = car.s - enemyS;
+    const maxLook = car.oncoming ? 28 : 16;
+    if (ds < -2 || ds > maxLook) continue;
+    if (Math.abs(car.lateralX - desiredLatX) >= car.halfWidth + 1.15) continue;
+    if (ds < nearestDs) {
+      nearestDs = ds;
+      threat = car;
+    }
+  }
+  if (!threat) return Math.max(-maxLatX, Math.min(maxLatX, desiredLatX));
+  const leftOpt = threat.lateralX - (threat.halfWidth + 1.35);
+  const rightOpt = threat.lateralX + (threat.halfWidth + 1.35);
+  const leftRoom = leftOpt >= -maxLatX;
+  const rightRoom = rightOpt <= maxLatX;
+  let chosen = desiredLatX;
+  if (leftRoom && rightRoom) {
+    chosen = Math.abs(leftOpt - desiredLatX) <= Math.abs(rightOpt - desiredLatX) ? leftOpt : rightOpt;
+  } else if (leftRoom) {
+    chosen = leftOpt;
+  } else if (rightRoom) {
+    chosen = rightOpt;
+  } else {
+    chosen = Math.abs(leftOpt) < Math.abs(rightOpt) ? -maxLatX : maxLatX;
+  }
+  return Math.max(-maxLatX, Math.min(maxLatX, chosen));
+}
+
+export function resolveEnemyTrafficHit(
+  enemy: {
+    hp: number;
+    kind: EnemyKind;
+    lateralX: number;
+    lateralKnockVel: number;
+    staggerTimer: number;
+    knockedOut: boolean;
+  },
+  car: {
+    active: boolean;
+    oncoming: boolean;
+    isPatrol: boolean;
+    s: number;
+    lateralX: number;
+    halfWidth: number;
+    enemyHitCooldownSec: number;
+  },
+  enemyS: number,
+  lastHitByPlayerTimer: number,
+): {
+  collided: boolean;
+  knockedOut: boolean;
+  damage: number;
+  oncoming: boolean;
+  playerAssisted: boolean;
+  launchVy: number;
+  knockVel: number;
+} {
+  if (!car.active || car.enemyHitCooldownSec > 0 || enemy.knockedOut) {
+    return {
+      collided: false,
+      knockedOut: false,
+      damage: 0,
+      oncoming: car.oncoming,
+      playerAssisted: false,
+      launchVy: 0,
+      knockVel: 0,
+    };
+  }
+  if (Math.abs(enemyS - car.s) >= 2.65 || Math.abs(enemy.lateralX - car.lateralX) >= car.halfWidth + 0.55) {
+    return {
+      collided: false,
+      knockedOut: false,
+      damage: 0,
+      oncoming: car.oncoming,
+      playerAssisted: false,
+      launchVy: 0,
+      knockVel: 0,
+    };
+  }
+  const playerAssisted = lastHitByPlayerTimer > 0 || Math.abs(enemy.lateralKnockVel) > 4.0;
+  const dir = enemy.lateralX >= car.lateralX ? 1 : -1;
+  const damage = car.oncoming
+    ? enemy.kind === 'boss' ? 95 : enemy.hp
+    : enemy.kind === 'boss'
+      ? 55
+      : enemy.staggerTimer > 0 || Math.abs(enemy.lateralKnockVel) > 3.5
+        ? enemy.hp
+        : 65;
+  const launchVy = car.oncoming ? 11.5 : 7.8;
+  const knockVel = dir * (car.oncoming ? 14.0 : 11.0);
+  const knockedOut = enemy.hp - damage <= 0;
+  return {
+    collided: true,
+    knockedOut,
+    damage,
+    oncoming: car.oncoming,
+    playerAssisted,
+    launchVy,
+    knockVel,
+  };
 }
 
 export interface EnemyAttackHitEvent {
@@ -131,6 +255,9 @@ export class TrafficAndRivals {
         active: !isPatrol,
         isPatrol,
         hitCooldownSec: 0,
+        wobbleTimer: 0,
+        wobbleDir: 1,
+        enemyHitCooldownSec: 0,
         redBeacon,
         blueBeacon,
       });
@@ -195,6 +322,7 @@ export class TrafficAndRivals {
       leanRad: 0,
       attackCooldown: kind === 'boss' ? 1.75 : 2.35 + Math.random() * 1.4,
       hitPlayerThisSwing: false,
+      lastHitByPlayerTimer: 0,
       knockoutY: 0,
       knockoutVy: 0,
       knockoutSpin: 0,
@@ -233,6 +361,40 @@ export class TrafficAndRivals {
     if (!ent) return false;
     ent.rig.root.getWorldPosition(out);
     return true;
+  }
+
+  markEnemyHitByPlayer(enemyId: string, duration = 2.6): void {
+    const ent = this.enemies.find((e) => e.data.id === enemyId);
+    if (ent) ent.lastHitByPlayerTimer = Math.max(ent.lastHitByPlayerTimer, duration);
+  }
+
+  spawnTrafficCrashSetup(playerS: number, playerLatX: number): void {
+    // Move all other traffic out of the crash lane first
+    for (const car of this.traffic) {
+      if (!car.isPatrol) {
+        car.s = playerS + 260;
+        car.enemyHitCooldownSec = 0;
+        car.wobbleTimer = 0;
+        car.hitCooldownSec = 0;
+      }
+    }
+    const oncomingCar = this.traffic.find((c) => c.oncoming && !c.isPatrol);
+    if (oncomingCar) {
+      oncomingCar.active = true;
+      oncomingCar.group.visible = true;
+      oncomingCar.s = playerS + 28;
+      oncomingCar.lateralX = playerLatX - 3.65;
+      oncomingCar.laneIdx = 1;
+      oncomingCar.nearMissAwarded = false;
+      oncomingCar.hitCooldownSec = 0;
+      oncomingCar.enemyHitCooldownSec = 0;
+      oncomingCar.wobbleTimer = 0;
+    }
+    const rival = this.spawnEnemy('rival', playerS, -1, 'chain');
+    rival.data.s = playerS;
+    rival.data.lateralX = playerLatX - 1.85;
+    rival.data.staggerTimer = 0.6;
+    rival.speedMps = 44;
   }
 
   launchEnemyKnockout(enemyId: string): void {
@@ -284,15 +446,19 @@ export class TrafficAndRivals {
     enemyHits: EnemyAttackHitEvent[];
     trafficHits: Array<{ id: string; damage: number; lateralX: number; isPatrol: boolean }>;
     guardrailKos: Array<{ id: string; kind: EnemyKind; name?: string }>;
+    trafficCrashes: TrafficCrashEvent[];
   } {
     const dt = Number.isFinite(dtRaw) ? Math.max(0, Math.min(0.05, dtRaw)) : 0;
     const enemyHits: EnemyAttackHitEvent[] = [];
     const trafficHits: Array<{ id: string; damage: number; lateralX: number; isPatrol: boolean }> = [];
     const guardrailKos: Array<{ id: string; kind: EnemyKind; name?: string }> = [];
+    const trafficCrashes: TrafficCrashEvent[] = [];
 
     // Update pooled civilian traffic & patrol interceptor
     for (const car of this.traffic) {
       if (car.hitCooldownSec > 0) car.hitCooldownSec = Math.max(0, car.hitCooldownSec - dt);
+      if (car.enemyHitCooldownSec > 0) car.enemyHitCooldownSec = Math.max(0, car.enemyHitCooldownSec - dt);
+      if (car.wobbleTimer > 0) car.wobbleTimer = Math.max(0, car.wobbleTimer - dt);
       if (car.isPatrol) {
         const shouldBeActive = isPlaying && wantedStars >= 2;
         if (shouldBeActive && !car.active) {
@@ -330,7 +496,11 @@ export class TrafficAndRivals {
 
       const pose = roadToWorld(car.s, car.lateralX, 0);
       car.group.position.set(pose.x, pose.y, pose.z);
-      this.euler.set(pose.slopeRad, pose.headingRad + (car.oncoming ? Math.PI : 0), pose.bankRad);
+      const wobbleYaw =
+        car.wobbleTimer > 0
+          ? Math.sin(car.wobbleTimer * 28) * 0.16 * car.wobbleDir * (car.wobbleTimer / 0.55)
+          : 0;
+      this.euler.set(pose.slopeRad, pose.headingRad + (car.oncoming ? Math.PI : 0) + wobbleYaw, pose.bankRad);
       car.group.rotation.copy(this.euler);
 
       if (isPlaying && playerAirborneY < 1.35 && car.hitCooldownSec <= 0) {
@@ -348,7 +518,7 @@ export class TrafficAndRivals {
       }
     }
 
-    if (!isPlaying) return { enemyHits, trafficHits, guardrailKos };
+    if (!isPlaying) return { enemyHits, trafficHits, guardrailKos, trafficCrashes };
 
     // Spawn Biome-Milestone Road Boss as player crosses into each new biome transition
     const sample = sampleRoad(playerS);
@@ -376,8 +546,10 @@ export class TrafficAndRivals {
       const d = ent.data;
       d.hitFlashTimer = Math.max(0, d.hitFlashTimer - dt);
       d.staggerTimer = Math.max(0, d.staggerTimer - dt);
+      ent.lastHitByPlayerTimer = Math.max(0, ent.lastHitByPlayerTimer - dt);
 
       if (d.knockedOut) {
+        ent.rig.clearCombatOverlays();
         ent.knockoutVy -= 19.0 * dt;
         ent.knockoutY = Math.max(0, ent.knockoutY + ent.knockoutVy * dt);
         ent.knockoutSpin += 8.5 * dt;
@@ -405,12 +577,13 @@ export class TrafficAndRivals {
       ent.speedMps += (desiredSpeed - ent.speedMps) * Math.min(1, dt * 4.5);
       d.s += ent.speedMps * dt;
 
-      // Lateral flank steering + knockback decay
+      // Lateral flank steering + knockback decay + smart traffic avoidance when un-staggered
       const flankGap = d.kind === 'boss' ? 2.05 : 1.95;
-      const desiredLatX = Math.max(
-        -(GUARDRAIL_OFFSET_X - 1.1),
-        Math.min(GUARDRAIL_OFFSET_X - 1.1, playerLatX + ent.preferredSide * flankGap),
-      );
+      const maxLat = GUARDRAIL_OFFSET_X - 1.1;
+      let desiredLatX = Math.max(-maxLat, Math.min(maxLat, playerLatX + ent.preferredSide * flankGap));
+      if (Math.abs(d.lateralKnockVel) <= 1.2 && d.staggerTimer <= 0) {
+        desiredLatX = resolveEnemyTrafficAvoidanceLatX(d.s, desiredLatX, this.traffic, maxLat);
+      }
       if (Math.abs(d.lateralKnockVel) > 0.25) {
         d.lateralX += d.lateralKnockVel * dt;
         d.lateralKnockVel *= Math.exp(-5.0 * dt);
@@ -508,6 +681,34 @@ export class TrafficAndRivals {
       this.euler.set(pose.slopeRad, pose.headingRad, pose.bankRad + ent.leanRad);
       ent.rig.root.rotation.copy(this.euler);
 
+      // Rival-vs-traffic collisions (knocking riders into oncoming cars triggers TRAFFIC KO!)
+      if (!d.knockedOut) {
+        for (const car of this.traffic) {
+          const hit = resolveEnemyTrafficHit(d, car, d.s, ent.lastHitByPlayerTimer);
+          if (!hit.collided) continue;
+          car.enemyHitCooldownSec = 0.75;
+          car.wobbleTimer = 0.55;
+          car.wobbleDir = d.lateralX >= car.lateralX ? -1 : 1;
+          d.hp = Math.max(0, d.hp - hit.damage);
+          d.hitFlashTimer = 0.28;
+          d.staggerTimer = Math.max(d.staggerTimer, 0.75);
+          d.lateralKnockVel = hit.knockVel;
+          if (hit.knockedOut) {
+            d.knockedOut = true;
+            ent.knockoutVy = hit.launchVy;
+          }
+          trafficCrashes.push({
+            id: d.id,
+            kind: d.kind,
+            name: d.name,
+            oncoming: hit.oncoming,
+            playerAssisted: hit.playerAssisted,
+            knockedOut: hit.knockedOut,
+          });
+          break;
+        }
+      }
+
       const swingSide = d.lateralX < playerLatX ? 'right' : 'left';
       const attackKind =
         d.attackPhase === 'idle'
@@ -546,7 +747,7 @@ export class TrafficAndRivals {
       );
     }
 
-    return { enemyHits, trafficHits, guardrailKos };
+    return { enemyHits, trafficHits, guardrailKos, trafficCrashes };
   }
 
   reset(playerS = 12): void {
@@ -559,6 +760,8 @@ export class TrafficAndRivals {
     this.traffic.forEach((car, i) => {
       car.nearMissAwarded = false;
       car.hitCooldownSec = 0;
+      car.enemyHitCooldownSec = 0;
+      car.wobbleTimer = 0;
       car.active = !car.isPatrol;
       car.s = playerS + 100 + i * 72;
       car.laneIdx = car.oncoming ? i % 2 : 2 + (i % 2);

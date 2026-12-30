@@ -26,6 +26,7 @@ import {
   checkNearMiss,
   createInitialBikeState,
   healBike,
+  isPlayerDrafting,
   stepBikePhysics,
   type PlayerBikeState,
 } from './BikePhysics';
@@ -103,6 +104,9 @@ export interface HogRashQaSnapshot {
   lastLeanSide: 'left' | 'right';
   apologiesYelled: number;
   lastCallout: string;
+  camYawRad: number;
+  trafficKos: number;
+  draftCharge01: number;
 }
 
 declare global {
@@ -117,7 +121,9 @@ declare global {
       triggerAttack: (kind: AttackKind) => boolean;
       triggerAction: (req: CombatActionRequest) => boolean;
       advanceToBiome: (index: number) => void;
+      advanceToDistance: (s: number) => void;
       spawnTestRival: (side?: -1 | 1, heavyWindup?: boolean) => void;
+      spawnTrafficCrashScenario: () => void;
       triggerWrecked: () => void;
       setUiHidden: (hidden: boolean) => void;
       setCardHeroPose: (bikeId?: BikeId) => void;
@@ -169,8 +175,11 @@ export class HogRashGame {
   private shiftHeld = false;
   private shiftUsedForSteal = false;
   private totalHitsLanded = 0;
+  private trafficKosCount = 0;
   private lastCamRoll = 0;
   private readonly lastCamBasePos = new THREE.Vector3();
+  private readonly lastCamTarget = new THREE.Vector3();
+  private readonly tmpCamForward = new THREE.Vector3();
 
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly tmpWorld = new THREE.Vector3();
@@ -315,6 +324,7 @@ export class HogRashGame {
     this.bustedFade = 0;
     this.recordFiled = false;
     this.totalHitsLanded = 0;
+    this.trafficKosCount = 0;
     this.lastSteerInput = 0;
     this.lastLeanSide = 'right';
     this.shiftHeld = false;
@@ -323,8 +333,7 @@ export class HogRashGame {
     this.playerRig?.setWeapon(this.combatState.weaponId, 'R');
     this.playerRig?.resetCombatAnim();
     this.positionPlayerRig();
-    this.lastCamBasePos.set(this.tmpWorld.x, this.tmpWorld.y + 3.25, this.tmpWorld.z + 6.2);
-    this.lastCamRoll = 0;
+    this.snapChaseCamera();
     this.world.reset(this.bikeState.s);
     this.entities.reset(this.bikeState.s);
     // Spawn an immediate rival flanking right so combat action starts right away!
@@ -765,6 +774,26 @@ export class HogRashGame {
     this.playerRig.root.rotation.copy(this.euler);
   }
 
+  private snapChaseCamera(): void {
+    const behindS = this.bikeState.s - 6.2;
+    const camBehind = roadToWorld(Math.max(0, behindS), this.bikeState.lateralX * 0.78, 0);
+    const backOvershoot = behindS < 0 ? -behindS : 0;
+    this.lastCamBasePos.set(
+      camBehind.x,
+      camBehind.y + 3.15 + this.bikeState.airborneY * 0.55,
+      camBehind.z + backOvershoot,
+    );
+    const lookPose = roadToWorld(this.bikeState.s + 18.0, this.bikeState.lateralX * 0.55, 0);
+    this.lastCamTarget.set(
+      lookPose.x,
+      lookPose.y + 1.05 + this.bikeState.airborneY * 0.30,
+      lookPose.z,
+    );
+    this.lastCamRoll = 0;
+    this.renderer.camera.position.copy(this.lastCamBasePos);
+    this.renderer.camera.lookAt(this.lastCamTarget);
+  }
+
   private loop = (nowMs: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
     const dt = Math.max(0.001, Math.min(0.05, (nowMs - this.lastFrameMs) / 1000));
@@ -853,7 +882,7 @@ export class HogRashGame {
         this.lastCamBasePos.y + shakeY,
         this.lastCamBasePos.z,
       );
-      this.renderer.camera.lookAt(this.tmpCamTarget);
+      this.renderer.camera.lookAt(this.lastCamTarget);
       this.renderer.camera.rotation.z += this.lastCamRoll;
       this.hudThrottle += dt;
       if (this.hudThrottle >= 0.05) {
@@ -869,6 +898,7 @@ export class HogRashGame {
     if (drive.steer < -0.1) this.lastLeanSide = 'left';
     else if (drive.steer > 0.1) this.lastLeanSide = 'right';
     const { hazards, pickups } = this.world.update(this.bikeState.s, this.totalTimeSec, this.consumedPickups);
+    const drafting = isPlayerDrafting(this.bikeState, this.entities.traffic);
     const bikeEvents = stepBikePhysics(
       this.bikeState,
       {
@@ -882,6 +912,8 @@ export class HogRashGame {
       this.consumedHazards,
       true,
       this.totalTimeSec,
+      sample,
+      drafting,
     );
     this.boostQueued = false;
 
@@ -893,6 +925,14 @@ export class HogRashGame {
         const amt = awardBounty(this.combatState, ev.amount ?? 200, true);
         setCallout(this.combatState, `CLEAN LANDING +$${amt}`, 1.2);
         this.audio.playSpinLanding(1);
+      } else if (ev.type === 'crest_hop') {
+        this.audio.playNearMissWhoosh();
+      } else if (ev.type === 'slipstream_burst') {
+        const amt = awardBounty(this.combatState, ev.amount ?? 125, false);
+        if (this.combatState.lastCalloutTimer <= 0.25 || /^(NEAR MISS|SLIPSTREAM)/i.test(this.combatState.lastCallout)) {
+          setCallout(this.combatState, `SLIPSTREAM +$${amt}`, 1.1);
+        }
+        this.audio.playNearMissWhoosh();
       } else if (ev.type === 'boost_arch') {
         const amt = awardBounty(this.combatState, ev.amount ?? 150, false);
         setCallout(this.combatState, `SPEED BOOST +$${amt}`, 1.1);
@@ -940,7 +980,7 @@ export class HogRashGame {
 
     // Update traffic, rivals, patrols, and Road Bosses (pass airborneY, runTimeSec & weapon reach!)
     const activeReach = getWeaponDef(this.combatState.weaponId).reachM;
-    const { enemyHits, trafficHits, guardrailKos } = this.entities.update(
+    const { enemyHits, trafficHits, guardrailKos, trafficCrashes } = this.entities.update(
       dt,
       this.totalTimeSec,
       this.bikeState.s,
@@ -952,6 +992,48 @@ export class HogRashGame {
       this.runTimeSec,
       activeReach,
     );
+
+    // Handle rival-vs-traffic collisions (big chaotic ragdolls + player-assisted TRAFFIC KO payouts)
+    let trafficKoCalloutThisFrame = false;
+    for (const crash of trafficCrashes) {
+      if (this.entities.getEnemyWorldPos(crash.id, this.tmpEnemyPos)) {
+        this.tmpHitPos.copy(this.tmpEnemyPos);
+      } else {
+        this.tmpHitPos.copy(this.tmpWorld);
+      }
+      this.tmpHitPos.y += 1.05;
+      this.particles.burst(this.tmpHitPos, crash.knockedOut ? 28 : 16, crash.oncoming ? 0xff7722 : 0xffaa22, 6, 16, 0.1, 0.38, 16);
+      this.audio.playSmashSfx(crash.oncoming ? 'cruiser' : 'traffic');
+
+      if (crash.knockedOut && crash.playerAssisted) {
+        this.trafficKosCount += 1;
+        trafficKoCalloutThisFrame = true;
+        const label = crash.oncoming ? 'HEAD-ON' : 'TRAFFIC';
+        if (crash.kind === 'boss') {
+          this.combatState.bossesDefeated += 1;
+          const amt = awardBounty(this.combatState, 2000, true);
+          healBike(this.bikeState, 110);
+          equipWeapon(this.combatState, 'crowbar');
+          this.playerRig.syncWeapon(this.combatState.weaponId);
+          setCallout(this.combatState, `${crash.name ?? 'BOSS'} ${label} KO! +$${amt}`, 1.75);
+        } else if (crash.kind === 'patrol') {
+          this.combatState.patrolsWrecked += 1;
+          this.combatState.knockouts += 1;
+          const amt = awardBounty(this.combatState, 1000, true);
+          healBike(this.bikeState, 55);
+          setCallout(this.combatState, `${label} KO! +$${amt}`, 1.6);
+        } else {
+          this.combatState.knockouts += 1;
+          const amt = awardBounty(this.combatState, crash.oncoming ? 800 : 600, true);
+          healBike(this.bikeState, 40);
+          setCallout(this.combatState, `${label} KO! +$${amt}`, 1.6);
+        }
+        this.bikeState.nitro = Math.min(100, this.bikeState.nitro + 15);
+        this.combatState.hitstopSec = Math.max(this.combatState.hitstopSec, 0.085);
+        this.impactShake = Math.max(this.impactShake, 0.68);
+        this.impactFlash = Math.max(this.impactFlash, 0.55);
+      }
+    }
 
     // Award full bounty, kill credit, HP recovery, boss rewards & feedback on guardrail slam knockouts!
     for (const ko of guardrailKos) {
@@ -991,7 +1073,9 @@ export class HogRashGame {
     for (const car of this.entities.traffic) {
       if (car.active && checkNearMiss(this.bikeState, car)) {
         const amt = awardBounty(this.combatState, 100, false);
-        setCallout(this.combatState, `NEAR MISS +$${amt}`, 0.95);
+        if (this.combatState.lastCalloutTimer <= 0.25 || /^(NEAR MISS|SLIPSTREAM)/i.test(this.combatState.lastCallout)) {
+          setCallout(this.combatState, `NEAR MISS +$${amt}`, 0.95);
+        }
         this.audio.playNearMissWhoosh();
       }
     }
@@ -1043,6 +1127,8 @@ export class HogRashGame {
     if (poppedKind) {
       this.onAttackStarted(poppedKind, enemyDatas);
     }
+    const savedCallout = this.combatState.lastCallout;
+    const savedCalloutTimer = this.combatState.lastCalloutTimer;
     const hitOutcomes = resolvePlayerHits(
       this.combatState,
       this.bikeState.s,
@@ -1051,8 +1137,18 @@ export class HogRashGame {
       this.bikeState.s,
       this.bikeState.airborneY,
     );
+    if (trafficKoCalloutThisFrame && hitOutcomes.length > 0 && hitOutcomes.every((o) => !o.knockedOut && !o.triggeredSorry)) {
+      this.combatState.lastCallout = savedCallout;
+      this.combatState.lastCalloutTimer = savedCalloutTimer;
+    }
     for (const out of hitOutcomes) {
       this.totalHitsLanded += 1;
+      this.entities.markEnemyHitByPlayer(out.enemyId);
+      if (out.shovedEnemyIds) {
+        for (const sid of out.shovedEnemyIds) {
+          this.entities.markEnemyHitByPlayer(sid);
+        }
+      }
       this.playerRig.syncWeapon(this.combatState.weaponId);
       if (out.healAmount > 0) {
         healBike(this.bikeState, out.healAmount);
@@ -1122,7 +1218,7 @@ export class HogRashGame {
       sorryRing01,
     );
 
-    // Exhaust flames on nitro boost
+    // Exhaust flames on nitro boost & slipstream wind streaks while drafting
     if (this.bikeState.nitroActiveTimer > 0 && Math.random() < 0.75) {
       this.playerRig.getExhaustWorldPos('L', this.tmpExhaustL);
       this.playerRig.getExhaustWorldPos('R', this.tmpExhaustR);
@@ -1130,35 +1226,57 @@ export class HogRashGame {
       this.particles.burst(this.tmpExhaustL, 1, col, 1, 3, 0.14, 0.18, -2, 8);
       this.particles.burst(this.tmpExhaustR, 1, col, 1, 3, 0.14, 0.18, -2, 8);
     }
+    if (this.bikeState.draftCharge01 >= 0.45 && Math.random() < 0.55) {
+      const side = Math.random() > 0.5 ? 1 : -1;
+      this.tmpHitPos.set(
+        this.tmpWorld.x + side * (0.55 + Math.random() * 0.45),
+        this.tmpWorld.y + 0.65 + Math.random() * 0.9,
+        this.tmpWorld.z - 1.4,
+      );
+      this.particles.burst(this.tmpHitPos, 1, 0xdbeafe, 0.4, 1.2, 0.045, 0.22, 0, 14);
+    }
     this.particles.update(dt);
 
-    // Atmosphere & dynamic chase camera
+    // Atmosphere & spline-aligned dynamic chase camera
     this.renderer.applyBiomeAtmosphere(sample, this.tmpWorld);
-    const fovTarget = 60 + Math.min(14, (this.bikeState.speedMps / 72) * 10 + (this.bikeState.nitroActiveTimer > 0 ? 6 : 0));
+    const fovTarget =
+      60 +
+      Math.min(
+        16,
+        (this.bikeState.speedMps / 72) * 10 +
+          (this.bikeState.nitroActiveTimer > 0 ? 6 : 0) +
+          this.bikeState.draftCharge01 * 3.5,
+      );
     this.renderer.camera.fov += (fovTarget - this.renderer.camera.fov) * Math.min(1, dt * 6);
     this.renderer.camera.updateProjectionMatrix();
 
     const shakeX = this.impactShake > 0 ? (Math.random() - 0.5) * this.impactShake * 0.45 : 0;
     const shakeY = this.impactShake > 0 ? (Math.random() - 0.5) * this.impactShake * 0.35 : 0;
-    const camDist = 6.2 + (this.bikeState.nitroActiveTimer > 0 ? 0.55 : 0);
+    const camDist = 6.2 + (this.bikeState.nitroActiveTimer > 0 ? 0.55 : 0) + this.bikeState.draftCharge01 * 0.25;
+    const behindS = this.bikeState.s - camDist;
+    const camBehind = roadToWorld(Math.max(0, behindS), this.bikeState.lateralX * 0.78, 0);
+    const backOvershoot = behindS < 0 ? -behindS : 0;
     this.tmpCamPos.set(
-      this.tmpWorld.x * 0.85 + sample.centerX * 0.15,
-      this.tmpWorld.y + 3.25,
-      this.tmpWorld.z + camDist,
+      camBehind.x,
+      camBehind.y + 3.15 + this.bikeState.airborneY * 0.55,
+      camBehind.z + backOvershoot,
     );
+    const lookLat = this.bikeState.lateralX * 0.55 + Math.max(-1.5, Math.min(1.5, this.bikeState.lateralVel * 0.1));
+    const lookPose = roadToWorld(this.bikeState.s + 18.0, lookLat, 0);
     this.tmpCamTarget.set(
-      this.tmpWorld.x + this.bikeState.lateralVel * 0.12,
-      this.tmpWorld.y + 1.05,
-      this.tmpWorld.z - 14.0,
+      lookPose.x,
+      lookPose.y + 1.05 + this.bikeState.airborneY * 0.30,
+      lookPose.z,
     );
     this.lastCamBasePos.lerp(this.tmpCamPos, Math.min(1, dt * 11));
-    this.lastCamRoll = this.bikeState.leanRad * -0.14;
+    this.lastCamTarget.lerp(this.tmpCamTarget, Math.min(1, dt * 12));
+    this.lastCamRoll = sample.bankRad * 0.45 + this.bikeState.leanRad * -0.16;
     this.renderer.camera.position.set(
       this.lastCamBasePos.x + shakeX,
       this.lastCamBasePos.y + shakeY,
       this.lastCamBasePos.z,
     );
-    this.renderer.camera.lookAt(this.tmpCamTarget);
+    this.renderer.camera.lookAt(this.lastCamTarget);
     this.renderer.camera.rotation.z += this.lastCamRoll;
 
     // Audio drive loop update
@@ -1327,6 +1445,14 @@ export class HogRashGame {
           lastLeanSide: this.lastLeanSide,
           apologiesYelled: this.combatState.apologiesYelled,
           lastCallout: this.combatState.lastCallout,
+          camYawRad: Number(
+            (() => {
+              this.renderer.camera.getWorldDirection(this.tmpCamForward);
+              return Math.atan2(-this.tmpCamForward.x, -this.tmpCamForward.z);
+            })().toFixed(4),
+          ),
+          trafficKos: this.trafficKosCount,
+          draftCharge01: Number(this.bikeState.draftCharge01.toFixed(2)),
         };
       },
       selectBike: (id) => this.selectBike(id),
@@ -1351,6 +1477,21 @@ export class HogRashGame {
         this.biomeToastText = BIOME_PALETTES[sample.biome].label;
         this.biomeToastTimer = 2.0;
         this.positionPlayerRig();
+        this.snapChaseCamera();
+      },
+      advanceToDistance: (s) => {
+        const targetS = Math.max(12, s);
+        this.bikeState.s = targetS;
+        this.bikeState.lateralX = 1.2;
+        this.bikeState.lateralVel = 0;
+        this.bikeState.airborneY = 0;
+        this.bikeState.verticalVel = 0;
+        this.consumedHazards.clear();
+        this.consumedPickups.clear();
+        this.world?.reset(targetS);
+        this.entities?.reset(targetS);
+        this.positionPlayerRig();
+        this.snapChaseCamera();
       },
       spawnTestRival: (side = 1, heavyWindup = false) => {
         if (!this.entities) return;
@@ -1362,6 +1503,19 @@ export class HogRashGame {
           ent.data.attackHeavy = true;
           ent.data.attackTimer = 2.0;
         }
+      },
+      spawnTrafficCrashScenario: () => {
+        this.selectBike('the-pack');
+        this.startRun();
+        this.bikeState.s = 80;
+        this.bikeState.lateralX = 0.2;
+        this.bikeState.lateralVel = 0;
+        this.bikeState.speedMps = 44;
+        this.world?.reset(80);
+        this.entities?.reset(80);
+        this.entities?.spawnTrafficCrashSetup(80, 0.2);
+        this.positionPlayerRig();
+        this.snapChaseCamera();
       },
       triggerWrecked: () => this.triggerWrecked(),
       setUiHidden: (hidden) => {

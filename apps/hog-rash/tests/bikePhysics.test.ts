@@ -4,9 +4,28 @@ import {
   checkNearMiss,
   createInitialBikeState,
   healBike,
+  isPlayerDrafting,
   stepBikePhysics,
 } from '../src/game/BikePhysics';
-import type { ChunkHazard } from '../src/world/HighwaySpline';
+import type { ChunkHazard, RoadSample } from '../src/world/HighwaySpline';
+
+function makeRoadSample(overrides: Partial<RoadSample> = {}): RoadSample {
+  return {
+    s: 100,
+    centerX: 0,
+    elevationY: 0,
+    bankRad: 0,
+    slopeRad: 0,
+    headingRad: 0,
+    curvature: 0,
+    verticalCurvature: 0,
+    biomeIndex: 0,
+    biome: 'gorge',
+    nextBiome: 'desert',
+    biomeBlend: 0,
+    ...overrides,
+  };
+}
 
 describe('BikePhysics', () => {
   it('accelerates faster and tops out higher on pit-viper than the-pack', () => {
@@ -120,5 +139,119 @@ describe('BikePhysics', () => {
     applyBikeDamage(pack, 999, evs, true);
     expect(pack.busted).toBe(true);
     expect(healBike(pack, 50)).toBe(0);
+  });
+
+  it('pushes bikes outward with centrifugal drift on curves and leans when counter-steering', () => {
+    const bike = createInitialBikeState('pit-viper');
+    bike.speedMps = 50;
+    bike.lateralX = 0;
+    const rightCurve = makeRoadSample({ curvature: 0.001, bankRad: -0.04 });
+    const consumed = new Set<string>();
+
+    for (let i = 0; i < 15; i++) {
+      stepBikePhysics(bike, { throttle: 1, steer: 0, boost: false, brake: false }, 0.05, [], consumed, true, 0, rightCurve, false);
+    }
+    expect(bike.lateralX).toBeLessThan(-0.8);
+
+    // Counter-steering holds the line while leaning visibly into the right turn
+    const holding = createInitialBikeState('pit-viper');
+    holding.speedMps = 50;
+    for (let i = 0; i < 10; i++) {
+      stepBikePhysics(holding, { throttle: 1, steer: 0.35, boost: false, brake: false }, 0.05, [], consumed, true, 0, rightCurve, false);
+    }
+    expect(holding.leanRad).toBeLessThan(-0.04);
+  });
+
+  it('accelerates faster downhill than uphill and triggers crest hops without ramp bonuses', () => {
+    const downhill = createInitialBikeState('the-pack');
+    const uphill = createInitialBikeState('the-pack');
+    downhill.speedMps = 40;
+    uphill.speedMps = 40;
+    const consumedA = new Set<string>();
+    const consumedB = new Set<string>();
+
+    for (let i = 0; i < 10; i++) {
+      stepBikePhysics(downhill, { throttle: 0, steer: 0, boost: false, brake: false }, 0.05, [], consumedA, true, 0, makeRoadSample({ slopeRad: -0.1 }), false);
+      stepBikePhysics(uphill, { throttle: 0, steer: 0, boost: false, brake: false }, 0.05, [], consumedB, true, 0, makeRoadSample({ slopeRad: 0.1 }), false);
+    }
+    expect(downhill.speedMps).toBeGreaterThan(uphill.speedMps);
+
+    const crestBike = createInitialBikeState('the-pack');
+    crestBike.speedMps = crestBike.baseTopSpeedMps;
+    const crestSample = makeRoadSample({ verticalCurvature: -0.0008 });
+    let hopped = false;
+    let rampLanded = false;
+    for (let i = 0; i < 35; i++) {
+      const evs = stepBikePhysics(crestBike, { throttle: 1, steer: 0, boost: false, brake: false }, 0.05, [], consumedA, true, 0, crestSample, false);
+      if (evs.some((e) => e.type === 'crest_hop')) hopped = true;
+      if (evs.some((e) => e.type === 'ramp_land')) rampLanded = true;
+    }
+    expect(hopped).toBe(true);
+    expect(rampLanded).toBe(false);
+    expect(crestBike.totalAirRamps).toBe(0);
+  });
+
+  it('charges slipstream behind forward traffic and emits burst on pull-out', () => {
+    const bike = createInitialBikeState('sorrry-hog');
+    bike.s = 100;
+    bike.lateralX = 1.4;
+    bike.speedMps = 45;
+    bike.nitro = 20;
+    const cars = [{ active: true, oncoming: false, s: 112, lateralX: 1.4, halfWidth: 1.05 }];
+    expect(isPlayerDrafting(bike, cars)).toBe(true);
+    expect(isPlayerDrafting(bike, [{ ...cars[0], oncoming: true }])).toBe(false);
+
+    const consumed = new Set<string>();
+    const flat = makeRoadSample();
+    for (let i = 0; i < 20; i++) {
+      stepBikePhysics(bike, { throttle: 1, steer: 0, boost: false, brake: false }, 0.05, [], consumed, true, 0, flat, true);
+    }
+    expect(bike.draftCharge01).toBeGreaterThanOrEqual(0.85);
+    expect(bike.nitro).toBeGreaterThan(20);
+
+    const burstEvs = stepBikePhysics(bike, { throttle: 1, steer: 1, boost: false, brake: false }, 0.05, [], consumed, true, 0, flat, false);
+    expect(burstEvs.some((e) => e.type === 'slipstream_burst')).toBe(true);
+
+    // Braking, damage, and active nitro > 1.24x guards
+    const brakeBike = createInitialBikeState('sorrry-hog');
+    brakeBike.speedMps = 45;
+    brakeBike.draftCharge01 = 0.95;
+    const brakeEvs = stepBikePhysics(brakeBike, { throttle: -1, steer: 0, boost: false, brake: true }, 0.05, [], consumed, true, 0, flat, false);
+    expect(brakeEvs.some((e) => e.type === 'slipstream_burst')).toBe(false);
+
+    const hitBike = createInitialBikeState('sorrry-hog');
+    hitBike.speedMps = 45;
+    hitBike.draftCharge01 = 0.95;
+    const dmgEvs: ReturnType<typeof stepBikePhysics> = [];
+    applyBikeDamage(hitBike, 15, dmgEvs, true);
+    expect(hitBike.draftCharge01).toBe(0);
+    const afterHitEvs = stepBikePhysics(hitBike, { throttle: 1, steer: 0, boost: false, brake: false }, 0.05, [], consumed, true, 0, flat, false);
+    expect(afterHitEvs.some((e) => e.type === 'slipstream_burst')).toBe(false);
+
+    const nitroBike = createInitialBikeState('pit-viper');
+    nitroBike.nitroActiveTimer = 1.0;
+    nitroBike.speedMps = nitroBike.baseTopSpeedMps * 1.27;
+    nitroBike.draftCharge01 = 0.95;
+    const beforeNitroBurst = nitroBike.speedMps;
+    const nitroEvs = stepBikePhysics(nitroBike, { throttle: 1, steer: 0, boost: false, brake: false }, 0.05, [], consumed, true, 0, flat, false);
+    expect(nitroEvs.some((e) => e.type === 'slipstream_burst')).toBe(true);
+    expect(nitroBike.speedMps).toBeGreaterThanOrEqual(beforeNitroBurst);
+
+    // Defensive NaN guard on external roadSample
+    const nanBike = createInitialBikeState('the-pack');
+    nanBike.speedMps = 42;
+    stepBikePhysics(
+      nanBike,
+      { throttle: 1, steer: 0, boost: false, brake: false },
+      0.05,
+      [],
+      consumed,
+      true,
+      0,
+      makeRoadSample({ curvature: Number.NaN, slopeRad: Number.NaN, verticalCurvature: Number.NaN }),
+      false,
+    );
+    expect(Number.isFinite(nanBike.speedMps) && Number.isFinite(nanBike.lateralVel)).toBe(true);
+    expect(nanBike.speedMps).toBeGreaterThan(40);
   });
 });

@@ -15,6 +15,7 @@ describe('HighwaySpline', () => {
       expect(Number.isFinite(cur.centerX)).toBe(true);
       expect(Number.isFinite(cur.elevationY)).toBe(true);
       expect(Number.isFinite(cur.bankRad)).toBe(true);
+      expect(Number.isFinite(cur.verticalCurvature)).toBe(true);
       expect(Math.abs(cur.bankRad)).toBeLessThanOrEqual(0.141);
       expect(Math.abs(cur.centerX - prev.centerX)).toBeLessThan(12);
       expect(Math.abs(cur.elevationY - prev.elevationY)).toBeLessThan(6);
@@ -23,6 +24,8 @@ describe('HighwaySpline', () => {
       expect(Number.isFinite(wp.x) && Number.isFinite(wp.y)).toBe(true);
       prev = cur;
     }
+    expect(Math.abs(sampleRoad(700).headingRad)).toBeGreaterThan(0.08);
+    expect(Math.abs(sampleRoad(700).verticalCurvature)).toBeGreaterThan(0);
   });
 
   it('rotates biomes gorge -> desert -> coast -> gorge with smooth blend ramp', () => {

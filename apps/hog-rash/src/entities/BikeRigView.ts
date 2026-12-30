@@ -487,9 +487,19 @@ export class BikeRigView {
       this.mixer.stopAllAction();
       this.playClip('RideIdle', 0.01, true, 1.0);
     }
+    this.clearCombatOverlays();
+    this.chassis.rotation.set(0, 0, 0);
+  }
+
+  clearCombatOverlays(): void {
     this.slashArc.visible = false;
     this.surgeRing.visible = false;
-    this.chassis.rotation.set(0, 0, 0);
+    this.glowHalo.visible = false;
+    (this.glowHalo.material as THREE.MeshBasicMaterial).opacity = 0;
+    for (const rec of this.hitEmissiveRestore) {
+      rec.mat.emissive.setHex(rec.hex);
+      rec.mat.emissiveIntensity = rec.intensity;
+    }
   }
 
   playClip(name: string, fadeSec = 0.1, forceRestart = false, timeScale = 1.0): void {

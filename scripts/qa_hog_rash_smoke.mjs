@@ -291,6 +291,39 @@ async function main() {
       throw new Error(`Expected plain Shift tap to trigger nitro boost: pre=${preBoostNitro} post=${postBoostNitro}`);
     }
 
+    // Verify spline-aligned chase camera rotates visibly into curves
+    await page.evaluate(() => {
+      window.__hogRash.advanceToDistance(700);
+    });
+    await waitFrames(page, 6);
+    const curveState = await page.evaluate(() => window.__hogRash.getState());
+    console.log('[curve_camera]', JSON.stringify({ distanceM: curveState.distanceM, camYawRad: curveState.camYawRad, drawCalls: curveState.drawCalls }));
+    if (Math.abs(curveState.camYawRad) <= 0.08) {
+      throw new Error(`Expected spline-aligned camera yaw > 0.08 on curve at s=700, got ${curveState.camYawRad}`);
+    }
+    if (curveState.drawCalls > 350) throw new Error(`Curve camera draw calls exceeded 350: ${curveState.drawCalls}`);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_curve_camera.png') });
+
+    // Verify knocking a rival into oncoming traffic triggers HEAD-ON / TRAFFIC KO!
+    await page.evaluate(() => {
+      window.__hogRash.spawnTrafficCrashScenario();
+    });
+    await waitFrames(page, 2);
+    await page.keyboard.down('Space');
+    await page.keyboard.up('Space');
+    await page.waitForFunction(() => window.__hogRash?.getState().trafficKos >= 1, undefined, { timeout: 5000 });
+    await waitFrames(page, 2);
+    const trafficKoState = await page.evaluate(() => window.__hogRash.getState());
+    console.log('[traffic_ko]', JSON.stringify({ trafficKos: trafficKoState.trafficKos, bounty: trafficKoState.bounty, lastCallout: trafficKoState.lastCallout, drawCalls: trafficKoState.drawCalls }));
+    if (trafficKoState.bounty < 800) {
+      throw new Error(`Expected traffic KO bounty >= 800, got ${trafficKoState.bounty}`);
+    }
+    if (!/HEAD-ON KO|TRAFFIC KO/i.test(trafficKoState.lastCallout)) {
+      throw new Error(`Expected HEAD-ON KO or TRAFFIC KO callout, got: ${trafficKoState.lastCallout}`);
+    }
+    if (trafficKoState.drawCalls > 350) throw new Error(`Traffic KO draw calls exceeded 350: ${trafficKoState.drawCalls}`);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_traffic_ko.png') });
+
     // Advance to Desert biome & confirm Road Boss spawns
     await page.evaluate(() => {
       window.__hogRash.advanceToBiome(1);
