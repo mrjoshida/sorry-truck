@@ -9,6 +9,14 @@ export type AttackKind =
   | 'kick_right'
   | 'surge';
 
+export type CombatActionRequest =
+  | 'auto_light'
+  | 'auto_heavy'
+  | 'auto_kick'
+  | 'swing_left'
+  | 'swing_right'
+  | AttackKind;
+
 export type CombatPhase = 'idle' | 'windup' | 'active' | 'recovery';
 
 export type EnemyKind = 'rival' | 'patrol' | 'boss';
@@ -24,6 +32,9 @@ export interface CombatEnemy {
   weaponId: WeaponId | null;
   attackPhase: CombatPhase;
   attackTimer: number;
+  attackPhaseDuration: number;
+  attackTotalDuration: number;
+  swingSeq: number;
   attackHeavy: boolean;
   staggerTimer: number;
   hitFlashTimer: number;
@@ -41,6 +52,13 @@ export interface CombatPlayerState {
   attackKind: AttackKind | null;
   attackPhase: CombatPhase;
   attackTimer: number;
+  attackPhaseDuration: number;
+  attackTotalDuration: number;
+  swingSeq: number;
+  comboChainStep: 0 | 1 | 2 | 3;
+  comboChainTimer: number;
+  bufferedAction: CombatActionRequest | null;
+  bufferedActionTimer: number;
   hitstopSec: number;
   combo: number;
   comboTimer: number;
@@ -64,7 +82,42 @@ export interface HitOutcome {
   knockedOut: boolean;
   knockbackVel: number;
   bountyAwarded: number;
+  healAmount: number;
   callout: string;
+}
+
+interface AttackDurations {
+  windup: number;
+  active: number;
+  recovery: number;
+}
+
+function getAttackDurations(kind: AttackKind, wpn: ReturnType<typeof getWeaponDef>): AttackDurations {
+  if (kind === 'surge') {
+    return { windup: 0.04, active: 0.26, recovery: 0.20 };
+  }
+  if (kind === 'heavy_left' || kind === 'heavy_right') {
+    return {
+      windup: wpn.windupSec * 1.35,
+      active: wpn.activeSec + 0.04,
+      recovery: wpn.recoverySec * 1.1,
+    };
+  }
+  if (kind === 'kick_left' || kind === 'kick_right') {
+    return { windup: 0.05, active: 0.20, recovery: 0.18 };
+  }
+  return {
+    windup: wpn.windupSec,
+    active: wpn.activeSec,
+    recovery: wpn.recoverySec,
+  };
+}
+
+export function getPhaseProgress01(phase: CombatPhase, timer: number, duration: number): number {
+  if (phase === 'idle') return 0;
+  const p = 1 - timer / Math.max(0.001, duration);
+  if (!Number.isFinite(p)) return 0;
+  return p < 0 ? 0 : p > 1 ? 1 : p;
 }
 
 export function createInitialCombatState(bikeId: BikeId): CombatPlayerState {
@@ -78,6 +131,13 @@ export function createInitialCombatState(bikeId: BikeId): CombatPlayerState {
     attackKind: null,
     attackPhase: 'idle',
     attackTimer: 0,
+    attackPhaseDuration: 0,
+    attackTotalDuration: 0,
+    swingSeq: 0,
+    comboChainStep: 0,
+    comboChainTimer: 0,
+    bufferedAction: null,
+    bufferedActionTimer: 0,
     hitstopSec: 0,
     combo: 0,
     comboTimer: 0,
@@ -132,24 +192,131 @@ export function recomputeWantedStars(state: CombatPlayerState, distanceM: number
   return stars;
 }
 
+export function pickAutoTargetSide(
+  playerS: number,
+  playerLatX: number,
+  steerInput: number,
+  enemies: readonly CombatEnemy[],
+  fallbackSide: 'left' | 'right' = 'right',
+  weaponReachM = 2.5,
+): 'left' | 'right' {
+  const maxReachLat = weaponReachM + 1.05;
+  let bestStealDist = Infinity;
+  let stealSide: 'left' | 'right' | null = null;
+  let bestInReachDist = Infinity;
+  let inReachSide: 'left' | 'right' | null = null;
+  let bestDist = Infinity;
+  let nearestSide: 'left' | 'right' | null = null;
+
+  for (const e of enemies) {
+    if (e.knockedOut) continue;
+    const ds = Math.abs(e.s - playerS);
+    const dx = e.lateralX - playerLatX;
+    if (ds > 5.2 || Math.abs(dx) > 4.8) continue;
+    const d = Math.hypot(dx, ds * 0.8);
+    const side: 'left' | 'right' = dx < 0 ? 'left' : 'right';
+    const inReach = ds <= 3.6 && Math.abs(dx) <= maxReachLat;
+    if (inReach && e.attackPhase === 'windup' && e.attackHeavy && e.weaponId !== null && d < bestStealDist) {
+      bestStealDist = d;
+      stealSide = side;
+    }
+    if (inReach && d < bestInReachDist) {
+      bestInReachDist = d;
+      inReachSide = side;
+    }
+    if (d < bestDist) {
+      bestDist = d;
+      nearestSide = side;
+    }
+  }
+  if (stealSide) return stealSide;
+  if (inReachSide) return inReachSide;
+  if (nearestSide) return nearestSide;
+  if (steerInput < -0.15) return 'left';
+  if (steerInput > 0.15) return 'right';
+  return fallbackSide;
+}
+
+export function resolveCombatActionKind(
+  state: CombatPlayerState,
+  req: CombatActionRequest,
+  playerS: number,
+  playerLatX: number,
+  steerInput: number,
+  enemies: readonly CombatEnemy[],
+): AttackKind {
+  const wpnReach = getWeaponDef(state.weaponId).reachM;
+  if (req === 'auto_light') {
+    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, 'right', wpnReach);
+    const finisher = state.comboChainTimer > 0 && state.comboChainStep === 2;
+    return finisher
+      ? side === 'left' ? 'heavy_left' : 'heavy_right'
+      : side === 'left' ? 'light_left' : 'light_right';
+  }
+  if (req === 'swing_left') {
+    return state.comboChainTimer > 0 && state.comboChainStep === 2 ? 'heavy_left' : 'light_left';
+  }
+  if (req === 'swing_right') {
+    return state.comboChainTimer > 0 && state.comboChainStep === 2 ? 'heavy_right' : 'light_right';
+  }
+  if (req === 'auto_heavy') {
+    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, 'right', wpnReach);
+    return side === 'left' ? 'heavy_left' : 'heavy_right';
+  }
+  if (req === 'auto_kick') {
+    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, 'right', 2.65);
+    return side === 'left' ? 'kick_left' : 'kick_right';
+  }
+  return req;
+}
+
 export function startPlayerAttack(state: CombatPlayerState, kind: AttackKind): boolean {
   if (state.attackPhase !== 'idle' && state.attackPhase !== 'recovery') return false;
-  if (state.attackPhase === 'recovery' && state.attackTimer > 0.14) return false;
+  if (state.attackPhase === 'recovery' && state.attackTimer > 0.12) return false;
   const wpn = getWeaponDef(state.weaponId);
+  const dur = getAttackDurations(kind, wpn);
   state.attackKind = kind;
   state.attackPhase = 'windup';
+  state.attackTimer = dur.windup;
+  state.attackPhaseDuration = dur.windup;
+  state.attackTotalDuration = dur.windup + dur.active + dur.recovery;
+  state.swingSeq += 1;
   if (kind === 'surge') {
-    state.attackTimer = 0.05;
     state.apologiesYelled += 1;
     setCallout(state, 'I AM SORRRY!!', 1.4);
   } else if (kind === 'heavy_left' || kind === 'heavy_right') {
-    state.attackTimer = wpn.windupSec * 1.45;
+    state.comboChainStep = 3;
+    state.comboChainTimer = 0.95;
   } else if (kind === 'kick_left' || kind === 'kick_right') {
-    state.attackTimer = 0.07;
+    state.comboChainTimer = Math.max(state.comboChainTimer, 0.75);
   } else {
-    state.attackTimer = wpn.windupSec;
+    state.comboChainStep = state.comboChainTimer > 0 && state.comboChainStep === 1 ? 2 : 1;
+    state.comboChainTimer = 0.95;
   }
   return true;
+}
+
+export function queueOrStartPlayerAttack(
+  state: CombatPlayerState,
+  req: CombatActionRequest,
+  playerS: number,
+  playerLatX: number,
+  steerInput: number,
+  enemies: readonly CombatEnemy[],
+): { started: boolean; buffered: boolean; kind: AttackKind | null } {
+  const kind = resolveCombatActionKind(state, req, playerS, playerLatX, steerInput, enemies);
+  if (startPlayerAttack(state, kind)) {
+    state.bufferedAction = null;
+    state.bufferedActionTimer = 0;
+    return { started: true, buffered: false, kind };
+  }
+  // Never buffer 'surge' so nitro checks and shockwave FX cannot be bypassed
+  if (req === 'surge') {
+    return { started: false, buffered: false, kind: null };
+  }
+  state.bufferedAction = req;
+  state.bufferedActionTimer = 0.38;
+  return { started: false, buffered: true, kind: null };
 }
 
 export function pickKickSide(
@@ -157,27 +324,17 @@ export function pickKickSide(
   playerLatX: number,
   enemies: readonly CombatEnemy[],
 ): 'kick_left' | 'kick_right' {
-  let bestDist = Infinity;
-  let side: 'kick_left' | 'kick_right' = 'kick_right';
-  for (const e of enemies) {
-    if (e.knockedOut) continue;
-    const ds = Math.abs(e.s - playerS);
-    if (ds > 3.6) continue;
-    const dx = e.lateralX - playerLatX;
-    const d = Math.hypot(dx, ds);
-    if (d < bestDist) {
-      bestDist = d;
-      side = dx < 0 ? 'kick_left' : 'kick_right';
-    }
-  }
-  return side;
+  return pickAutoTargetSide(playerS, playerLatX, 0, enemies) === 'left' ? 'kick_left' : 'kick_right';
 }
 
 export function stepPlayerCombat(
   state: CombatPlayerState,
   dtRaw: number,
   enemies: CombatEnemy[],
-): void {
+  playerS = 0,
+  playerLatX = 0,
+  steerInput = 0,
+): AttackKind | null {
   const dt = Number.isFinite(dtRaw) ? Math.max(0, Math.min(0.05, dtRaw)) : 0;
   if (state.lastCalloutTimer > 0) {
     state.lastCalloutTimer = Math.max(0, state.lastCalloutTimer - dt);
@@ -186,28 +343,56 @@ export function stepPlayerCombat(
     state.comboTimer = Math.max(0, state.comboTimer - dt);
     if (state.comboTimer <= 0) state.combo = 0;
   }
+  if (state.comboChainTimer > 0) {
+    state.comboChainTimer = Math.max(0, state.comboChainTimer - dt);
+    if (state.comboChainTimer <= 0) state.comboChainStep = 0;
+  }
+  if (state.bufferedActionTimer > 0) {
+    state.bufferedActionTimer = Math.max(0, state.bufferedActionTimer - dt);
+    if (state.bufferedActionTimer <= 0) state.bufferedAction = null;
+  }
   if (state.hitstopSec > 0) {
     state.hitstopSec = Math.max(0, state.hitstopSec - dt);
-    return;
+    return null;
   }
-  if (state.attackPhase === 'idle' || !state.attackKind) return;
 
-  const wpn = getWeaponDef(state.weaponId);
-  state.attackTimer -= dt;
-  if (state.attackTimer > 0) return;
-
-  if (state.attackPhase === 'windup') {
-    state.attackPhase = 'active';
-    state.attackTimer = state.attackKind === 'surge' ? 0.24 : wpn.activeSec;
-    for (const e of enemies) e.hasBeenHitThisSwing = false;
-  } else if (state.attackPhase === 'active') {
-    state.attackPhase = 'recovery';
-    state.attackTimer = state.attackKind === 'surge' ? 0.22 : wpn.recoverySec;
-  } else {
-    state.attackPhase = 'idle';
-    state.attackKind = null;
-    state.attackTimer = 0;
+  if (state.attackPhase !== 'idle' && state.attackKind) {
+    const wpn = getWeaponDef(state.weaponId);
+    const dur = getAttackDurations(state.attackKind, wpn);
+    state.attackTimer -= dt;
+    if (state.attackTimer <= 0) {
+      if (state.attackPhase === 'windup') {
+        state.attackPhase = 'active';
+        state.attackTimer = dur.active;
+        state.attackPhaseDuration = dur.active;
+        for (const e of enemies) e.hasBeenHitThisSwing = false;
+      } else if (state.attackPhase === 'active') {
+        state.attackPhase = 'recovery';
+        state.attackTimer = dur.recovery;
+        state.attackPhaseDuration = dur.recovery;
+      } else {
+        state.attackPhase = 'idle';
+        state.attackKind = null;
+        state.attackTimer = 0;
+        state.attackPhaseDuration = 0;
+      }
+    }
   }
+
+  if (
+    state.bufferedAction &&
+    state.bufferedAction !== 'surge' &&
+    (state.attackPhase === 'idle' || (state.attackPhase === 'recovery' && state.attackTimer <= 0.12))
+  ) {
+    const req = state.bufferedAction;
+    const kind = resolveCombatActionKind(state, req, playerS, playerLatX, steerInput, enemies);
+    if (startPlayerAttack(state, kind)) {
+      state.bufferedAction = null;
+      state.bufferedActionTimer = 0;
+      return kind;
+    }
+  }
+  return null;
 }
 
 export function resolvePlayerHits(
@@ -228,8 +413,8 @@ export function resolvePlayerHits(
   const isHeavy = kind === 'heavy_left' || kind === 'heavy_right';
   const isLeft = kind === 'light_left' || kind === 'heavy_left' || kind === 'kick_left';
 
-  const reach = isSurge ? 5.2 : isKick ? 2.45 : wpn.reachM + (isHeavy ? 0.35 : 0);
-  const longWindow = isSurge ? 4.8 : 3.0;
+  const reach = isSurge ? 5.4 : isKick ? 2.65 : wpn.reachM + (isHeavy ? 0.45 : 0.15);
+  const longWindow = isSurge ? 5.4 : isKick ? 3.8 : 3.6;
   const outcomes: HitOutcome[] = [];
 
   for (const e of enemies) {
@@ -238,15 +423,16 @@ export function resolvePlayerHits(
     const dx = e.lateralX - playerLatX;
     if (ds > longWindow) continue;
     if (!isSurge) {
-      if (isLeft && dx > 0.35) continue;
-      if (!isLeft && dx < -0.35) continue;
+      if (isLeft && dx > 0.65) continue;
+      if (!isLeft && dx < -0.65) continue;
     }
-    if (Math.abs(dx) > reach + 0.85) continue;
+    if (Math.abs(dx) > reach + 1.05) continue;
 
     e.hasBeenHitThisSwing = true;
 
     let stolenWeapon: WeaponId | null = null;
     let stealBounty = 0;
+    let healAmount = 0;
     // Signature Road Rash weapon steal: light swing or kick during rival heavy windup!
     if (
       !isSurge &&
@@ -261,27 +447,30 @@ export function resolvePlayerHits(
       state.steals += 1;
       e.attackPhase = 'idle';
       e.attackTimer = 0;
+      e.attackPhaseDuration = 0;
       e.staggerTimer = 0.85;
       stealBounty = awardBounty(state, 350, true);
+      healAmount += 22;
     }
 
     const baseDmg = isSurge ? 18 : isKick ? 14 : wpn.damage * (isHeavy ? wpn.heavyMultiplier : 1.0);
-    const armorMult = e.armored && !wpn.armorBreak && !isSurge ? 0.72 : 1.0;
+    const armorMult = e.armored && !wpn.armorBreak && !isHeavy && !isSurge ? 0.72 : 1.0;
     const dmg = Math.round(baseDmg * bike.meleePower * armorMult);
     e.hp = Math.max(0, e.hp - dmg);
     e.hitFlashTimer = 0.24;
     e.staggerTimer = Math.max(e.staggerTimer, isHeavy ? 0.65 : 0.35);
 
     const knockDir = dx === 0 ? (isLeft ? -1 : 1) : Math.sign(dx);
-    const knockVel = knockDir * (isSurge ? 13.0 : isKick ? 12.2 : wpn.knockback * (isHeavy ? 1.35 : 0.92));
+    const knockVel = knockDir * (isSurge ? 13.0 : isKick ? 13.8 : wpn.knockback * (isHeavy ? 1.35 : 0.92));
     e.lateralKnockVel += knockVel;
 
     // Consume weapon durability on landed non-kick weapon hit
+    let brokeWeapon = false;
     if (!isSurge && !isKick && !stolenWeapon) {
       state.durability = Math.max(0, state.durability - (isHeavy ? 2 : 1));
       if (state.durability === 0) {
         equipWeapon(state, 'cone');
-        setCallout(state, 'WEAPON BROKE!', 1.2);
+        brokeWeapon = true;
       }
     }
 
@@ -297,22 +486,27 @@ export function resolvePlayerHits(
         bountyAwarded += awardBounty(state, 1800, !stolenWeapon);
         callout = `${e.name ?? 'BOSS'} DOWN! +$${bountyAwarded}`;
         equipWeapon(state, 'crowbar');
+        healAmount += 110;
       } else if (e.kind === 'patrol') {
         state.patrolsWrecked += 1;
         state.knockouts += 1;
         bountyAwarded += awardBounty(state, 650, !stolenWeapon);
         callout = `PATROL DOWN! +$${bountyAwarded}`;
+        healAmount += 48;
       } else {
         state.knockouts += 1;
         bountyAwarded += awardBounty(state, 400, !stolenWeapon);
         callout = `KNOCKOUT! +$${bountyAwarded}`;
+        healAmount += 32;
       }
-      state.hitstopSec = 0.095;
+      if (brokeWeapon) callout = `${callout} (BROKE!)`;
+      state.hitstopSec = 0.08;
     } else {
       if (!stolenWeapon) {
         bountyAwarded = awardBounty(state, 75, true);
       }
-      state.hitstopSec = isHeavy ? 0.07 : 0.045;
+      if (brokeWeapon) callout = 'WEAPON BROKE!';
+      state.hitstopSec = isHeavy ? 0.06 : 0.04;
     }
 
     recomputeWantedStars(state, distanceM);
@@ -324,6 +518,7 @@ export function resolvePlayerHits(
       knockedOut,
       knockbackVel: knockVel,
       bountyAwarded,
+      healAmount,
       callout,
     });
   }

@@ -30,6 +30,8 @@ export interface PlayerBikeState {
   oilWobbleTimer: number;
   hitFlashTimer: number;
   invulnTimer: number;
+  sinceLastDamageSec: number;
+  healFlashTimer: number;
   busted: boolean;
   wheelSpinRad: number;
   steerRad: number;
@@ -64,6 +66,8 @@ export function createInitialBikeState(bikeId: BikeId): PlayerBikeState {
     oilWobbleTimer: 0,
     hitFlashTimer: 0,
     invulnTimer: 0,
+    sinceLastDamageSec: 0,
+    healFlashTimer: 0,
     busted: false,
     wheelSpinRad: 0,
     steerRad: 0,
@@ -75,12 +79,24 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+export function healBike(state: PlayerBikeState, amount: number): number {
+  if (state.busted || amount <= 0 || !Number.isFinite(amount)) return 0;
+  const before = state.hp;
+  state.hp = Math.min(state.maxHp, state.hp + amount);
+  const gained = state.hp - before;
+  if (gained > 0) {
+    state.healFlashTimer = 0.45;
+  }
+  return gained;
+}
+
 export function applyBikeDamage(state: PlayerBikeState, damage: number, events: BikeStepEvent[], ignoreInvuln = false): boolean {
-  if (state.busted || damage <= 0) return false;
+  if (state.busted || !Number.isFinite(damage) || damage <= 0) return false;
   if (!ignoreInvuln && state.invulnTimer > 0) return false;
   state.hp = Math.max(0, state.hp - damage);
   state.hitFlashTimer = 0.28;
-  state.invulnTimer = 0.72;
+  state.invulnTimer = 1.35;
+  state.sinceLastDamageSec = 0;
   if (state.hp <= 0) {
     state.busted = true;
     state.nitroActiveTimer = 0;
@@ -103,8 +119,14 @@ export function stepBikePhysics(
 
   state.hitFlashTimer = Math.max(0, state.hitFlashTimer - dt);
   state.invulnTimer = Math.max(0, state.invulnTimer - dt);
+  state.healFlashTimer = Math.max(0, state.healFlashTimer - dt);
   state.oilWobbleTimer = Math.max(0, state.oilWobbleTimer - dt);
   state.nitroActiveTimer = Math.max(0, state.nitroActiveTimer - dt);
+  state.sinceLastDamageSec += dt;
+
+  if (!state.busted && state.hp > 0 && state.hp < state.maxHp && state.sinceLastDamageSec >= 5.5) {
+    state.hp = Math.min(state.maxHp, state.hp + 5.0 * dt);
+  }
 
   if (state.busted) {
     state.speedMps = Math.max(0, state.speedMps - 28 * dt);
@@ -228,9 +250,9 @@ export function stepBikePhysics(
     } else if (h.kind === 'barrier') {
       if (state.airborneY < 1.1) {
         consumedHazards.add(h.id);
-        const dmg = Math.round(18 + state.speedMps * 0.32);
+        const dmg = Math.round(14 + state.speedMps * 0.16);
         if (applyBikeDamage(state, dmg, events)) {
-          state.speedMps = Math.max(16, state.speedMps * 0.56);
+          state.speedMps = Math.max(20, state.speedMps * 0.72);
           state.lateralVel = (state.lateralX >= h.lateralX ? 1 : -1) * 7.5;
           events.push({ type: 'barrier_hit', amount: dmg });
         }

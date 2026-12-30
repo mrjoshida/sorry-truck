@@ -159,18 +159,80 @@ async function main() {
     const muted = await page.evaluate(() => localStorage.getItem('sorry_truck_muted'));
     if (muted !== '1') throw new Error(`Expected sorry_truck_muted='1', got ${muted}`);
 
-    // Start gameplay & test rival combat + weapon steal
+    // Start gameplay & test boosted HP, instant keydown attack, weapon steal, and mid-swing action shots
     await page.click('#btn-hog-ride');
     await page.waitForFunction(() => window.__hogRash?.getState().phase === 'playing', { timeout: 10000 });
-    await waitFrames(page, 10);
+    await waitFrames(page, 8);
 
-    // Spawn heavy-windup rival on right side and steal weapon with light swing
+    // Verify boosted maxHp >= 300 on all 3 bikes
+    for (const bikeId of ['the-pack', 'pit-viper', 'sorrry-hog']) {
+      await page.evaluate((b) => window.__hogRash.selectBike(b), bikeId);
+      const bst = await page.evaluate(() => window.__hogRash.getState());
+      if (bst.maxHp < 300) throw new Error(`Expected boosted maxHp >= 300 on ${bikeId}, got ${bst.maxHp}`);
+    }
+    await page.evaluate(() => window.__hogRash.selectBike('the-pack'));
+    await waitFrames(page, 4);
+
+    // Verify KeyJ fires IMMEDIATELY on keydown (no keyup wait!)
+    await page.keyboard.down('KeyJ');
+    const instantState = await page.evaluate(() => window.__hogRash.getState());
+    if (instantState.attackPhase === 'idle') {
+      throw new Error(`Expected instant attack on KeyJ keydown, got idle: ${JSON.stringify(instantState)}`);
+    }
+    await page.keyboard.up('KeyJ');
+    await waitFrames(page, 18);
+
+    // Capture mid-swing action shot on THE PACK (articulated bony arm + slash arc + rival target ring + duel HP bar)
     await page.evaluate(() => {
+      window.__hogRash.selectBike('the-pack');
+      window.__hogRash.startRun();
+      window.__hogRash.spawnTestRival(1, true);
+      window.__hogRash.triggerAttack('heavy_right');
+    });
+    await page.waitForFunction(() => window.__hogRash?.getState().attackPhase === 'active', { timeout: 3000 });
+    await waitFrames(page, 2);
+    const packSwing = await page.evaluate(() => window.__hogRash.getState());
+    console.log('[swing_the_pack]', JSON.stringify({ phase: packSwing.attackPhase, kind: packSwing.attackKind, drawCalls: packSwing.drawCalls, activeRivals: packSwing.activeRivals }));
+    if (packSwing.drawCalls > 350) throw new Error(`Mid-swing draw calls exceeded 350 on the-pack: ${packSwing.drawCalls}`);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_swing_the_pack.png') });
+
+    // Capture mid-swing heavy-left shot on PIT VIPER (skinned rider SwingLeft_Heavy + gold slash arc)
+    await page.evaluate(() => {
+      window.__hogRash.selectBike('pit-viper');
+      window.__hogRash.startRun();
+      window.__hogRash.spawnTestRival(-1, false);
+      window.__hogRash.triggerAttack('heavy_left');
+    });
+    await page.waitForFunction(() => window.__hogRash?.getState().attackPhase === 'active', { timeout: 3000 });
+    await waitFrames(page, 2);
+    const viperSwing = await page.evaluate(() => window.__hogRash.getState());
+    console.log('[swing_pit_viper]', JSON.stringify({ phase: viperSwing.attackPhase, kind: viperSwing.attackKind, drawCalls: viperSwing.drawCalls, activeRivals: viperSwing.activeRivals }));
+    if (viperSwing.drawCalls > 350) throw new Error(`Mid-swing draw calls exceeded 350 on pit-viper: ${viperSwing.drawCalls}`);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_swing_pit_viper.png') });
+
+    // Capture kick-left shot on SORRRY HOG (skinned rider KickLeft)
+    await page.evaluate(() => {
+      window.__hogRash.selectBike('sorrry-hog');
+      window.__hogRash.startRun();
+      window.__hogRash.spawnTestRival(-1, false);
+      window.__hogRash.triggerAttack('kick_left');
+    });
+    await page.waitForFunction(() => window.__hogRash?.getState().attackPhase === 'active', { timeout: 3000 });
+    await waitFrames(page, 2);
+    const hogKick = await page.evaluate(() => window.__hogRash.getState());
+    console.log('[kick_sorrry_hog]', JSON.stringify({ phase: hogKick.attackPhase, kind: hogKick.attackKind, drawCalls: hogKick.drawCalls, activeRivals: hogKick.activeRivals }));
+    if (hogKick.drawCalls > 350) throw new Error(`Mid-kick draw calls exceeded 350 on sorrry-hog: ${hogKick.drawCalls}`);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_kick_sorrry_hog.png') });
+
+    // Switch back to THE PACK, spawn heavy-windup rival on right side and steal weapon with light auto-target hit
+    await page.evaluate(() => {
+      window.__hogRash.selectBike('the-pack');
+      window.__hogRash.startRun();
       window.__hogRash.spawnTestRival(1, true);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__hogRash.triggerAttack('light_right'));
-    await waitFrames(page, 14);
+    await page.evaluate(() => window.__hogRash.triggerAction('auto_light'));
+    await waitFrames(page, 16);
     const afterCombat = await page.evaluate(() => window.__hogRash.getState());
     console.log('[gameplay_gorge]', JSON.stringify(afterCombat));
     if (afterCombat.drawCalls > 350) throw new Error(`Gameplay draw calls exceeded 350: ${afterCombat.drawCalls}`);
@@ -178,6 +240,22 @@ async function main() {
       throw new Error(`Expected weapon steal + bounty after combat: ${JSON.stringify(afterCombat)}`);
     }
     await page.screenshot({ path: join(OUT_DIR, 'hog_rash_gameplay_desktop.png') });
+
+    // Verify mid-swing rival duel HUD, HIT! badge, and buffered Space surge doesn't bypass nitro cost or fire free
+    const rivalBarVisible = await page.evaluate(() => !document.getElementById('hud-rival-bar')?.hidden);
+    if (!rivalBarVisible) throw new Error('Expected #hud-rival-bar visible during active duel');
+    const hitBadgeVisible = await page.evaluate(() => !document.getElementById('hud-threat-right')?.hidden || !document.getElementById('hud-threat-left')?.hidden);
+    if (!hitBadgeVisible) throw new Error('Expected flank threat badge visible during active duel');
+    const preSurgeNitro = await page.evaluate(() => window.__hogRash.getState().nitro);
+    await page.evaluate(() => {
+      window.__hogRash.triggerAttack('heavy_right');
+    });
+    await page.keyboard.press('Space');
+    await waitFrames(page, 22);
+    const postSurgeState = await page.evaluate(() => window.__hogRash.getState());
+    if (postSurgeState.nitro < preSurgeNitro - 5) {
+      throw new Error(`Expected buffered Space surge rejected during mid-swing without consuming nitro: pre=${preSurgeNitro} post=${postSurgeState.nitro}`);
+    }
 
     // Advance to Desert biome & confirm Road Boss spawns
     await page.evaluate(() => {
@@ -190,9 +268,12 @@ async function main() {
     if (!desertState.bossActive) throw new Error('Expected Road Boss active after advancing to Desert biome');
     await page.screenshot({ path: join(OUT_DIR, 'hog_rash_desert_desktop.png') });
 
-    // Trigger Wrecked/Busted dialog & verify /api/leaderboard?game=hog-rash POST/GET
+    // Verify Escape does not close Wrecked dialog & test /api/leaderboard?game=hog-rash POST/GET
     await page.evaluate(() => window.__hogRash.triggerWrecked());
     await page.waitForFunction(() => document.getElementById('hog-wrecked-dialog')?.open === true, { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    const stillOpen = await page.evaluate(() => document.getElementById('hog-wrecked-dialog')?.open === true);
+    if (!stillOpen) throw new Error('Escape closed #hog-wrecked-dialog and soft-locked game');
     await page.fill('#hw-name-input', 'QATEST');
     await page.click('#btn-hw-submit');
     await page.waitForFunction(() => /Filed/i.test(document.getElementById('hw-submit-status')?.textContent || ''), { timeout: 8000 });
@@ -229,7 +310,28 @@ async function main() {
     await mPage.screenshot({ path: join(OUT_DIR, 'hog_rash_mobile_portrait.png') });
     await mPage.click('#btn-hog-ride');
     await waitFrames(mPage, 8);
+    const mTouchTooSmall = await mPage.evaluate(() =>
+      Array.from(document.querySelectorAll('#btn-touch-hit, #btn-touch-heavy, #btn-touch-kick, #btn-touch-surge, #btn-touch-left, #btn-touch-right'))
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { id: el.id, w: Math.round(r.width), h: Math.round(r.height) };
+        })
+        .filter((x) => x.w < 44 || x.h < 44),
+    );
+    if (mTouchTooSmall.length > 0) {
+      throw new Error(`Mobile portrait combat touch targets < 44px: ${JSON.stringify(mTouchTooSmall)}`);
+    }
     await mPage.screenshot({ path: join(OUT_DIR, 'hog_rash_mobile_gameplay.png') });
+    const mPlayLum = await sampleCanvasBrightness(mPage);
+    if (!mPlayLum.nonBlack) throw new Error(`Black canvas on mobile portrait gameplay: ${JSON.stringify(mPlayLum)}`);
+    const mClippedBtns = await mPage.evaluate(() =>
+      Array.from(document.querySelectorAll('#hog-hud .hog-hud-right-top a, #hog-hud .hog-hud-right-top button'))
+        .map((el) => ({ text: el.textContent?.trim() || '', right: Math.round(el.getBoundingClientRect().right) }))
+        .filter((x) => x.right > window.innerWidth + 1),
+    );
+    if (mClippedBtns.length > 0) {
+      throw new Error(`Mobile portrait HUD buttons clipped off right edge: ${JSON.stringify(mClippedBtns)}`);
+    }
     await mCtx.close();
 
     // 3. Mobile Landscape 844x390
@@ -255,6 +357,22 @@ async function main() {
       throw new Error(`Mobile landscape touch targets < 44px: ${JSON.stringify(touchTooSmall)}`);
     }
     await lPage.screenshot({ path: join(OUT_DIR, 'hog_rash_mobile_landscape.png') });
+    await lPage.click('#btn-hog-ride');
+    await waitFrames(lPage, 6);
+    const lCombatTooSmall = await lPage.evaluate(() =>
+      Array.from(document.querySelectorAll('#btn-touch-hit, #btn-touch-heavy, #btn-touch-kick, #btn-touch-surge, #btn-touch-left, #btn-touch-right'))
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { id: el.id, w: Math.round(r.width), h: Math.round(r.height) };
+        })
+        .filter((x) => x.w < 44 || x.h < 44),
+    );
+    if (lCombatTooSmall.length > 0) {
+      throw new Error(`Mobile landscape combat touch targets < 44px: ${JSON.stringify(lCombatTooSmall)}`);
+    }
+    await lPage.screenshot({ path: join(OUT_DIR, 'hog_rash_mobile_landscape_gameplay.png') });
+    const lPlayLum = await sampleCanvasBrightness(lPage);
+    if (!lPlayLum.nonBlack) throw new Error(`Black canvas on mobile landscape gameplay: ${JSON.stringify(lPlayLum)}`);
     await lCtx.close();
 
     if (consoleErrors.length || pageErrors.length || httpErrors.length) {
