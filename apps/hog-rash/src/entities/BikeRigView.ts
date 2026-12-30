@@ -358,11 +358,11 @@ export class BikeRigView {
     this.slashArc.visible = false;
     this.root.add(this.slashArc);
 
-    // 360 apology surge shockwave ring (0 draw calls at rest!)
-    const surgeGeom = new THREE.RingGeometry(0.65, 2.35, 32);
+    // Sleek hollow expanding apology surge shockwave ring (0 draw calls at rest!)
+    const surgeGeom = new THREE.RingGeometry(0.86, 1.0, 48);
     surgeGeom.rotateX(-Math.PI / 2);
     const surgeMat = new THREE.MeshBasicMaterial({
-      color: 0x39ff14,
+      color: 0x86efac,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.0,
@@ -371,7 +371,8 @@ export class BikeRigView {
       toneMapped: false,
     });
     this.surgeRing = new THREE.Mesh(surgeGeom, surgeMat);
-    this.surgeRing.position.set(0, 0.65, 0);
+    this.surgeRing.position.set(0, 0.24, 0);
+    this.surgeRing.renderOrder = 10;
     this.surgeRing.visible = false;
     this.root.add(this.surgeRing);
 
@@ -532,6 +533,7 @@ export class BikeRigView {
     swingSeq = 0,
     inRangeLock01 = 0,
     invulnTimer = 0,
+    sorryRing01 = 0,
   ): void {
     if (this.wheelFL) this.wheelFL.rotation.x = wheelSpinRad;
     if (this.wheelFR) this.wheelFR.rotation.x = wheelSpinRad;
@@ -544,7 +546,12 @@ export class BikeRigView {
     this.contactShadow.scale.set(airScale, 1, airScale);
     (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.2, 0.9 - airborneY * 0.18);
 
-    const isLeftSwing = attackKind === 'light_left' || attackKind === 'heavy_left' || attackKind === 'kick_left';
+    const isLeftSwing =
+      attackKind === 'light_left' ||
+      attackKind === 'heavy_left' ||
+      attackKind === 'kick_left' ||
+      attackKind === 'steal_left';
+    const isSteal = attackKind === 'steal_left' || attackKind === 'steal_right';
     const isHeavy = attackKind === 'heavy_left' || attackKind === 'heavy_right';
     const isKick = attackKind === 'kick_left' || attackKind === 'kick_right';
     const isSurge = attackKind === 'surge';
@@ -680,32 +687,21 @@ export class BikeRigView {
       }
     }
 
-    // 3. Drive 3D slash arc ribbon & apology surge ring (visible ONLY during active / early recovery!)
+    // 3. Drive 3D slash arc ribbon & apology surge ring (visible ONLY during active / early recovery / post-steal!)
     const slashMat = this.slashArc.material as THREE.MeshBasicMaterial;
     const surgeMat = this.surgeRing.material as THREE.MeshBasicMaterial;
-    if (attackPhase === 'active' && isSurge) {
-      this.slashArc.visible = false;
-      this.surgeRing.visible = true;
-      const sc = 0.75 + easeOutCubic(phaseProgress01) * 2.15;
-      this.surgeRing.scale.set(sc, sc, 1);
-      surgeMat.opacity = (1 - phaseProgress01 * 0.78) * 0.92;
-    } else if (attackPhase === 'recovery' && isSurge && phaseProgress01 < 0.45) {
-      this.slashArc.visible = false;
-      this.surgeRing.visible = true;
-      const sc = 2.9 + phaseProgress01 * 0.9;
-      this.surgeRing.scale.set(sc, sc, 1);
-      surgeMat.opacity = (1 - phaseProgress01 / 0.45) * 0.25;
-    } else if ((attackPhase === 'active' || (attackPhase === 'recovery' && phaseProgress01 < 0.42)) && !isSurge && attackKind) {
-      this.surgeRing.visible = false;
+    if ((attackPhase === 'active' || (attackPhase === 'recovery' && phaseProgress01 < 0.42)) && !isSurge && attackKind) {
       this.slashArc.visible = true;
-      const accentHex = isHeavy
-        ? 0xffe484
-        : isKick
-          ? 0xdbeafe
-          : SLASH_ACCENT_HEX[this.currentWeaponId ?? 'chain'];
+      const accentHex = isSteal
+        ? 0xfacc15
+        : isHeavy
+          ? 0xffe484
+          : isKick
+            ? 0xdbeafe
+            : SLASH_ACCENT_HEX[this.currentWeaponId ?? 'chain'];
       slashMat.color.setHex(accentHex);
 
-      const scaleBase = isHeavy ? 1.24 : isKick ? 0.86 : 1.04;
+      const scaleBase = isHeavy ? 1.24 : isKick ? 0.86 : isSteal ? 1.12 : 1.04;
       this.slashArc.scale.set(isLeftSwing ? -scaleBase : scaleBase, 1, scaleBase);
       if (attackPhase === 'active') {
         const e = easeOutCubic(phaseProgress01);
@@ -719,6 +715,24 @@ export class BikeRigView {
       }
     } else {
       this.slashArc.visible = false;
+    }
+
+    if (sorryRing01 > 0.01) {
+      this.surgeRing.visible = true;
+      const sc = 1.15 + easeOutCubic(sorryRing01) * 3.85;
+      this.surgeRing.scale.set(sc, sc, 1);
+      surgeMat.opacity = Math.max(0, (1 - sorryRing01) * 0.80);
+    } else if (attackPhase === 'active' && isSurge) {
+      this.surgeRing.visible = true;
+      const sc = 1.15 + easeOutCubic(phaseProgress01) * 3.6;
+      this.surgeRing.scale.set(sc, sc, 1);
+      surgeMat.opacity = Math.max(0, (1 - phaseProgress01) * 0.80);
+    } else if (attackPhase === 'recovery' && isSurge && phaseProgress01 < 0.45) {
+      this.surgeRing.visible = true;
+      const sc = 4.75 + phaseProgress01 * 0.8;
+      this.surgeRing.scale.set(sc, sc, 1);
+      surgeMat.opacity = Math.max(0, (1 - phaseProgress01 / 0.45) * 0.22);
+    } else {
       this.surgeRing.visible = false;
     }
 

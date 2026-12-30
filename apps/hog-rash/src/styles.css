@@ -662,17 +662,18 @@ body.hog-ui-hidden #hog-loading {
 }
 
 .hog-touch-combat {
-  display: grid;
-  grid-template-columns: repeat(2, auto);
-  gap: 6px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .hog-touch-btn {
-  min-block-size: 46px;
-  min-inline-size: 52px;
-  padding: 0 11px;
+  min-block-size: 50px;
+  min-inline-size: 64px;
+  padding: 0 13px;
   font-family: var(--font-display);
-  font-size: 0.72rem;
+  font-size: 0.76rem;
   color: var(--cream);
   background: rgba(12, 16, 22, 0.88);
   border: 2px solid var(--cream);
@@ -687,10 +688,15 @@ body.hog-ui-hidden #hog-loading {
   border-color: #fed7aa;
 }
 
-.hog-touch-surge {
-  background: #16a34a;
-  color: #f8fafc;
-  border-color: #bbf7d0;
+.hog-touch-steal {
+  background: var(--hazard-yellow);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.hog-touch-steal.is-ready {
+  border-color: #39ff14;
+  box-shadow: 0 0 0 2px #39ff14, 3px 3px 0 #000;
 }
 
 /* Compact phone landscape polish (keep >= 44px touch targets on coarse pointers) */

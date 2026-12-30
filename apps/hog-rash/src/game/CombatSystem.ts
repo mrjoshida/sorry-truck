@@ -7,12 +7,15 @@ export type AttackKind =
   | 'heavy_right'
   | 'kick_left'
   | 'kick_right'
+  | 'steal_left'
+  | 'steal_right'
   | 'surge';
 
 export type CombatActionRequest =
   | 'auto_light'
   | 'auto_heavy'
   | 'auto_kick'
+  | 'auto_steal'
   | 'swing_left'
   | 'swing_right'
   | AttackKind;
@@ -59,6 +62,7 @@ export interface CombatPlayerState {
   comboChainTimer: number;
   bufferedAction: CombatActionRequest | null;
   bufferedActionTimer: number;
+  postStealSorryTimer: number;
   hitstopSec: number;
   combo: number;
   comboTimer: number;
@@ -83,6 +87,7 @@ export interface HitOutcome {
   knockbackVel: number;
   bountyAwarded: number;
   healAmount: number;
+  triggeredSorry: boolean;
   callout: string;
 }
 
@@ -95,6 +100,9 @@ interface AttackDurations {
 function getAttackDurations(kind: AttackKind, wpn: ReturnType<typeof getWeaponDef>): AttackDurations {
   if (kind === 'surge') {
     return { windup: 0.04, active: 0.26, recovery: 0.20 };
+  }
+  if (kind === 'steal_left' || kind === 'steal_right') {
+    return { windup: 0.06, active: 0.22, recovery: 0.18 };
   }
   if (kind === 'heavy_left' || kind === 'heavy_right') {
     return {
@@ -138,6 +146,7 @@ export function createInitialCombatState(bikeId: BikeId): CombatPlayerState {
     comboChainTimer: 0,
     bufferedAction: null,
     bufferedActionTimer: 0,
+    postStealSorryTimer: 0,
     hitstopSec: 0,
     combo: 0,
     comboTimer: 0,
@@ -199,10 +208,14 @@ export function pickAutoTargetSide(
   enemies: readonly CombatEnemy[],
   fallbackSide: 'left' | 'right' = 'right',
   weaponReachM = 2.5,
+  preferArmed = false,
 ): 'left' | 'right' {
-  const maxReachLat = weaponReachM + 1.05;
-  let bestStealDist = Infinity;
-  let stealSide: 'left' | 'right' | null = null;
+  const maxReachDs = preferArmed ? 4.0 : 3.6;
+  const maxReachLat = (preferArmed ? Math.max(2.85, weaponReachM + 0.35) : weaponReachM) + 1.05;
+  let bestWindupArmedDist = Infinity;
+  let windupArmedSide: 'left' | 'right' | null = null;
+  let bestArmedDist = Infinity;
+  let armedSide: 'left' | 'right' | null = null;
   let bestInReachDist = Infinity;
   let inReachSide: 'left' | 'right' | null = null;
   let bestDist = Infinity;
@@ -215,10 +228,16 @@ export function pickAutoTargetSide(
     if (ds > 5.2 || Math.abs(dx) > 4.8) continue;
     const d = Math.hypot(dx, ds * 0.8);
     const side: 'left' | 'right' = dx < 0 ? 'left' : 'right';
-    const inReach = ds <= 3.6 && Math.abs(dx) <= maxReachLat;
-    if (inReach && e.attackPhase === 'windup' && e.attackHeavy && e.weaponId !== null && d < bestStealDist) {
-      bestStealDist = d;
-      stealSide = side;
+    const inReach = ds <= maxReachDs && Math.abs(dx) <= maxReachLat;
+    if (preferArmed && inReach && e.weaponId !== null) {
+      if (e.attackPhase === 'windup' && e.attackHeavy && d < bestWindupArmedDist) {
+        bestWindupArmedDist = d;
+        windupArmedSide = side;
+      }
+      if (d < bestArmedDist) {
+        bestArmedDist = d;
+        armedSide = side;
+      }
     }
     if (inReach && d < bestInReachDist) {
       bestInReachDist = d;
@@ -229,7 +248,8 @@ export function pickAutoTargetSide(
       nearestSide = side;
     }
   }
-  if (stealSide) return stealSide;
+  if (windupArmedSide) return windupArmedSide;
+  if (armedSide) return armedSide;
   if (inReachSide) return inReachSide;
   if (nearestSide) return nearestSide;
   if (steerInput < -0.15) return 'left';
@@ -244,14 +264,19 @@ export function resolveCombatActionKind(
   playerLatX: number,
   steerInput: number,
   enemies: readonly CombatEnemy[],
+  lastLeanSide: 'left' | 'right' = 'right',
 ): AttackKind {
   const wpnReach = getWeaponDef(state.weaponId).reachM;
   if (req === 'auto_light') {
-    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, 'right', wpnReach);
+    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, lastLeanSide, wpnReach, false);
     const finisher = state.comboChainTimer > 0 && state.comboChainStep === 2;
     return finisher
       ? side === 'left' ? 'heavy_left' : 'heavy_right'
       : side === 'left' ? 'light_left' : 'light_right';
+  }
+  if (req === 'auto_steal') {
+    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, lastLeanSide, wpnReach, true);
+    return side === 'left' ? 'steal_left' : 'steal_right';
   }
   if (req === 'swing_left') {
     return state.comboChainTimer > 0 && state.comboChainStep === 2 ? 'heavy_left' : 'light_left';
@@ -260,11 +285,11 @@ export function resolveCombatActionKind(
     return state.comboChainTimer > 0 && state.comboChainStep === 2 ? 'heavy_right' : 'light_right';
   }
   if (req === 'auto_heavy') {
-    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, 'right', wpnReach);
+    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, lastLeanSide, wpnReach, false);
     return side === 'left' ? 'heavy_left' : 'heavy_right';
   }
   if (req === 'auto_kick') {
-    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, 'right', 2.65);
+    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, lastLeanSide, 2.65, false);
     return side === 'left' ? 'kick_left' : 'kick_right';
   }
   return req;
@@ -287,7 +312,7 @@ export function startPlayerAttack(state: CombatPlayerState, kind: AttackKind): b
   } else if (kind === 'heavy_left' || kind === 'heavy_right') {
     state.comboChainStep = 3;
     state.comboChainTimer = 0.95;
-  } else if (kind === 'kick_left' || kind === 'kick_right') {
+  } else if (kind === 'kick_left' || kind === 'kick_right' || kind === 'steal_left' || kind === 'steal_right') {
     state.comboChainTimer = Math.max(state.comboChainTimer, 0.75);
   } else {
     state.comboChainStep = state.comboChainTimer > 0 && state.comboChainStep === 1 ? 2 : 1;
@@ -303,8 +328,9 @@ export function queueOrStartPlayerAttack(
   playerLatX: number,
   steerInput: number,
   enemies: readonly CombatEnemy[],
+  lastLeanSide: 'left' | 'right' = 'right',
 ): { started: boolean; buffered: boolean; kind: AttackKind | null } {
-  const kind = resolveCombatActionKind(state, req, playerS, playerLatX, steerInput, enemies);
+  const kind = resolveCombatActionKind(state, req, playerS, playerLatX, steerInput, enemies, lastLeanSide);
   if (startPlayerAttack(state, kind)) {
     state.bufferedAction = null;
     state.bufferedActionTimer = 0;
@@ -334,10 +360,14 @@ export function stepPlayerCombat(
   playerS = 0,
   playerLatX = 0,
   steerInput = 0,
+  lastLeanSide: 'left' | 'right' = 'right',
 ): AttackKind | null {
   const dt = Number.isFinite(dtRaw) ? Math.max(0, Math.min(0.05, dtRaw)) : 0;
   if (state.lastCalloutTimer > 0) {
     state.lastCalloutTimer = Math.max(0, state.lastCalloutTimer - dt);
+  }
+  if (state.postStealSorryTimer > 0) {
+    state.postStealSorryTimer = Math.max(0, state.postStealSorryTimer - dt);
   }
   if (state.comboTimer > 0) {
     state.comboTimer = Math.max(0, state.comboTimer - dt);
@@ -385,7 +415,7 @@ export function stepPlayerCombat(
     (state.attackPhase === 'idle' || (state.attackPhase === 'recovery' && state.attackTimer <= 0.12))
   ) {
     const req = state.bufferedAction;
-    const kind = resolveCombatActionKind(state, req, playerS, playerLatX, steerInput, enemies);
+    const kind = resolveCombatActionKind(state, req, playerS, playerLatX, steerInput, enemies, lastLeanSide);
     if (startPlayerAttack(state, kind)) {
       state.bufferedAction = null;
       state.bufferedActionTimer = 0;
@@ -409,13 +439,15 @@ export function resolvePlayerHits(
   const wpn = getWeaponDef(state.weaponId);
   const kind = state.attackKind;
   const isSurge = kind === 'surge';
+  const isSteal = kind === 'steal_left' || kind === 'steal_right';
   const isKick = kind === 'kick_left' || kind === 'kick_right';
   const isHeavy = kind === 'heavy_left' || kind === 'heavy_right';
-  const isLeft = kind === 'light_left' || kind === 'heavy_left' || kind === 'kick_left';
+  const isLeft = kind === 'light_left' || kind === 'heavy_left' || kind === 'kick_left' || kind === 'steal_left';
 
-  const reach = isSurge ? 5.4 : isKick ? 2.65 : wpn.reachM + (isHeavy ? 0.45 : 0.15);
-  const longWindow = isSurge ? 5.4 : isKick ? 3.8 : 3.6;
+  const reach = isSurge ? 5.4 : isSteal ? Math.max(2.85, wpn.reachM + 0.35) : isKick ? 2.65 : wpn.reachM + (isHeavy ? 0.45 : 0.15);
+  const longWindow = isSurge ? 5.4 : isSteal ? 4.0 : isKick ? 3.8 : 3.6;
   const outcomes: HitOutcome[] = [];
+  let stoleThisSwing = false;
 
   for (const e of enemies) {
     if (e.knockedOut || e.hasBeenHitThisSwing) continue;
@@ -433,14 +465,12 @@ export function resolvePlayerHits(
     let stolenWeapon: WeaponId | null = null;
     let stealBounty = 0;
     let healAmount = 0;
-    // Signature Road Rash weapon steal: light swing or kick during rival heavy windup!
-    if (
-      !isSurge &&
-      !isHeavy &&
-      e.weaponId !== null &&
-      e.attackPhase === 'windup' &&
-      e.attackHeavy
-    ) {
+    let triggeredSorry = false;
+    let wasCounterSteal = false;
+    // Dedicated Shift+Space Steal triggers at most one post-steal I'M SORRRY!! shockwave per swing
+    if (isSteal && !stoleThisSwing && e.weaponId !== null) {
+      stoleThisSwing = true;
+      wasCounterSteal = e.attackPhase === 'windup' && e.attackHeavy;
       stolenWeapon = e.weaponId;
       e.weaponId = null;
       equipWeapon(state, stolenWeapon);
@@ -448,25 +478,47 @@ export function resolvePlayerHits(
       e.attackPhase = 'idle';
       e.attackTimer = 0;
       e.attackPhaseDuration = 0;
-      e.staggerTimer = 0.85;
-      stealBounty = awardBounty(state, 350, true);
+      e.staggerTimer = 0.95;
+      stealBounty = awardBounty(state, wasCounterSteal ? 500 : 350, true);
       healAmount += 22;
+      state.apologiesYelled += 1;
+      state.postStealSorryTimer = 0.55;
+      triggeredSorry = true;
+
+      // Post-steal Sorry shockwave shoves other nearby flanking riders cleanly (clamped non-lethal)
+      for (const other of enemies) {
+        if (other === e || other.knockedOut) continue;
+        if (Math.abs(other.s - playerS) <= 5.4 && Math.abs(other.lateralX - playerLatX) <= 5.4) {
+          const pushDir = other.lateralX < playerLatX ? -1 : 1;
+          other.lateralKnockVel += pushDir * 11.5;
+          other.staggerTimer = Math.max(other.staggerTimer, 0.45);
+          other.hitFlashTimer = 0.22;
+          other.hp = Math.max(1, other.hp - 12);
+          other.hasBeenHitThisSwing = true;
+        }
+      }
     }
 
-    const baseDmg = isSurge ? 18 : isKick ? 14 : wpn.damage * (isHeavy ? wpn.heavyMultiplier : 1.0);
-    const armorMult = e.armored && !wpn.armorBreak && !isHeavy && !isSurge ? 0.72 : 1.0;
+    const baseDmg = isSurge
+      ? 18
+      : isSteal
+        ? stolenWeapon ? 18 : 16
+        : isKick
+          ? 14
+          : wpn.damage * (isHeavy ? wpn.heavyMultiplier : 1.0);
+    const armorMult = e.armored && !wpn.armorBreak && !isHeavy && !isSurge && !isSteal ? 0.72 : 1.0;
     const dmg = Math.round(baseDmg * bike.meleePower * armorMult);
     e.hp = Math.max(0, e.hp - dmg);
     e.hitFlashTimer = 0.24;
-    e.staggerTimer = Math.max(e.staggerTimer, isHeavy ? 0.65 : 0.35);
+    e.staggerTimer = Math.max(e.staggerTimer, isHeavy ? 0.65 : isSteal ? 0.55 : 0.35);
 
     const knockDir = dx === 0 ? (isLeft ? -1 : 1) : Math.sign(dx);
-    const knockVel = knockDir * (isSurge ? 13.0 : isKick ? 13.8 : wpn.knockback * (isHeavy ? 1.35 : 0.92));
+    const knockVel = knockDir * (isSurge ? 13.0 : isKick || (isSteal && !stolenWeapon) ? 13.8 : wpn.knockback * (isHeavy ? 1.35 : 0.92));
     e.lateralKnockVel += knockVel;
 
-    // Consume weapon durability on landed non-kick weapon hit
+    // Consume weapon durability on landed regular weapon hit only (not steals, kicks, or surges)
     let brokeWeapon = false;
-    if (!isSurge && !isKick && !stolenWeapon) {
+    if (!isSurge && !isKick && !isSteal && !stolenWeapon) {
       state.durability = Math.max(0, state.durability - (isHeavy ? 2 : 1));
       if (state.durability === 0) {
         equipWeapon(state, 'cone');
@@ -476,7 +528,17 @@ export function resolvePlayerHits(
 
     let knockedOut = false;
     let bountyAwarded = stealBounty;
-    let callout = stolenWeapon ? `STOLE ${getWeaponDef(stolenWeapon).name.toUpperCase()}!` : isHeavy ? 'CRUSHED!' : isKick ? 'SHOVED!' : 'SMACK!';
+    let callout = stolenWeapon
+      ? wasCounterSteal
+        ? "COUNTER STEAL! I'M SORRRY!!"
+        : `STOLE ${getWeaponDef(stolenWeapon).name.toUpperCase()}! I'M SORRRY!!`
+      : isSteal
+        ? 'SHOVED!'
+        : isHeavy
+          ? 'CRUSHED!'
+          : isKick
+            ? 'SHOVED!'
+            : 'SMACK!';
 
     if (e.hp <= 0) {
       e.knockedOut = true;
@@ -499,6 +561,7 @@ export function resolvePlayerHits(
         callout = `KNOCKOUT! +$${bountyAwarded}`;
         healAmount += 32;
       }
+      if (triggeredSorry) callout = `${callout} SORRRY!!`;
       if (brokeWeapon) callout = `${callout} (BROKE!)`;
       state.hitstopSec = 0.08;
     } else {
@@ -510,7 +573,7 @@ export function resolvePlayerHits(
     }
 
     recomputeWantedStars(state, distanceM);
-    setCallout(state, callout, 1.45);
+    setCallout(state, callout, triggeredSorry ? 1.75 : 1.45);
     outcomes.push({
       enemyId: e.id,
       damage: dmg,
@@ -519,6 +582,7 @@ export function resolvePlayerHits(
       knockbackVel: knockVel,
       bountyAwarded,
       healAmount,
+      triggeredSorry,
       callout,
     });
   }

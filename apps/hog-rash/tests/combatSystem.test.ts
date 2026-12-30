@@ -56,26 +56,108 @@ describe('CombatSystem', () => {
     expect(state.bounty).toBeGreaterThanOrEqual(400);
   });
 
-  it('steals rival weapon when landing a light swing during rival heavy windup', () => {
+  it('auto_steal steals armed rival weapon, triggers post-steal Sorry shockwave, heals, and boosts bounty on counter-steal', () => {
     const state = createInitialCombatState('pit-viper');
     expect(state.weaponId).toBe('bat');
     const enemy = makeEnemy({
+      id: 'armed',
       weaponId: 'wrench',
-      attackPhase: 'windup',
-      attackHeavy: true,
-      attackTimer: 0.5,
+      attackPhase: 'idle',
       lateralX: 1.9,
+      hp: 100,
+      maxHp: 100,
+    });
+    const other = makeEnemy({
+      id: 'flanker',
+      weaponId: 'bat',
+      lateralX: -3.2,
+      hp: 10,
+      maxHp: 80,
     });
 
-    startPlayerAttack(state, 'light_right');
-    for (let i = 0; i < 5; i++) stepPlayerCombat(state, 0.03, [enemy]);
-    const hits = resolvePlayerHits(state, 50, 0, [enemy], 400);
+    const kind = resolveCombatActionKind(state, 'auto_steal', 50, 0, 0, [enemy, other], 'left');
+    expect(kind).toBe('steal_right');
+    startPlayerAttack(state, kind);
+    for (let i = 0; i < 5; i++) stepPlayerCombat(state, 0.03, [enemy, other]);
+    const hits = resolvePlayerHits(state, 50, 0, [enemy, other], 400);
 
     expect(hits).toHaveLength(1);
     expect(hits[0].stolenWeapon).toBe('wrench');
+    expect(hits[0].triggeredSorry).toBe(true);
+    expect(hits[0].healAmount).toBeGreaterThanOrEqual(22);
     expect(state.weaponId).toBe('wrench');
     expect(enemy.weaponId).toBeNull();
     expect(state.steals).toBe(1);
+    expect(state.apologiesYelled).toBe(1);
+    expect(state.postStealSorryTimer).toBeCloseTo(0.55, 2);
+    expect(state.lastCallout).toMatch(/SORRRY/i);
+    // Secondary flanking rider was shoved by Sorry shockwave and clamped non-lethal (>= 1 HP)
+    expect(other.lateralKnockVel).toBeLessThan(0);
+    expect(other.hp).toBe(1);
+
+    // Counter-steal during heavy windup pays higher bonus bounty than normal steal
+    const csState = createInitialCombatState('pit-viper');
+    const winding = makeEnemy({
+      id: 'cs',
+      weaponId: 'crowbar',
+      attackPhase: 'windup',
+      attackHeavy: true,
+      lateralX: 1.9,
+    });
+    startPlayerAttack(csState, 'steal_right');
+    for (let i = 0; i < 5; i++) stepPlayerCombat(csState, 0.03, [winding]);
+    const csHits = resolvePlayerHits(csState, 50, 0, [winding], 400);
+    expect(csHits[0].bountyAwarded).toBeGreaterThan(hits[0].bountyAwarded);
+    expect(csHits[0].callout).toMatch(/COUNTER STEAL/i);
+
+    // Regular light attack does NOT steal weapon automatically
+    const atkState = createInitialCombatState('pit-viper');
+    const atkEnemy = makeEnemy({
+      id: 'a',
+      weaponId: 'crowbar',
+      attackPhase: 'windup',
+      attackHeavy: true,
+      lateralX: 1.9,
+    });
+    startPlayerAttack(atkState, 'light_right');
+    for (let i = 0; i < 5; i++) stepPlayerCombat(atkState, 0.03, [atkEnemy]);
+    const atkHits = resolvePlayerHits(atkState, 50, 0, [atkEnemy], 400);
+    expect(atkHits[0].stolenWeapon).toBeNull();
+    expect(atkEnemy.weaponId).toBe('crowbar');
+  });
+
+  it('auto_steal shoves unarmed rivals cleanly without triggering Sorry or draining durability', () => {
+    const state = createInitialCombatState('the-pack');
+    const startDur = state.durability;
+    const unarmed = makeEnemy({ id: 'u', weaponId: null, lateralX: -1.9, hp: 100, maxHp: 100 });
+    startPlayerAttack(state, 'steal_left');
+    for (let i = 0; i < 5; i++) stepPlayerCombat(state, 0.03, [unarmed]);
+    const hits = resolvePlayerHits(state, 50, 0, [unarmed], 300);
+
+    expect(hits[0].stolenWeapon).toBeNull();
+    expect(hits[0].triggeredSorry).toBe(false);
+    expect(hits[0].knockbackVel).toBeCloseTo(-13.8, 1);
+    expect(hits[0].callout).toBe('SHOVED!');
+    expect(state.durability).toBe(startDur);
+    expect(state.apologiesYelled).toBe(0);
+  });
+
+  it('auto_steal only steals once per swing even when two armed rivals share the same flank', () => {
+    const state = createInitialCombatState('the-pack');
+    const r1 = makeEnemy({ id: 'r1', weaponId: 'wrench', lateralX: 1.8, hp: 100, maxHp: 100 });
+    const r2 = makeEnemy({ id: 'r2', weaponId: 'crowbar', lateralX: 2.3, hp: 100, maxHp: 100 });
+    startPlayerAttack(state, 'steal_right');
+    for (let i = 0; i < 5; i++) stepPlayerCombat(state, 0.03, [r1, r2]);
+    const hits = resolvePlayerHits(state, 50, 0, [r1, r2], 500);
+
+    expect(hits.filter((h) => h.triggeredSorry)).toHaveLength(1);
+    expect(state.steals).toBe(1);
+    expect(state.apologiesYelled).toBe(1);
+    expect(state.weaponId).toBe('wrench');
+    expect(r1.weaponId).toBeNull();
+    expect(r2.weaponId).toBe('crowbar');
+    expect(r2.lateralKnockVel).toBeGreaterThan(0);
+    expect(r2.hp).toBe(88);
   });
 
   it('falls back to cone when weapon durability reaches zero', () => {
@@ -115,13 +197,18 @@ describe('CombatSystem', () => {
     expect(hits[0].healAmount).toBeGreaterThanOrEqual(110);
   });
 
-  it('auto-targets stealable rival first, then nearest rival, then steer input', () => {
-    const leftNormal = makeEnemy({ id: 'l', lateralX: -1.7, attackPhase: 'idle' });
-    const rightSteal = makeEnemy({ id: 'r', lateralX: 2.6, attackPhase: 'windup', attackHeavy: true, weaponId: 'bat' });
-    expect(pickAutoTargetSide(50, 0, -1, [leftNormal, rightSteal])).toBe('right');
-    expect(pickAutoTargetSide(50, 0, 1, [leftNormal])).toBe('left');
-    expect(pickAutoTargetSide(50, 0, -0.5, [])).toBe('left');
-    expect(pickAutoTargetSide(50, 0, 0.5, [])).toBe('right');
+  it('auto-targets nearest in-reach rival, armed steal targets, steer input, and most recent lean side', () => {
+    const leftNormal = makeEnemy({ id: 'l', lateralX: -1.7, attackPhase: 'idle', weaponId: null });
+    const rightArmed = makeEnemy({ id: 'r', lateralX: 2.6, attackPhase: 'idle', weaponId: 'bat' });
+    // Regular attack picks nearest enemy (-1.7)
+    expect(pickAutoTargetSide(50, 0, 1, [leftNormal, rightArmed], 'right', 2.5, false)).toBe('left');
+    // Steal prefers armed enemy in reach (+2.6)
+    expect(pickAutoTargetSide(50, 0, -1, [leftNormal, rightArmed], 'left', 2.5, true)).toBe('right');
+    // No enemies nearby: uses steer input, then most recent lean fallback
+    expect(pickAutoTargetSide(50, 0, -0.5, [], 'right')).toBe('left');
+    expect(pickAutoTargetSide(50, 0, 0.5, [], 'left')).toBe('right');
+    expect(pickAutoTargetSide(50, 0, 0, [], 'left')).toBe('left');
+    expect(pickAutoTargetSide(50, 0, 0, [], 'right')).toBe('right');
   });
 
   it('chains a 3-hit light-light-heavy finisher combo and buffers follow-up clicks', () => {
@@ -170,10 +257,11 @@ describe('CombatSystem', () => {
       attackPhase: 'windup',
       attackHeavy: true,
     });
-    startPlayerAttack(state, 'light_right');
+    startPlayerAttack(state, 'steal_right');
     for (let i = 0; i < 6; i++) stepPlayerCombat(state, 0.03, [armored]);
     const stealHits = resolvePlayerHits(state, 50, 0, [armored], 600);
     expect(stealHits[0].stolenWeapon).toBe('chain');
+    expect(stealHits[0].triggeredSorry).toBe(true);
     expect(stealHits[0].healAmount).toBeGreaterThanOrEqual(22);
 
     // Heavy swing pierces patrol armor (full damage multiplier)
@@ -187,11 +275,11 @@ describe('CombatSystem', () => {
     expect(heavyHits[0].damage).toBe(45);
   });
 
-  it('never buffers surge, prioritizes in-reach rivals over out-of-reach steals, preserves WEAPON BROKE callout, and skips airborne non-surge hits', () => {
+  it('never buffers surge, prioritizes in-reach rivals, preserves WEAPON BROKE callout, and skips airborne non-surge hits', () => {
     const state = createInitialCombatState('pit-viper');
-    const farSteal = makeEnemy({ id: 'far', lateralX: -4.2, attackPhase: 'windup', attackHeavy: true, weaponId: 'chain' });
+    const farSteal = makeEnemy({ id: 'far', lateralX: -4.6, attackPhase: 'windup', attackHeavy: true, weaponId: 'chain' });
     const closeEnemy = makeEnemy({ id: 'near', lateralX: 2.0, attackPhase: 'idle' });
-    expect(pickAutoTargetSide(50, 0, 0, [farSteal, closeEnemy], 'right', 2.35)).toBe('right');
+    expect(pickAutoTargetSide(50, 0, 0, [farSteal, closeEnemy], 'right', 2.35, true)).toBe('right');
 
     // Surge never buffers when already mid-swing
     startPlayerAttack(state, 'light_right');

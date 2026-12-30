@@ -245,11 +245,11 @@ export class TrafficAndRivals {
   }
 
   getFlankIndicators(playerS: number, playerLatX: number, playerReachM = 2.5, playerAirborneY = 0): {
-    left: { active: boolean; inRange: boolean; stealable: boolean };
-    right: { active: boolean; inRange: boolean; stealable: boolean };
+    left: { active: boolean; inRange: boolean; stealable: boolean; armedInRange: boolean };
+    right: { active: boolean; inRange: boolean; stealable: boolean; armedInRange: boolean };
   } {
-    const left = { active: false, inRange: false, stealable: false };
-    const right = { active: false, inRange: false, stealable: false };
+    const left = { active: false, inRange: false, stealable: false, armedInRange: false };
+    const right = { active: false, inRange: false, stealable: false, armedInRange: false };
     const grounded = playerAirborneY < 1.25;
     for (const e of this.enemies) {
       if (e.data.knockedOut) continue;
@@ -257,10 +257,14 @@ export class TrafficAndRivals {
       if (ds > 8.5) continue;
       const dx = e.data.lateralX - playerLatX;
       const canHit = grounded && ds <= 3.6 && Math.abs(dx) <= playerReachM + 1.05;
+      const canSteal = grounded && ds <= 4.0 && Math.abs(dx) <= Math.max(2.85, playerReachM + 0.35) + 1.05;
       const slot = dx < 0 ? left : right;
       slot.active = true;
       if (canHit) slot.inRange = true;
-      if (grounded && e.data.attackPhase === 'windup' && e.data.attackHeavy && e.data.weaponId) slot.stealable = true;
+      if (canSteal && e.data.weaponId !== null) slot.armedInRange = true;
+      if (canSteal && e.data.attackPhase === 'windup' && e.data.attackHeavy && e.data.weaponId !== null) {
+        slot.stealable = true;
+      }
     }
     return { left, right };
   }
