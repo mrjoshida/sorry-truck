@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_sorry_truck import (
     OUT_DIR,
     ROOT,
+    TEX_DIR,
     add_box,
     add_cone,
     add_cyl,
@@ -45,6 +46,23 @@ from build_sorry_truck import (
     join_specific_objects,
     make_mat,
     normalize_uv_layer_name,
+)
+from common.uv_bake import (
+    _tileable_fbm,
+    add_hog_rash_anchors,
+    build_pbr_material,
+    export_optimized_glb,
+    height_to_normal_rgba,
+    make_brake_rotor,
+    make_curved_fender,
+    make_pbr_bone_mat,
+    make_pbr_chrome_mat,
+    make_pbr_leather_mat,
+    make_pbr_metal_mat,
+    make_pbr_paint_mat,
+    make_pbr_tire_mat,
+    make_ruby_taillight_mat,
+    render_turntable_sheet,
 )
 
 PREVIEW_DIR = Path(os.environ.get("PREVIEW_DIR", tempfile.gettempdir()))
@@ -192,20 +210,20 @@ def make_visor_image() -> bpy.types.Image:
     yy, xx = np.mgrid[:h, :w].astype(np.float32)
     v = yy / max(1.0, h - 1.0)
     arr = np.zeros((h, w, 4), dtype=np.uint8)
-    # Bright flame gold at brow transitioning to translucent deep ember so glowing eyes punch through
-    arr[..., 0] = np.clip(255 - 140 * (v ** 1.4), 0, 255).astype(np.uint8)
-    arr[..., 1] = np.clip(225 * (1.0 - v * 0.92), 0, 255).astype(np.uint8)
-    arr[..., 2] = np.clip(95 * (1.0 - v * 1.6), 0, 255).astype(np.uint8)
+    # Deep smoked amber-gold brow transitioning to translucent ember window so glowing eyes punch through
+    arr[..., 0] = np.clip(185 - 115 * (v ** 1.3), 0, 255).astype(np.uint8)
+    arr[..., 1] = np.clip(105 * (1.0 - v * 0.90), 0, 255).astype(np.uint8)
+    arr[..., 2] = np.clip(26 * (1.0 - v * 1.4), 0, 255).astype(np.uint8)
     # Slightly clearer band directly across eye line (v ~ 0.42..0.68) so GlowingEyePupil pops clearly
     eye_window = np.exp(-((v - 0.54) / 0.18) ** 2)
-    alpha_f = 0.62 - 0.24 * eye_window
-    arr[..., 3] = np.clip(alpha_f * 255.0, 75, 190).astype(np.uint8)
-    # Crisp subtle chrome specular streak across upper visor
-    spec = (v >= 0.16) & (v <= 0.24)
-    arr[spec, 0] = 255
-    arr[spec, 1] = 248
-    arr[spec, 2] = 228
-    arr[spec, 3] = 195
+    alpha_f = 0.68 - 0.30 * eye_window
+    arr[..., 3] = np.clip(alpha_f * 255.0, 88, 200).astype(np.uint8)
+    # Crisp subtle warm specular streak across upper visor
+    spec = (v >= 0.16) & (v <= 0.22)
+    arr[spec, 0] = 240
+    arr[spec, 1] = 195
+    arr[spec, 2] = 128
+    arr[spec, 3] = 185
     return np_to_packed_image("PackVisorTex", arr, alpha=True)
 
 
@@ -333,6 +351,27 @@ def add_curved_visor(
     return obj
 
 
+def make_flame_gradient_image() -> bpy.types.Image:
+    """Blackbody vertical fire gradient: white-gold root -> saturated orange -> deep crimson ember tips."""
+    w, h = 64, 256
+    yy, xx = np.mgrid[:h, :w].astype(np.float32)
+    # Top-down array: row 0 is v=1 (flame tip), row h-1 is v=0 (hot skull root)
+    v = 1.0 - yy / max(1.0, h - 1.0)
+    u = xx / max(1.0, w - 1.0)
+    edge_cool = np.clip(np.abs(u - 0.5) * 1.4, 0.0, 1.0) * 0.25
+    t = np.clip(v + edge_cool, 0.0, 1.0)
+    # Piecewise linear stops: 0.0 white-gold -> 0.28 orange -> 0.68 deep crimson -> 1.0 ember soot
+    r = np.interp(t, [0.0, 0.25, 0.65, 1.0], [1.0, 1.0, 0.78, 0.16])
+    g = np.interp(t, [0.0, 0.22, 0.55, 0.85, 1.0], [0.84, 0.36, 0.04, 0.005, 0.0])
+    b = np.interp(t, [0.0, 0.14, 0.40, 1.0], [0.22, 0.02, 0.0, 0.0])
+    arr = np.empty((h, w, 4), dtype=np.uint8)
+    arr[..., 0] = np.clip(r * 255.0, 0, 255).astype(np.uint8)
+    arr[..., 1] = np.clip(g * 255.0, 0, 255).astype(np.uint8)
+    arr[..., 2] = np.clip(b * 255.0, 0, 255).astype(np.uint8)
+    arr[..., 3] = 255
+    return np_to_packed_image("PackFlameGradTex", arr)
+
+
 def add_flame_tongue(
     name: str,
     base_loc: tuple[float, float, float],
@@ -343,37 +382,47 @@ def add_flame_tongue(
     mat: bpy.types.Material,
     parent: bpy.types.Object,
 ) -> bpy.types.Object:
-    """Organic swept flame cone curling backward (-Y) off the skull crown."""
+    """Sculpted curved S-twist flame wisp with vertical blackbody UVs (v=0 root -> v=1 tip)."""
     bm = bmesh.new()
-    rings = 6
-    segs = 8
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+    rings = 12
+    segs = 10
     ring_verts = []
     for r in range(rings):
         t = r / (rings - 1)
-        rad = radius * ((1.0 - t) ** 0.78)
-        cx = bend_x * (t ** 1.45) + math.sin(t * 4.5) * radius * 0.14
-        cy = -sweep_back * (t ** 1.35)
-        cz = height * t
+        rad = radius * ((1.0 - t) ** 1.08) * (1.0 + 0.22 * math.sin(t * math.pi))
+        s_wave = math.sin(t * math.pi * 1.8) * radius * 0.34
+        cx = bend_x * (t ** 1.45) + s_wave
+        cy = -sweep_back * (t ** 1.25) - 0.08 * math.sin(t * math.pi * 2.1) * radius
+        cz = height * (t ** 0.96)
+        twist = t * 1.4 * (1.0 if bend_x >= 0.0 else -1.0)
         if r == rings - 1:
-            ring_verts.append([bm.verts.new((cx, cy, cz))])
+            ring_verts.append([(bm.verts.new((cx, cy, cz)), 0.5, 1.0)])
         else:
             row = []
             for s in range(segs):
-                a = (s / segs) * math.tau
-                row.append(bm.verts.new((cx + math.cos(a) * rad, cy + math.sin(a) * rad * 0.86, cz)))
+                u = s / segs
+                a = u * math.tau + twist
+                lx = math.cos(a) * rad * 0.58
+                ly = math.sin(a) * rad * 1.22
+                row.append((bm.verts.new((cx + lx, cy + ly, cz)), abs(u - 0.5) * 2.0, t))
             ring_verts.append(row)
     for r in range(rings - 2):
         r0, r1 = ring_verts[r], ring_verts[r + 1]
         for s in range(segs):
             sn = (s + 1) % segs
-            f = bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+            f = bm.faces.new((r0[s][0], r0[sn][0], r1[sn][0], r1[s][0]))
             f.smooth = True
-    tip = ring_verts[-1][0]
+            for loop, (_v, lu, lv) in zip(f.loops, (r0[s], r0[sn], r1[sn], r1[s])):
+                loop[uv_layer].uv = (lu, lv)
+    tip_v, tip_u, tip_t = ring_verts[-1][0]
     pen = ring_verts[-2]
     for s in range(segs):
         sn = (s + 1) % segs
-        f = bm.faces.new((pen[s], pen[sn], tip))
+        f = bm.faces.new((pen[s][0], pen[sn][0], tip_v))
         f.smooth = True
+        for loop, (_v, lu, lv) in zip(f.loops, (pen[s], pen[sn], (tip_v, tip_u, tip_t))):
+            loop[uv_layer].uv = (lu, lv)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name + "Mesh")
     bm.to_mesh(mesh)
@@ -382,9 +431,53 @@ def add_flame_tongue(
     bpy.context.collection.objects.link(obj)
     obj.location = base_loc
     obj.data.materials.append(mat)
-    normalize_uv_layer_name(obj)
     obj.parent = parent
     return obj
+
+
+def _make_pbr_from_bpy_image(
+    name: str,
+    image: bpy.types.Image,
+    metallic: float,
+    rough_range: tuple[float, float],
+    normal_strength: float = 0.85,
+    emission_strength: float = 0.0,
+    clearcoat: float = 0.0,
+    seed: int = 19,
+) -> bpy.types.Material:
+    w, h = image.size[0], image.size[1]
+    px = np.empty(w * h * 4, dtype=np.float32)
+    image.pixels.foreach_get(px)
+    base_rgba = np.flipud(px.reshape((h, w, 4))).copy()
+    res = min(512, max(256, max(w, h)))
+    fbm = _tileable_fbm(res, seed, (4, 8, 16, 32))
+    r0, r1 = rough_range
+    rough = r0 + fbm * (r1 - r0)
+    metal = np.full((res, res), metallic, dtype=np.float32)
+    ao = 0.88 + fbm * 0.12
+    norm = height_to_normal_rgba(0.5 + fbm * 0.14, strength=2.0)
+    mat = build_pbr_material(
+        name,
+        base_rgba,
+        ao,
+        rough,
+        metal,
+        normal_rgba=norm,
+        normal_strength=normal_strength,
+        clearcoat=clearcoat,
+        clearcoat_rough=0.08,
+    )
+    if emission_strength > 0.0:
+        nt = mat.node_tree
+        bsdf = nt.nodes.get("Principled BSDF")
+        tex_base = next(
+            (n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and n.image.name.endswith("_BaseColor")),
+            None,
+        )
+        if tex_base is not None:
+            nt.links.new(tex_base.outputs["Color"], bsdf.inputs["Emission Color"])
+            bsdf.inputs["Emission Strength"].default_value = emission_strength
+    return mat
 
 
 def build_the_pack_chopper() -> None:
@@ -396,61 +489,49 @@ def build_the_pack_chopper() -> None:
     visor_img = make_visor_image()
     plate_img = make_plate_image()
 
-    # Minimal PBR material set for tight draw-call batching (target <= 26 intact visible meshes)
-    mat_chrome = make_mat("PackChrome", (0.93, 0.96, 1.0, 1.0), metallic=0.98, roughness=0.09)
-    mat_iron = make_mat("PackDarkIron", (0.09, 0.08, 0.11, 1.0), metallic=0.66, roughness=0.42)
-    mat_bone = make_mat("PackBoneIvory", (0.91, 0.87, 0.76, 1.0), metallic=0.04, roughness=0.58)
+    # Upgraded high-craft UV/PBR material set (tightly batched <= 34 intact visible meshes)
+    mat_chrome = make_pbr_chrome_mat("PackChrome", tint_rgb=(0.94, 0.96, 1.0), brush_amp=0.05, heat_blue=False, res=512, seed=401)
+    mat_exhaust = make_pbr_chrome_mat("PackHeatExhaust", tint_rgb=(0.92, 0.93, 0.97), brush_amp=0.08, heat_blue=True, res=512, seed=403)
+    mat_iron = make_pbr_metal_mat("PackDarkIron", base_rgb=(0.10, 0.095, 0.12), metallic=0.78, scratch_amp=0.18, rust=0.08, res=512, seed=409)
+    mat_bone = make_pbr_bone_mat("PackBoneIvory", base_albedo_path=TEX_DIR / "skull_bone_albedo.png", res=512, seed=419)
+    # Clean un-patterned ivory for thin ribs, vertebrae, arms, and hands (no stretched skull PNG!)
+    mat_bone_limb = make_pbr_bone_mat("PackBoneLimb", base_albedo_path=None, tint_rgb=(0.86, 0.80, 0.67), res=512, seed=423)
+    mat_saddle = make_pbr_leather_mat("PackLeatherSaddle", base_rgb=(0.13, 0.085, 0.06), stitch=True, res=512, seed=421)
     mat_cavity = make_mat("PackSocketDark", (0.015, 0.012, 0.016, 1.0), metallic=0.0, roughness=0.95)
-    mat_tank = make_img_mat("PackFlameTank", tank_img, metallic=0.60, roughness=0.22, emission_strength=0.18)
-    mat_vest = make_img_mat("PackLeatherVest", vest_img, metallic=0.08, roughness=0.76, emission_strength=0.08)
-    mat_plate = make_img_mat("PackLicensePlate", plate_img, metallic=0.18, roughness=0.34, emission_strength=0.75)
+    mat_tank = _make_pbr_from_bpy_image("PackFlameTank", tank_img, metallic=0.64, rough_range=(0.14, 0.28), normal_strength=0.75, emission_strength=0.14, clearcoat=0.82, seed=431)
+    mat_fender_black = make_pbr_paint_mat("PackFenderBlack", base_rgb=(0.032, 0.028, 0.038), flake_amp=0.04, roughness_range=(0.14, 0.26), metallic=0.72, panel_lines=False, wear=0.08, res=512, seed=435)
+    mat_vest = _make_pbr_from_bpy_image("PackLeatherVest", vest_img, metallic=0.04, rough_range=(0.64, 0.84), normal_strength=0.95, emission_strength=0.04, clearcoat=0.0, seed=433)
+    mat_plate = make_img_mat("PackLicensePlate", plate_img, metallic=0.18, roughness=0.34, emission_strength=0.35)
     mat_visor = make_img_mat(
         "SunglassesLens",
         visor_img,
-        metallic=0.68,
-        roughness=0.12,
-        emission_strength=0.42,
-        blend_alpha=0.56,
+        metallic=0.74,
+        roughness=0.08,
+        emission_strength=0.18,
+        blend_alpha=0.52,
         use_img_alpha=True,
     )
     mat_eye = make_mat(
         "GlowingEyePupil",
-        (1.0, 0.76, 0.18, 1.0),
+        (1.0, 0.62, 0.06, 1.0),
         roughness=0.10,
-        emission=(1.0, 0.42, 0.02, 1.0),
-        emission_strength=4.6,
+        emission=(1.0, 0.34, 0.01, 1.0),
+        emission_strength=3.6,
     )
-    mat_flame_core = make_mat(
-        "PackFlameCore",
-        (1.0, 0.94, 0.48, 1.0),
-        roughness=0.22,
-        emission=(1.0, 0.68, 0.05, 1.0),
-        emission_strength=3.4,
-    )
-    mat_flame_outer = make_mat(
-        "PackFlameOuter",
-        (1.0, 0.30, 0.02, 1.0),
-        roughness=0.34,
-        emission=(1.0, 0.22, 0.0, 1.0),
-        emission_strength=2.4,
-    )
+    flame_grad_img = make_flame_gradient_image()
+    mat_flame_core = make_img_mat("PackFlameCore", flame_grad_img, metallic=0.0, roughness=0.25, emission_strength=2.1)
+    mat_flame_outer = make_img_mat("PackFlameOuter", flame_grad_img, metallic=0.0, roughness=0.35, emission_strength=1.45)
     mat_head = make_mat(
         "Headlight",
-        (1.0, 0.96, 0.84, 1.0),
-        roughness=0.10,
-        emission=(1.0, 0.90, 0.62, 1.0),
-        emission_strength=4.8,
-    )
-    mat_head_broken = make_mat("PackHeadlightBroken", (0.08, 0.07, 0.09, 1.0), metallic=0.65, roughness=0.35)
-    mat_tail = make_mat(
-        "PackTailLight",
-        (1.0, 0.10, 0.08, 1.0),
-        roughness=0.16,
-        emission=(1.0, 0.06, 0.04, 1.0),
+        (1.0, 0.94, 0.78, 1.0),
+        roughness=0.08,
+        emission=(1.0, 0.86, 0.54, 1.0),
         emission_strength=3.8,
     )
-    mat_tire = make_mat("PackTire", (0.05, 0.05, 0.06, 1.0), metallic=0.05, roughness=0.88)
-    mat_rim = make_mat("PackRim", (0.90, 0.93, 0.98, 1.0), metallic=0.96, roughness=0.14)
+    mat_head_broken = make_mat("PackHeadlightBroken", (0.08, 0.07, 0.09, 1.0), metallic=0.65, roughness=0.35)
+    mat_tail = make_ruby_taillight_mat("PackTailLight")
+    mat_tire = make_pbr_tire_mat("PackTire", tread_style="slick", res=512, seed=443)
+    mat_rim = make_pbr_chrome_mat("PackRim", tint_rgb=(0.90, 0.93, 0.98), brush_amp=0.06, res=512, seed=449)
     mat_scorch = make_mat("PackDamageScorch", (0.07, 0.04, 0.03, 1.0), metallic=0.12, roughness=0.90, emission=(1.0, 0.20, 0.0, 1.0), emission_strength=0.45)
     mat_crack = make_mat("PackLensCrack", (1.0, 0.88, 0.42, 1.0), roughness=0.15, emission=(1.0, 0.36, 0.0, 1.0), emission_strength=2.8)
 
@@ -468,8 +549,8 @@ def build_the_pack_chopper() -> None:
     add_tube_between("FrameBackbone", (0.0, -0.78, 1.12), (0.0, 1.32, 1.78), 0.088, mat_iron, root, verts=12)
     add_tube_between("SteeringNeck", (0.0, 1.44, 1.56), (0.0, 1.14, 2.02), 0.14, mat_chrome, root, verts=14)
 
-    # Sculpted teardrop flame fuel tank with clean side-projected flame UVs (front -> back)
-    tank = add_sphere("FlameTankBody", (0.0, 0.44, 1.58), (0.43, 0.88, 0.37), mat_tank, root, rot=(-0.22, 0.0, 0.0), segs=24, rings=16)
+    # Sculpted high-segment teardrop flame fuel tank with clean side-projected flame UVs (front -> back)
+    tank = add_sphere("FlameTankBody", (0.0, 0.44, 1.58), (0.43, 0.88, 0.37), mat_tank, root, rot=(-0.22, 0.0, 0.0), segs=36, rings=24)
     for v in tank.data.vertices:
         if v.co.y < 0.0:
             t = min(1.0, abs(v.co.y) / 0.88)
@@ -510,94 +591,139 @@ def build_the_pack_chopper() -> None:
     add_cyl("AirCleaner", (0.43, 0.18, 1.16), 0.22, 0.18, mat_chrome, root, rot=(0.0, math.pi / 2, 0.0), verts=16)
     add_cyl("AirCleanerCap", (0.53, 0.18, 1.16), 0.14, 0.04, mat_iron, root, rot=(0.0, math.pi / 2, 0.0), verts=14)
 
-    # Twin upswept chrome shotgun exhaust pipes with exact endpoint-connected rims & StackTipL/R
+    # Twin upswept chrome shotgun exhaust pipes with port flanges, clamps, dark inner baffles & StackTipL/R
     for side, sgn in (("L", -1.0), ("R", 1.0)):
-        p_hdr = (sgn * 0.34, 0.30, 1.08)
+        p_hdr = (sgn * 0.26, 0.34, 1.14)
         p_mid0 = (sgn * 0.56, -0.02, 0.66)
         p_mid1 = (sgn * 0.58, -1.68, 0.66)
         p_tip = (sgn * 0.64, -2.52, 1.24)
-        add_tube_between(f"PipeHeader_{side}", p_hdr, p_mid0, 0.070, mat_chrome, root, verts=12)
-        add_tube_between(f"PipeMid_{side}", p_mid0, p_mid1, 0.078, mat_chrome, root, verts=12)
-        add_tube_between(f"PipeUpsweep_{side}", p_mid1, p_tip, 0.078, mat_chrome, root, verts=12, radius_end=0.095)
+        add_torus(f"PipeFlange_{side}", p_hdr, 0.082, 0.022, mat_chrome, root, rot=(0.45, sgn * 0.35, 0.0), maj_segs=14, min_segs=6)
+        add_tube_between(f"PipeHeader_{side}", p_hdr, p_mid0, 0.070, mat_exhaust, root, verts=16)
+        add_tube_between(f"PipeMid_{side}", p_mid0, p_mid1, 0.078, mat_exhaust, root, verts=16)
+        add_tube_between(f"PipeUpsweep_{side}", p_mid1, p_tip, 0.078, mat_exhaust, root, verts=16, radius_end=0.098)
+        for ci, cp in enumerate(((sgn * 0.57, -0.58, 0.66), (sgn * 0.58, -1.28, 0.66))):
+            add_torus(f"PipeClamp_{side}_{ci}", cp, 0.088, 0.015, mat_chrome, root, rot=(math.pi / 2, 0.0, 0.0), maj_segs=14, min_segs=6)
         up_dir = (mathutils.Vector(p_tip) - mathutils.Vector(p_mid1)).normalized()
         rim_rot = up_dir.to_track_quat("Z", "Y").to_euler()
-        add_torus(f"PipeRim_{side}", p_tip, 0.088, 0.018, mat_chrome, root, rot=rim_rot, maj_segs=14, min_segs=6)
+        add_torus(f"PipeRim_{side}", p_tip, 0.090, 0.018, mat_chrome, root, rot=rim_rot, maj_segs=18, min_segs=8)
+        add_cyl(f"PipeBaffle_{side}", tuple(mathutils.Vector(p_tip) - up_dir * 0.045), 0.076, 0.08, mat_cavity, root, rot=rim_rot, verts=14)
         add_empty(f"StackTip{side}", p_tip, root)
 
-    # Rear swingarm, curved bobbed rear fender, low saddle, peaked sissy bar, tail light & plate
-    add_box("RearSwingarm", (0.0, -1.32, 0.64), (0.96, 1.26, 0.16), mat_iron, root, bevel=0.03)
-    bm_f = bmesh.new()
-    segs_f = 18
-    r_f = 0.74
-    hw_f = 0.45
-    for i in range(segs_f + 1):
-        ang = math.radians(-10.0 + (i / segs_f) * 124.0)
-        fy = -1.65 - math.sin(ang) * r_f
-        fz = 0.64 + math.cos(ang) * r_f
-        bm_f.verts.new((-hw_f, fy, fz))
-        bm_f.verts.new((hw_f, fy, fz))
-    bm_f.verts.ensure_lookup_table()
-    for i in range(segs_f):
-        v0, v1, v2, v3 = bm_f.verts[i * 2], bm_f.verts[i * 2 + 1], bm_f.verts[(i + 1) * 2 + 1], bm_f.verts[(i + 1) * 2]
-        f = bm_f.faces.new((v0, v1, v2, v3))
-        f.smooth = True
-    f_mesh = bpy.data.meshes.new("RearFenderMesh")
-    bm_f.to_mesh(f_mesh)
-    bm_f.free()
-    fender = bpy.data.objects.new("RearFender", f_mesh)
-    bpy.context.collection.objects.link(fender)
-    fender.data.materials.append(mat_tank)
-    mod_f = fender.modifiers.new("Solidify", "SOLIDIFY")
-    mod_f.thickness = 0.055
-    bpy.context.view_layer.objects.active = fender
-    bpy.ops.object.modifier_apply(modifier=mod_f.name)
-    ensure_box_uvs(fender)
-    fender.parent = root
+    # Rear swingarm, contoured rolled-edge bobbed rear fender above axle, low saddle, tapered sissy bar, ruby taillight & bolted plate
+    for sgn in (-1.0, 1.0):
+        add_tube_between(f"RearSwingLeg_{sgn}", (sgn * 0.34, -0.68, 0.64), (sgn * 0.50, -1.65, 0.64), 0.068, mat_iron, root, verts=12)
+        add_box(f"FenderStrut_{sgn}", (sgn * 0.44, -1.62, 1.08), (0.045, 0.72, 0.065), mat_chrome, root, rot=(0.24, 0.0, 0.0), bevel=0.012)
+    make_curved_fender("RearFender", (0.0, -1.65, 0.64), 0.685, 0.80, -68.0, 48.0, 0.048, mat_fender_black, root, segs=24)
 
-    add_box("ChopperSaddle", (0.0, -0.68, 1.18), (0.68, 0.96, 0.22), mat_iron, root, rot=(0.14, 0.0, 0.0), bevel=0.07, bevel_segs=2)
-    # Seamless peaked sissy bar uprights connected cleanly to rear swingarm & peak arch
-    sissy_l_bot = (-0.31, -1.86, 1.02)
-    sissy_r_bot = (0.31, -1.86, 1.02)
-    sissy_l_top = (-0.31, -2.14, 2.72)
-    sissy_r_top = (0.31, -2.14, 2.72)
-    sissy_peak = (0.0, -2.20, 3.04)
-    add_tube_between("SissyBarL", sissy_l_bot, sissy_l_top, 0.048, mat_chrome, root, verts=10)
-    add_tube_between("SissyBarR", sissy_r_bot, sissy_r_top, 0.048, mat_chrome, root, verts=10)
-    add_tube_between("SissyArchL", sissy_l_top, sissy_peak, 0.048, mat_chrome, root, verts=10)
-    add_tube_between("SissyArchR", sissy_r_top, sissy_peak, 0.048, mat_chrome, root, verts=10)
-    add_box("SissyCrossbar", (0.0, -1.96, 1.62), (0.66, 0.055, 0.07), mat_chrome, root, bevel=0.01)
-    add_box("TailLightHousing", (0.0, -2.38, 1.24), (0.38, 0.14, 0.18), mat_tail, root, bevel=0.025)
-    # Opaque steel backing plate directly behind RearLicensePlate so it never shows reversed from the front!
+    # Rear brake caliper & left-side drive sprocket/chain connected to engine block
+    add_box("RearBrakeCaliper", (0.43, -1.42, 0.88), (0.085, 0.14, 0.15), mat_iron, root, bevel=0.018, box_uv=True)
+    add_tube_between("DriveChainTop", (-0.43, -0.10, 0.86), (-0.43, -1.65, 0.84), 0.022, mat_iron, root, verts=8)
+    add_tube_between("DriveChainBot", (-0.43, -0.10, 0.60), (-0.43, -1.65, 0.44), 0.022, mat_iron, root, verts=8)
+
+    add_box("ChopperSaddle", (0.0, -0.68, 1.18), (0.66, 0.92, 0.20), mat_saddle, root, rot=(0.14, 0.0, 0.0), bevel=0.075, bevel_segs=3, box_uv=True)
+    # Tapered spear-tipped sissy bar with fender gussets
+    sissy_l_bot = (-0.33, -1.86, 1.04)
+    sissy_r_bot = (0.33, -1.86, 1.04)
+    sissy_l_top = (-0.28, -2.14, 2.74)
+    sissy_r_top = (0.28, -2.14, 2.74)
+    sissy_peak = (0.0, -2.20, 3.08)
+    add_tube_between("SissyBarL", sissy_l_bot, sissy_l_top, 0.050, mat_chrome, root, verts=10, radius_end=0.036)
+    add_tube_between("SissyBarR", sissy_r_bot, sissy_r_top, 0.050, mat_chrome, root, verts=10, radius_end=0.036)
+    add_tube_between("SissyArchL", sissy_l_top, sissy_peak, 0.036, mat_chrome, root, verts=10, radius_end=0.018)
+    add_tube_between("SissyArchR", sissy_r_top, sissy_peak, 0.036, mat_chrome, root, verts=10, radius_end=0.018)
+    add_box("SissyCrossbar", (0.0, -1.96, 1.62), (0.64, 0.055, 0.07), mat_chrome, root, bevel=0.01)
+    # Beveled chrome taillight housing + deep ruby lens mounted cleanly onto curved fender tail
+    add_box("TailLightBezel", (0.0, -2.31, 1.12), (0.36, 0.14, 0.17), mat_chrome, root, rot=(0.42, 0.0, 0.0), bevel=0.025)
+    add_box("TailLightHousing", (0.0, -2.36, 1.10), (0.29, 0.10, 0.12), mat_tail, root, rot=(0.42, 0.0, 0.0), bevel=0.02)
+    # Opaque bolted steel backing plate directly behind RearLicensePlate
     add_box("RearPlateBacking", (0.0, -1.98, 1.62), (0.69, 0.036, 0.37), mat_iron, root, rot=(0.16, 0.0, 0.0), bevel=0.01)
+    for bx in (-0.26, 0.26):
+        add_cyl(f"PlateBolt_{bx}", (bx, -2.018, 1.73), 0.018, 0.025, mat_chrome, root, rot=(math.pi / 2 + 0.16, 0.0, 0.0), verts=8)
     add_textured_plane("RearLicensePlate", (0.0, -2.012, 1.62), 0.65, 0.33, mat_plate, root, rot=(math.pi / 2 + 0.16, 0.0, 0.0))
 
     # =========================================================================
-    # 2. SKELETON RIDER: KUTTE VEST, RIBS, CONNECTED LIMBS & SCULPTED SKULL
+    # 2. SKELETON RIDER: CONTOURED KUTTE VEST, 3D RIBS, VERTEBRAE, CLEAN BONE LIMBS & SCULPTED SKULL
     # =========================================================================
-    add_box("KutteTorso", (0.0, -0.56, 1.88), (0.86, 0.46, 0.98), mat_iron, root, rot=(0.16, 0.0, 0.0), bevel=0.09, bevel_segs=2)
-    add_textured_plane("KutteBackPatch", (0.0, -0.80, 1.92), 0.78, 0.84, mat_vest, root, rot=(math.pi / 2 + 0.16, 0.0, 0.0))
-    for ri in range(3):
-        add_box(f"ChestRib_{ri}", (0.0, -0.31 + ri * 0.025, 1.66 + ri * 0.18), (0.54, 0.12, 0.075), mat_bone, root, rot=(0.16, 0.0, 0.0), bevel=0.02)
-    add_tube_between("SpineNeck", (0.0, -0.46, 2.28), (0.0, -0.40, 2.58), 0.105, mat_bone, root, verts=10)
+    # Sculpted tapered torso vest (narrow waist -> broad rounded shoulders -> open collar)
+    bm_v = bmesh.new()
+    v_levels = [
+        (1.36, 0.30, 0.17, -0.62),
+        (1.62, 0.34, 0.20, -0.59),
+        (1.94, 0.42, 0.23, -0.55),
+        (2.22, 0.47, 0.21, -0.52),
+        (2.36, 0.32, 0.16, -0.50),
+    ]
+    v_rings = []
+    v_segs = 18
+    for lz, rx, ry, cy in v_levels:
+        row = []
+        for s in range(v_segs):
+            a = (s / v_segs) * math.tau
+            x = math.sin(a) * rx
+            y = cy + math.cos(a) * ry
+            # Flatten front V-opening gently so 3D ribs recess cleanly inside lapels
+            if math.cos(a) > 0.35 and lz > 1.55:
+                y -= 0.035 * (math.cos(a) - 0.35)
+            row.append(bm_v.verts.new((x, y, lz)))
+        v_rings.append(row)
+    for r in range(len(v_rings) - 1):
+        r0, r1 = v_rings[r], v_rings[r + 1]
+        for s in range(v_segs):
+            sn = (s + 1) % v_segs
+            f = bm_v.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+            f.smooth = True
+    bm_v.faces.new(list(reversed(v_rings[0]))).smooth = True
+    bm_v.faces.new(v_rings[-1]).smooth = True
+    bmesh.ops.recalc_face_normals(bm_v, faces=bm_v.faces)
+    me_v = bpy.data.meshes.new("KutteTorsoMesh")
+    bm_v.to_mesh(me_v)
+    bm_v.free()
+    vest_obj = bpy.data.objects.new("KutteTorso", me_v)
+    bpy.context.collection.objects.link(vest_obj)
+    vest_obj.data.materials.append(mat_saddle)
+    ensure_box_uvs(vest_obj)
+    vest_obj.parent = root
+    add_torus("KutteCollar", (0.0, -0.50, 2.34), 0.19, 0.038, mat_saddle, root, rot=(0.14, 0.0, 0.0), maj_segs=18, min_segs=8)
+    add_textured_plane("KutteBackPatch", (0.0, -0.822, 1.94), 0.64, 0.68, mat_vest, root, rot=(math.pi / 2 + 0.06, 0.0, 0.0))
+    # 3D curved bone ribcage arcs inside vest opening + sternum
+    for ri in range(4):
+        rz = 1.62 + ri * 0.145
+        rw = 0.20 + ri * 0.022
+        add_torus(f"ChestRib_{ri}", (0.0, -0.45 + ri * 0.015, rz), rw, 0.028, mat_bone_limb, root, rot=(0.12, 0.0, 0.0), maj_segs=18, min_segs=6)
+    add_tube_between("Sternum", (0.0, -0.31, 1.62), (0.0, -0.30, 2.12), 0.032, mat_bone_limb, root, verts=8)
+    # Articulated cervical spine vertebrae bridging torso collar into skull base
+    for vi in range(5):
+        vt = vi / 4.0
+        vz = 2.30 + vt * 0.30
+        vy = -0.48 + vt * 0.08
+        add_cyl(f"NeckVertebra_{vi}", (0.0, vy, vz), 0.082 - vt * 0.01, 0.042, mat_bone_limb, root, rot=(0.14, 0.0, 0.0), verts=12)
 
     for side, sgn in (("L", -1.0), ("R", 1.0)):
-        shoulder = (sgn * 0.46, -0.48, 2.24)
+        shoulder = (sgn * 0.45, -0.48, 2.22)
         elbow = (sgn * 0.68, 0.16, 2.18)
         grip = (sgn * 0.88, 0.98, 2.38)
-        add_sphere(f"ShoulderBall_{side}", shoulder, (0.14, 0.13, 0.13), mat_iron, root, segs=12, rings=8)
-        add_tube_between(f"UpperArm_{side}", shoulder, elbow, 0.078, mat_bone, root, verts=10, radius_end=0.068)
-        add_sphere(f"ElbowBall_{side}", elbow, (0.082, 0.082, 0.082), mat_bone, root, segs=10, rings=8)
-        add_tube_between(f"ForeArm_{side}", elbow, grip, 0.068, mat_bone, root, verts=10, radius_end=0.058)
-        add_sphere(f"BonyFist_{side}", grip, (0.115, 0.12, 0.105), mat_bone, root, segs=12, rings=8)
+        add_sphere(f"ShoulderBall_{side}", shoulder, (0.145, 0.135, 0.135), mat_saddle, root, segs=14, rings=10)
+        add_tube_between(f"UpperArm_{side}", shoulder, elbow, 0.072, mat_bone_limb, root, verts=12, radius_end=0.060)
+        add_sphere(f"ElbowBall_{side}", elbow, (0.078, 0.078, 0.078), mat_bone_limb, root, segs=12, rings=8)
+        # Paired radius/ulna forearm bone silhouette + wrist cuff + sculpted grasping bony hand
+        add_tube_between(f"ForeArmA_{side}", (elbow[0] - sgn * 0.02, elbow[1], elbow[2] + 0.015), (grip[0], grip[1] - 0.04, grip[2] + 0.015), 0.034, mat_bone_limb, root, verts=10, radius_end=0.028)
+        add_tube_between(f"ForeArmB_{side}", (elbow[0] + sgn * 0.02, elbow[1], elbow[2] - 0.015), (grip[0], grip[1] - 0.04, grip[2] - 0.015), 0.034, mat_bone_limb, root, verts=10, radius_end=0.028)
+        add_torus(f"WristCuff_{side}", (grip[0] - sgn * 0.02, grip[1] - 0.06, grip[2]), 0.056, 0.018, mat_saddle, root, rot=(math.pi / 2, 0.0, 0.0), maj_segs=12, min_segs=6)
+        add_box(f"BonyPalm_{side}", (grip[0], grip[1], grip[2] + 0.02), (0.16, 0.11, 0.095), mat_bone_limb, root, rot=(0.18, 0.0, 0.0), bevel=0.025)
+        for fi, fx_off in enumerate((-0.055, -0.018, 0.018, 0.055)):
+            add_torus(f"FingerWrap_{side}_{fi}", (grip[0] + fx_off, grip[1], grip[2]), 0.064, 0.014, mat_bone_limb, root, rot=(0.0, math.pi / 2, 0.0), maj_segs=10, min_segs=6)
 
-        hip = (sgn * 0.36, -0.58, 1.32)
-        knee = (sgn * 0.56, 0.22, 1.12)
-        ankle = (sgn * 0.58, 0.72, 0.64)
-        add_tube_between(f"Thigh_{side}", hip, knee, 0.105, mat_iron, root, verts=10, radius_end=0.092)
-        add_sphere(f"KneeCap_{side}", knee, (0.096, 0.096, 0.096), mat_iron, root, segs=10, rings=8)
-        add_tube_between(f"Shin_{side}", knee, ankle, 0.088, mat_iron, root, verts=10, radius_end=0.078)
-        add_box(f"BikerBoot_{side}", (sgn * 0.58, 0.82, 0.58), (0.22, 0.44, 0.20), mat_iron, root, bevel=0.04)
-        add_tube_between(f"HighwayPeg_{side}", (sgn * 0.28, 0.72, 0.50), (sgn * 0.72, 0.72, 0.50), 0.042, mat_chrome, root, verts=10)
+        hip = (sgn * 0.30, -0.60, 1.32)
+        knee = (sgn * 0.54, 0.22, 1.12)
+        ankle = (sgn * 0.56, 0.72, 0.62)
+        add_tube_between(f"Thigh_{side}", hip, knee, 0.112, mat_iron, root, verts=12, radius_end=0.094)
+        add_sphere(f"KneeCap_{side}", knee, (0.098, 0.098, 0.098), mat_saddle, root, segs=12, rings=8)
+        add_tube_between(f"Shin_{side}", knee, ankle, 0.090, mat_iron, root, verts=12, radius_end=0.078)
+        # Sculpted leather biker boot resting cleanly on HighwayPeg at z=0.50
+        add_box(f"BootSole_{side}", (sgn * 0.56, 0.78, 0.525), (0.20, 0.42, 0.05), mat_iron, root, bevel=0.015)
+        add_box(f"BootUpper_{side}", (sgn * 0.56, 0.76, 0.60), (0.18, 0.36, 0.12), mat_saddle, root, bevel=0.04)
+        add_sphere(f"BootToe_{side}", (sgn * 0.56, 0.94, 0.575), (0.095, 0.11, 0.068), mat_saddle, root, segs=12, rings=8)
+        add_tube_between(f"HighwayPeg_{side}", (sgn * 0.28, 0.72, 0.50), (sgn * 0.74, 0.72, 0.50), 0.040, mat_chrome, root, verts=10)
 
     # Import real CC0 sculpted skull asset for unmistakable biker silhouette & HOG CAM!
     skull_asset = ROOT / "blender/assets/skull_base_cc0.glb"
@@ -672,12 +798,12 @@ def build_the_pack_chopper() -> None:
     skull_mandible.parent = jaw_pivot
     add_sphere("VocalizerCore", (0.0, 0.24, -0.05), (0.14, 0.11, 0.08), mat_flame_core, jaw_pivot, segs=10, rings=8)
 
-    # Semi-transparent wraparound biker visor under SunglassesRoot (GlowingEyePupil shines through!)
-    shades_root = add_empty("SunglassesRoot", (0.0, eye_y + 0.10, eye_z + 0.01), root)
-    add_curved_visor("PackVisorLens", 0.44, 1.88, 0.22, (0.0, 0.08, 0.0), mat_visor, shades_root, segs=24, tilt_x=0.06)
-    add_box("VisorBrowBar", (0.0, 0.03, 0.115), (0.72, 0.05, 0.048), mat_chrome, shades_root, bevel=0.01)
+    # Seated wraparound smoked-amber visor tucked snugly against skull brow & temples (slim dark frame!)
+    shades_root = add_empty("SunglassesRoot", (0.0, eye_y + 0.068, eye_z + 0.005), root)
+    add_curved_visor("PackVisorLens", 0.34, 1.56, 0.18, (0.0, 0.04, 0.0), mat_visor, shades_root, segs=24, tilt_x=0.06)
+    add_curved_visor("VisorBrowBar", 0.345, 1.58, 0.028, (0.0, 0.042, 0.092), mat_iron, shades_root, segs=20, tilt_x=0.06)
     for side, sgn in (("L", -1.0), ("R", 1.0)):
-        add_box(f"VisorArm_{side}", (sgn * 0.36, -0.22, 0.04), (0.04, 0.52, 0.048), mat_chrome, shades_root, bevel=0.008)
+        add_tube_between(f"VisorArm_{side}", (sgn * 0.24, -0.02, 0.03), (sgn * 0.32, -0.32, 0.02), 0.015, mat_iron, shades_root, verts=8)
 
     # =========================================================================
     # 3. STEERING FORK + CONNECTED APE-HANGERS + BULLET HEADLAMP (WheelPivotFL)
@@ -700,39 +826,50 @@ def build_the_pack_chopper() -> None:
         add_tube_between(f"ApeGrip_{side}", grip_in, grip_out, 0.058, mat_iron, wheel_pivot_fl, verts=10)
     add_box("TripleTreeTop", (0.0, -0.84, 1.32), (0.64, 0.22, 0.10), mat_chrome, wheel_pivot_fl, bevel=0.025)
     add_box("TripleTreeBot", (0.0, -0.46, 0.72), (0.64, 0.20, 0.09), mat_chrome, wheel_pivot_fl, bevel=0.025)
-    # Bullet headlamp housing facing +Y forward
-    add_cone("HeadlampHousing", (0.0, -0.40, 0.88), 0.22, 0.12, 0.36, mat_chrome, wheel_pivot_fl, rot=(math.pi / 2, 0.0, 0.0), verts=16)
+    # Bullet headlamp housing facing +Y forward with deep bezel & reflector ring
+    add_cone("HeadlampHousing", (0.0, -0.40, 0.88), 0.22, 0.12, 0.36, mat_chrome, wheel_pivot_fl, rot=(math.pi / 2, 0.0, 0.0), verts=20)
+    add_torus("HeadlampBezel", (0.0, -0.22, 0.88), 0.205, 0.028, mat_chrome, wheel_pivot_fl, rot=(math.pi / 2, 0.0, 0.0), maj_segs=24, min_segs=10)
+    add_torus("HeadlampReflector", (0.0, -0.24, 0.88), 0.155, 0.020, mat_iron, wheel_pivot_fl, rot=(math.pi / 2, 0.0, 0.0), maj_segs=20, min_segs=8)
 
     hl_intact = add_empty("HeadlightsIntact", (0.0, 0.0, 0.0), wheel_pivot_fl)
-    add_cyl("HeadlampLensIntact", (0.0, -0.21, 0.88), 0.195, 0.06, mat_head, hl_intact, rot=(math.pi / 2, 0.0, 0.0), verts=16)
+    add_sphere("HeadlampLensIntact", (0.0, -0.23, 0.88), (0.185, 0.055, 0.185), mat_head, hl_intact, segs=20, rings=12)
 
     hl_broken = add_empty("HeadlightsBroken", (0.0, 0.0, 0.0), wheel_pivot_fl)
-    add_cyl("HeadlampLensBroken", (0.0, -0.21, 0.88), 0.19, 0.055, mat_head_broken, hl_broken, rot=(math.pi / 2, 0.0, 0.0), verts=12)
+    add_cyl("HeadlampLensBroken", (0.0, -0.21, 0.88), 0.185, 0.055, mat_head_broken, hl_broken, rot=(math.pi / 2, 0.0, 0.0), verts=14)
+
+    # Hollow drilled front brake rotor + caliper attached to steering fork so spokes shine through
+    make_brake_rotor("FrontBrakeDisc", (-0.17, 0.0, 0.0), 0.33, 0.21, 0.022, mat_chrome, wheel_pivot_fl, verts=32)
+    add_box("FrontBrakeCaliper", (-0.18, -0.26, 0.14), (0.09, 0.14, 0.16), mat_iron, wheel_pivot_fl, bevel=0.018, box_uv=True)
 
     wheel_fl = add_empty("WheelFL", (0.0, 0.0, 0.0), wheel_pivot_fl)
-    add_torus("TireFL", (0.0, 0.0, 0.0), 0.54, 0.14, mat_tire, wheel_fl, rot=(0.0, math.pi / 2, 0.0), maj_segs=28, min_segs=10)
+    add_torus("TireFL", (0.0, 0.0, 0.0), 0.54, 0.14, mat_tire, wheel_fl, rot=(0.0, math.pi / 2, 0.0), maj_segs=40, min_segs=16)
     # Spoked 21" front wheel joined into single RimFL mesh
     rim_fl_parts = [
-        add_torus("RimFL_Hoop", (0.0, 0.0, 0.0), 0.42, 0.042, mat_rim, wheel_fl, rot=(0.0, math.pi / 2, 0.0), maj_segs=24, min_segs=8),
-        add_cyl("RimFL_Hub", (0.0, 0.0, 0.0), 0.12, 0.22, mat_rim, wheel_fl, rot=(0.0, math.pi / 2, 0.0), verts=14),
+        add_torus("RimFL_Hoop", (0.0, 0.0, 0.0), 0.42, 0.042, mat_rim, wheel_fl, rot=(0.0, math.pi / 2, 0.0), maj_segs=28, min_segs=10),
+        add_cyl("RimFL_Hub", (0.0, 0.0, 0.0), 0.105, 0.22, mat_rim, wheel_fl, rot=(0.0, math.pi / 2, 0.0), verts=16),
     ]
-    for si in range(6):
-        ang = (si / 6.0) * math.pi
-        rim_fl_parts.append(add_cyl(f"RimFL_Spoke_{si}", (0.0, 0.0, 0.0), 0.018, 0.82, mat_rim, wheel_fl, rot=(ang, 0.0, 0.0), verts=6))
+    for si in range(8):
+        ang = (si / 8.0) * math.pi
+        rim_fl_parts.append(add_cyl(f"RimFL_Spoke_{si}", (0.0, 0.0, 0.0), 0.015, 0.82, mat_rim, wheel_fl, rot=(ang, 0.0, 0.0), verts=6))
     rim_fl = join_specific_objects(rim_fl_parts, rim_fl_parts[0], wheel_fl)
     rim_fl.name = "RimFL"
 
     # =========================================================================
-    # 4. MASSIVE REAR DRAG SLICK (WheelPivotFR -> WheelFR -> TireFR + RimFR)
+    # 4. AIRY OPEN SPOKED REAR WHEEL (WheelPivotFR -> WheelFR -> TireFR + RimFR)
     # =========================================================================
     wheel_pivot_fr = add_empty("WheelPivotFR", (0.0, -1.65, 0.64), root)
     wheel_fr = add_empty("WheelFR", (0.0, 0.0, 0.0), wheel_pivot_fr)
-    add_cyl("TireFR", (0.0, 0.0, 0.0), 0.64, 0.82, mat_tire, wheel_fr, rot=(0.0, math.pi / 2, 0.0), verts=26)
+    add_torus("TireFR", (0.0, 0.0, 0.0), 0.44, 0.20, mat_tire, wheel_fr, rot=(0.0, math.pi / 2, 0.0), maj_segs=40, min_segs=16)
     rim_fr_parts = [
-        add_cyl("RimFR_Core", (0.0, 0.0, 0.0), 0.36, 0.86, mat_rim, wheel_fr, rot=(0.0, math.pi / 2, 0.0), verts=20),
-        add_torus("RimFR_LipL", (-0.42, 0.0, 0.0), 0.34, 0.036, mat_rim, wheel_fr, rot=(0.0, math.pi / 2, 0.0), maj_segs=20, min_segs=8),
-        add_torus("RimFR_LipR", (0.42, 0.0, 0.0), 0.34, 0.036, mat_rim, wheel_fr, rot=(0.0, math.pi / 2, 0.0), maj_segs=20, min_segs=8),
+        add_torus("RimFR_LipL", (-0.18, 0.0, 0.0), 0.31, 0.040, mat_rim, wheel_fr, rot=(0.0, math.pi / 2, 0.0), maj_segs=28, min_segs=10),
+        add_torus("RimFR_LipR", (0.18, 0.0, 0.0), 0.31, 0.040, mat_rim, wheel_fr, rot=(0.0, math.pi / 2, 0.0), maj_segs=28, min_segs=10),
+        add_cyl("RimFR_Hub", (0.0, 0.0, 0.0), 0.072, 0.38, mat_rim, wheel_fr, rot=(0.0, math.pi / 2, 0.0), verts=16),
+        make_brake_rotor("RearBrakeRotor", (0.36, 0.0, 0.0), 0.25, 0.20, 0.018, mat_rim, wheel_fr, verts=28),
+        make_brake_rotor("RearSprocket", (-0.37, 0.0, 0.0), 0.19, 0.135, 0.020, mat_rim, wheel_fr, verts=24),
     ]
+    for si in range(6):
+        ang = (si / 6.0) * math.pi
+        rim_fr_parts.append(add_cyl(f"RimFR_Spoke_{si}", (0.0, 0.0, 0.0), 0.015, 0.60, mat_rim, wheel_fr, rot=(ang, 0.0, 0.0), verts=6))
     rim_fr = join_specific_objects(rim_fr_parts, rim_fr_parts[0], wheel_fr)
     rim_fr.name = "RimFR"
 
@@ -746,6 +883,21 @@ def build_the_pack_chopper() -> None:
     dmg2 = add_empty("DamageStage2", (0.0, 0.0, 0.0), root)
     add_box("Dmg2VisorCrack", (0.0, eye_y + 0.24, eye_z + 0.02), (0.56, 0.04, 0.038), mat_crack, dmg2, rot=(0.0, 0.28, 0.0))
     add_box("Dmg2EngineScorch", (0.0, 0.16, 1.24), (0.76, 0.52, 0.24), mat_scorch, dmg2, rot=(-0.10, 0.0, 0.20))
+
+    # Canonical Hog Rash bike anchors (empty nodes, zero draw calls)
+    add_hog_rash_anchors(
+        root=root,
+        wheel_pivot_fl=wheel_pivot_fl,
+        seat_loc=(0.0, -0.68, 1.28),
+        grip_l_local=(-0.88, -1.04, 1.70),
+        grip_r_local=(0.88, -1.04, 1.70),
+        footpeg_l_loc=(-0.58, 0.72, 0.50),
+        footpeg_r_loc=(0.58, 0.72, 0.50),
+        holster_l_loc=(-0.42, -1.36, 1.32),
+        holster_r_loc=(0.42, -1.36, 1.32),
+        exhaust_l_loc=(-0.64, -2.52, 1.24),
+        exhaust_r_loc=(0.64, -2.52, 1.24),
+    )
 
     # Join static & sub-rig children by material to hit strict <= 34 intact / <= 38 damaged budget
     join_children_by_material(root, prefix="Pack_")
@@ -764,14 +916,8 @@ def build_the_pack_chopper() -> None:
 
     total_meshes = sum(1 for o in bpy.data.objects if o.type == "MESH")
     glb_path = OUT_DIR / "the_pack_chopper.glb"
-    bpy.ops.export_scene.gltf(
-        filepath=str(glb_path),
-        export_format="GLB",
-        export_yup=True,
-        export_apply=False,
-        export_materials="EXPORT",
-    )
-    print(f"Exported {glb_path} ({glb_path.stat().st_size / 1024:.1f} KB, meshes={total_meshes})")
+    size_b = export_optimized_glb(glb_path, use_draco=True, image_quality=85)
+    print(f"Exported {glb_path} ({size_b / 1024:.1f} KB, meshes={total_meshes})")
 
 
 def render_previews() -> None:
@@ -858,7 +1004,12 @@ def render_previews() -> None:
 
 def main() -> None:
     build_the_pack_chopper()
-    render_previews()
+    render_turntable_sheet(
+        OUT_DIR / "the_pack_chopper.glb",
+        PREVIEW_DIR / "phase3_lookdev_the_pack.png",
+        samples=20,
+        distance_scale=1.06,
+    )
 
 
 if __name__ == "__main__":
