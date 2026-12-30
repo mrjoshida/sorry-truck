@@ -100,6 +100,9 @@ export interface HogRashQaSnapshot {
   attackKind: AttackKind | null;
   comboChainStep: number;
   totalHitsLanded: number;
+  lastLeanSide: 'left' | 'right';
+  apologiesYelled: number;
+  lastCallout: string;
 }
 
 declare global {
@@ -162,6 +165,9 @@ export class HogRashGame {
   // Combat input tracking
   private boostQueued = false;
   private lastSteerInput = 0;
+  private lastLeanSide: 'left' | 'right' = 'right';
+  private shiftHeld = false;
+  private shiftUsedForSteal = false;
   private totalHitsLanded = 0;
   private lastCamRoll = 0;
   private readonly lastCamBasePos = new THREE.Vector3();
@@ -310,6 +316,9 @@ export class HogRashGame {
     this.recordFiled = false;
     this.totalHitsLanded = 0;
     this.lastSteerInput = 0;
+    this.lastLeanSide = 'right';
+    this.shiftHeld = false;
+    this.shiftUsedForSteal = false;
 
     this.playerRig?.setWeapon(this.combatState.weaponId, 'R');
     this.playerRig?.resetCombatAnim();
@@ -343,6 +352,8 @@ export class HogRashGame {
   private clearTransientInputs(): void {
     this.boostQueued = false;
     this.lastSteerInput = 0;
+    this.shiftHeld = false;
+    this.shiftUsedForSteal = false;
     TOUCH_HOLD_KEY.clear();
   }
 
@@ -584,21 +595,13 @@ export class HogRashGame {
     bindSteerBtn('btn-touch-left', -1);
     bindSteerBtn('btn-touch-right', 1);
 
-    document.getElementById('btn-touch-hit')?.addEventListener('pointerdown', (e) => {
+    document.getElementById('btn-touch-attack')?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.triggerCombatAction('auto_light');
     });
-    document.getElementById('btn-touch-heavy')?.addEventListener('pointerdown', (e) => {
+    document.getElementById('btn-touch-steal')?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      this.triggerCombatAction('auto_heavy');
-    });
-    document.getElementById('btn-touch-kick')?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.triggerCombatAction('auto_kick');
-    });
-    document.getElementById('btn-touch-surge')?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.tryApologySurge();
+      this.triggerCombatAction('auto_steal');
     });
 
     // Enable auto-throttle on coarse pointer touch devices
@@ -634,26 +637,33 @@ export class HogRashGame {
       }
       return;
     }
-    if ((e.code === 'KeyJ' || e.code === 'KeyF') && !e.repeat) {
-      this.triggerCombatAction('auto_light');
-    } else if (e.code === 'KeyK' && !e.repeat) {
-      this.triggerCombatAction('auto_heavy');
-    } else if (e.code === 'KeyQ' && !e.repeat) {
-      this.triggerCombatAction('swing_left');
-    } else if (e.code === 'KeyE' && !e.repeat) {
-      this.triggerCombatAction('swing_right');
-    } else if ((e.code === 'KeyX' || e.code === 'KeyC') && !e.repeat) {
-      this.triggerCombatAction('auto_kick');
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
+      this.shiftHeld = true;
+      this.shiftUsedForSteal = false;
     } else if (e.code === 'Space' && !e.repeat) {
       e.preventDefault();
-      this.tryApologySurge();
-    } else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
-      this.boostQueued = true;
+      if (e.shiftKey || this.shiftHeld) {
+        this.shiftUsedForSteal = true;
+        this.triggerCombatAction('auto_steal');
+      } else {
+        this.triggerCombatAction('auto_light');
+      }
     } else if (e.code === 'KeyV' && !e.repeat) {
+      if (this.shiftHeld) this.shiftUsedForSteal = true;
       this.renderer.setFilterMode(this.renderer.getFilterMode() + 1);
       this.syncFilterLabel();
     } else if (e.code === 'KeyR' && !e.repeat) {
       this.startRun();
+    }
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      if (this.phase === 'playing' && this.shiftHeld && !this.shiftUsedForSteal) {
+        this.boostQueued = true;
+      }
+      this.shiftHeld = false;
+      this.shiftUsedForSteal = false;
     }
   };
 
@@ -665,9 +675,12 @@ export class HogRashGame {
     if (this.phase !== 'playing' || e.pointerType === 'touch') return;
     void this.audio.unlock();
     if (e.button === 0) {
-      this.triggerCombatAction('auto_light');
-    } else if (e.button === 2) {
-      this.triggerCombatAction('auto_heavy');
+      if (e.shiftKey || this.shiftHeld) {
+        this.shiftUsedForSteal = true;
+        this.triggerCombatAction('auto_steal');
+      } else {
+        this.triggerCombatAction('auto_light');
+      }
     }
   };
 
@@ -676,6 +689,7 @@ export class HogRashGame {
     window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
   }
@@ -684,7 +698,11 @@ export class HogRashGame {
     if (kind === 'surge') return;
     this.audio.playNearMissWhoosh();
     if (!this.entities) return;
-    const isLeft = kind === 'light_left' || kind === 'heavy_left' || kind === 'kick_left';
+    const isLeft =
+      kind === 'light_left' ||
+      kind === 'heavy_left' ||
+      kind === 'kick_left' ||
+      kind === 'steal_left';
     let bestDx = 0;
     let bestDist = Infinity;
     for (const e of enemyDatas) {
@@ -726,25 +744,12 @@ export class HogRashGame {
       this.bikeState.lateralX,
       this.lastSteerInput,
       enemyDatas,
+      this.lastLeanSide,
     );
     if (res.started && res.kind) {
       this.onAttackStarted(res.kind, enemyDatas);
     }
     return res.started;
-  }
-
-  private tryApologySurge(): boolean {
-    if (this.phase !== 'playing' || !this.entities) return false;
-    if (this.bikeState.nitro < 20) return false;
-    const ok = this.triggerCombatAction('surge');
-    if (!ok) return false;
-    this.bikeState.nitro = Math.max(0, this.bikeState.nitro - 25);
-    this.bikeState.nitroActiveTimer = Math.max(this.bikeState.nitroActiveTimer, 1.5);
-    this.impactShake = Math.max(this.impactShake, 0.35);
-    this.audio.playApology('t2', true);
-    this.audio.playShockwaveSfx();
-    this.particles.burst(this.tmpWorld, 28, 0x39ff14, 6, 15, 0.16, 0.45, 4);
-    return true;
   }
 
   private positionPlayerRig(): void {
@@ -861,6 +866,8 @@ export class HogRashGame {
     this.runTimeSec += dt;
     const drive = this.input.sampleDrive();
     this.lastSteerInput = drive.steer;
+    if (drive.steer < -0.1) this.lastLeanSide = 'left';
+    else if (drive.steer > 0.1) this.lastLeanSide = 'right';
     const { hazards, pickups } = this.world.update(this.bikeState.s, this.totalTimeSec, this.consumedPickups);
     const bikeEvents = stepBikePhysics(
       this.bikeState,
@@ -1031,6 +1038,7 @@ export class HogRashGame {
       this.bikeState.s,
       this.bikeState.lateralX,
       drive.steer,
+      this.lastLeanSide,
     );
     if (poppedKind) {
       this.onAttackStarted(poppedKind, enemyDatas);
@@ -1059,9 +1067,18 @@ export class HogRashGame {
       }
       this.tmpHitPos.y += 1.15;
 
-      this.impactShake = Math.max(this.impactShake, out.knockedOut ? 0.65 : 0.36);
+      if (out.triggeredSorry) {
+        this.bikeState.nitro = Math.min(100, this.bikeState.nitro + 20);
+        this.bikeState.nitroActiveTimer = Math.max(this.bikeState.nitroActiveTimer, 1.35);
+        this.impactShake = Math.max(this.impactShake, 0.44);
+        this.audio.playApology('t2', true);
+        this.audio.playShockwaveSfx();
+        this.particles.burst(this.tmpHitPos, 26, 0x39ff14, 7, 17, 0.09, 0.36, 8);
+      } else {
+        this.impactShake = Math.max(this.impactShake, out.knockedOut ? 0.65 : 0.36);
+        this.audio.playSmashSfx(out.knockedOut ? 'cruiser' : 'props');
+      }
       this.impactFlash = Math.max(this.impactFlash, out.knockedOut ? 0.52 : 0.24);
-      this.audio.playSmashSfx(out.knockedOut ? 'cruiser' : 'props');
       this.particles.burst(
         this.tmpHitPos,
         out.knockedOut ? 28 : 16,
@@ -1083,6 +1100,9 @@ export class HogRashGame {
       this.combatState.attackTimer,
       this.combatState.attackPhaseDuration,
     );
+    const sorryRing01 = this.combatState.postStealSorryTimer > 0
+      ? Math.max(0, Math.min(1, 1 - this.combatState.postStealSorryTimer / 0.55))
+      : 0;
     this.playerRig.update(
       dt,
       this.bikeState.wheelSpinRad,
@@ -1099,6 +1119,7 @@ export class HogRashGame {
       this.combatState.swingSeq,
       0,
       this.bikeState.invulnTimer,
+      sorryRing01,
     );
 
     // Exhaust flames on nitro boost
@@ -1262,6 +1283,10 @@ export class HogRashGame {
         tR.classList.toggle('is-in-range', threats.right.inRange && !threats.right.stealable);
         tR.textContent = threats.right.stealable ? 'STEAL!' : threats.right.inRange ? 'HIT!' : '\u2192';
       }
+      const stealBtn = document.getElementById('btn-touch-steal');
+      if (stealBtn) {
+        stealBtn.classList.toggle('is-ready', threats.left.armedInRange || threats.right.armedInRange);
+      }
     }
   }
 
@@ -1299,6 +1324,9 @@ export class HogRashGame {
           attackKind: this.combatState.attackKind,
           comboChainStep: this.combatState.comboChainStep,
           totalHitsLanded: this.totalHitsLanded,
+          lastLeanSide: this.lastLeanSide,
+          apologiesYelled: this.combatState.apologiesYelled,
+          lastCallout: this.combatState.lastCallout,
         };
       },
       selectBike: (id) => this.selectBike(id),
@@ -1370,6 +1398,7 @@ export class HogRashGame {
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     delete window.__hogRash;

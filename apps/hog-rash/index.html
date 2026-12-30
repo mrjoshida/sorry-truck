@@ -153,7 +153,7 @@
         </div>
 
         <div id="hud-controls-hint" class="hog-controls-hint" aria-hidden="true">
-          A/D STEER &middot; CLICK / J HIT &middot; R-CLICK / K HEAVY &middot; Q/E L/R &middot; X KICK &middot; SPACE SURGE
+          A/D STEER &middot; SPACE ATTACK &middot; SHIFT+SPACE STEAL
         </div>
 
         <!-- Touch Controls (coarse pointer mobile only) -->
@@ -163,10 +163,8 @@
             <button type="button" id="btn-touch-right" class="hog-touch-btn" aria-label="Steer right">&rarr;</button>
           </div>
           <div class="hog-touch-combat">
-            <button type="button" id="btn-touch-hit" class="hog-touch-btn hog-touch-hit" aria-label="Hit nearest rival">HIT</button>
-            <button type="button" id="btn-touch-heavy" class="hog-touch-btn" aria-label="Heavy swing">HEAVY</button>
-            <button type="button" id="btn-touch-kick" class="hog-touch-btn" aria-label="Side kick">KICK</button>
-            <button type="button" id="btn-touch-surge" class="hog-touch-btn hog-touch-surge" aria-label="Apology surge">SORRY</button>
+            <button type="button" id="btn-touch-attack" class="hog-touch-btn hog-touch-hit" aria-label="Attack">ATTACK</button>
+            <button type="button" id="btn-touch-steal" class="hog-touch-btn hog-touch-steal" aria-label="Steal weapon">STEAL</button>
           </div>
         </div>
       </div>
@@ -196,15 +194,12 @@
       <ul class="hog-controls-list">
         <li><strong>A / D or Arrows</strong><span>Steer &amp; lean</span></li>
         <li><strong>W / S</strong><span>Throttle / brake</span></li>
-        <li><strong>Left Click / J / F</strong><span>Auto-target strike (3-hit finisher)</span></li>
-        <li><strong>Right Click / K</strong><span>Heavy smash (breaks armor)</span></li>
-        <li><strong>Q / E</strong><span>Swing left / right</span></li>
-        <li><strong>X / C</strong><span>Side kick / shove</span></li>
-        <li><strong>Space</strong><span>Apology Surge shockwave</span></li>
+        <li><strong>Space</strong><span>Attack (auto-sides from enemies &amp; lean)</span></li>
+        <li><strong>Shift + Space</strong><span>Steal weapon &amp; yell SORRRY!</span></li>
         <li><strong>Shift</strong><span>Nitro boost</span></li>
         <li><strong>V / M / R</strong><span>Look / Mute / Restart</span></li>
       </ul>
-      <p class="hog-controls-tip">Tap Hit or Kick during a rival gold windup to steal their weapon and heal up. Knockouts restore bike health.</p>
+      <p class="hog-controls-tip">Stealing a weapon triggers an I'M SORRRY! shockwave, heals your bike, and boosts speed. Chain 3 Space hits for a heavy smash.</p>
     </dialog>
 
     <!-- Wrecked / Busted End-of-Run Dialog -->

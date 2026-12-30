@@ -173,14 +173,30 @@ async function main() {
     await page.evaluate(() => window.__hogRash.selectBike('the-pack'));
     await waitFrames(page, 4);
 
-    // Verify KeyJ fires IMMEDIATELY on keydown (no keyup wait!)
-    await page.keyboard.down('KeyJ');
-    const instantState = await page.evaluate(() => window.__hogRash.getState());
-    if (instantState.attackPhase === 'idle') {
-      throw new Error(`Expected instant attack on KeyJ keydown, got idle: ${JSON.stringify(instantState)}`);
+    // Verify Space fires IMMEDIATELY on keydown AND respects most recent lean side when no rival is close
+    await page.keyboard.down('KeyA');
+    await waitFrames(page, 4);
+    await page.keyboard.up('KeyA');
+    await waitFrames(page, 2);
+    await page.keyboard.down('Space');
+    const leftLeanState = await page.evaluate(() => window.__hogRash.getState());
+    if (leftLeanState.attackKind !== 'light_left' || leftLeanState.lastLeanSide !== 'left') {
+      throw new Error(`Expected Space after leaning left to swing light_left, got: ${JSON.stringify(leftLeanState)}`);
     }
-    await page.keyboard.up('KeyJ');
-    await waitFrames(page, 18);
+    await page.keyboard.up('Space');
+    await waitFrames(page, 24);
+
+    await page.keyboard.down('KeyD');
+    await waitFrames(page, 4);
+    await page.keyboard.up('KeyD');
+    await waitFrames(page, 2);
+    await page.keyboard.down('Space');
+    const rightLeanState = await page.evaluate(() => window.__hogRash.getState());
+    if (rightLeanState.attackKind !== 'light_right' || rightLeanState.lastLeanSide !== 'right') {
+      throw new Error(`Expected Space after leaning right to swing light_right, got: ${JSON.stringify(rightLeanState)}`);
+    }
+    await page.keyboard.up('Space');
+    await waitFrames(page, 20);
 
     // Capture mid-swing action shot on THE PACK (articulated bony arm + slash arc + rival target ring + duel HP bar)
     await page.evaluate(() => {
@@ -224,37 +240,55 @@ async function main() {
     if (hogKick.drawCalls > 350) throw new Error(`Mid-kick draw calls exceeded 350 on sorrry-hog: ${hogKick.drawCalls}`);
     await page.screenshot({ path: join(OUT_DIR, 'hog_rash_kick_sorrry_hog.png') });
 
-    // Switch back to THE PACK, spawn heavy-windup rival on right side and steal weapon with light auto-target hit
+    // Switch back to THE PACK, spawn armed rival on right side and steal with Shift+Space (+ post-steal SORRRY!! shockwave!)
     await page.evaluate(() => {
       window.__hogRash.selectBike('the-pack');
       window.__hogRash.startRun();
-      window.__hogRash.spawnTestRival(1, true);
+      window.__hogRash.spawnTestRival(1, false);
     });
     await waitFrames(page, 2);
-    await page.evaluate(() => window.__hogRash.triggerAction('auto_light'));
-    await waitFrames(page, 16);
+    await page.keyboard.down('ShiftLeft');
+    await page.keyboard.down('Space');
+    await page.keyboard.up('Space');
+    await page.keyboard.up('ShiftLeft');
+    await page.waitForFunction(() => window.__hogRash?.getState().steals >= 1, { timeout: 3000 });
+    await waitFrames(page, 4);
     const afterCombat = await page.evaluate(() => window.__hogRash.getState());
     console.log('[gameplay_gorge]', JSON.stringify(afterCombat));
     if (afterCombat.drawCalls > 350) throw new Error(`Gameplay draw calls exceeded 350: ${afterCombat.drawCalls}`);
-    if (afterCombat.steals < 1 || afterCombat.bounty <= 0) {
-      throw new Error(`Expected weapon steal + bounty after combat: ${JSON.stringify(afterCombat)}`);
+    if (afterCombat.steals < 1 || afterCombat.apologiesYelled < 1 || afterCombat.bounty <= 0) {
+      throw new Error(`Expected Shift+Space steal + Sorry + bounty: ${JSON.stringify(afterCombat)}`);
+    }
+    if (!/SORRRY/i.test(afterCombat.lastCallout)) {
+      throw new Error(`Expected SORRRY callout after steal, got: ${afterCombat.lastCallout}`);
+    }
+    if (afterCombat.nitro < 60) {
+      throw new Error(`Expected Shift+Space steal to grant +20 nitro without firing plain Shift boost, got ${afterCombat.nitro}`);
     }
     await page.screenshot({ path: join(OUT_DIR, 'hog_rash_gameplay_desktop.png') });
 
-    // Verify mid-swing rival duel HUD, HIT! badge, and buffered Space surge doesn't bypass nitro cost or fire free
+    // Verify mid-swing rival duel HUD and flank badge visible during active duel (before resetting for Shift test)
     const rivalBarVisible = await page.evaluate(() => !document.getElementById('hud-rival-bar')?.hidden);
     if (!rivalBarVisible) throw new Error('Expected #hud-rival-bar visible during active duel');
     const hitBadgeVisible = await page.evaluate(() => !document.getElementById('hud-threat-right')?.hidden || !document.getElementById('hud-threat-left')?.hidden);
     if (!hitBadgeVisible) throw new Error('Expected flank threat badge visible during active duel');
-    const preSurgeNitro = await page.evaluate(() => window.__hogRash.getState().nitro);
+
+    // Verify #btn-touch-steal.is-ready lights up when an armed rival is in range, and plain Shift tap boosts (-22 nitro)
     await page.evaluate(() => {
-      window.__hogRash.triggerAttack('heavy_right');
+      window.__hogRash.startRun();
+      window.__hogRash.spawnTestRival(1, false);
     });
-    await page.keyboard.press('Space');
-    await waitFrames(page, 22);
-    const postSurgeState = await page.evaluate(() => window.__hogRash.getState());
-    if (postSurgeState.nitro < preSurgeNitro - 5) {
-      throw new Error(`Expected buffered Space surge rejected during mid-swing without consuming nitro: pre=${preSurgeNitro} post=${postSurgeState.nitro}`);
+    await waitFrames(page, 6);
+    const stealReady = await page.evaluate(() => document.getElementById('btn-touch-steal')?.classList.contains('is-ready') === true);
+    if (!stealReady) throw new Error('Expected #btn-touch-steal.is-ready when armed rival is in range');
+
+    const preBoostNitro = await page.evaluate(() => window.__hogRash.getState().nitro);
+    await page.keyboard.down('ShiftLeft');
+    await page.keyboard.up('ShiftLeft');
+    await waitFrames(page, 6);
+    const postBoostNitro = await page.evaluate(() => window.__hogRash.getState().nitro);
+    if (postBoostNitro >= preBoostNitro - 10) {
+      throw new Error(`Expected plain Shift tap to trigger nitro boost: pre=${preBoostNitro} post=${postBoostNitro}`);
     }
 
     // Advance to Desert biome & confirm Road Boss spawns
@@ -311,7 +345,7 @@ async function main() {
     await mPage.click('#btn-hog-ride');
     await waitFrames(mPage, 8);
     const mTouchTooSmall = await mPage.evaluate(() =>
-      Array.from(document.querySelectorAll('#btn-touch-hit, #btn-touch-heavy, #btn-touch-kick, #btn-touch-surge, #btn-touch-left, #btn-touch-right'))
+      Array.from(document.querySelectorAll('#btn-touch-attack, #btn-touch-steal, #btn-touch-left, #btn-touch-right'))
         .map((el) => {
           const r = el.getBoundingClientRect();
           return { id: el.id, w: Math.round(r.width), h: Math.round(r.height) };
@@ -360,7 +394,7 @@ async function main() {
     await lPage.click('#btn-hog-ride');
     await waitFrames(lPage, 6);
     const lCombatTooSmall = await lPage.evaluate(() =>
-      Array.from(document.querySelectorAll('#btn-touch-hit, #btn-touch-heavy, #btn-touch-kick, #btn-touch-surge, #btn-touch-left, #btn-touch-right'))
+      Array.from(document.querySelectorAll('#btn-touch-attack, #btn-touch-steal, #btn-touch-left, #btn-touch-right'))
         .map((el) => {
           const r = el.getBoundingClientRect();
           return { id: el.id, w: Math.round(r.width), h: Math.round(r.height) };
