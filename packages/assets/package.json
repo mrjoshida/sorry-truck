@@ -1,0 +1,9 @@
+{
+  "name": "@sorry-truck/assets",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync:decoders": "node scripts/sync_decoders.mjs"
+  }
+}

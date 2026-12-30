@@ -2,10 +2,11 @@
 FROM node:22-alpine AS builder
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.12.1 --activate
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.server.json vite.config.ts index.html ./
-COPY src ./src
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.server.json tsconfig.tests.json ./
+COPY packages ./packages
+COPY apps ./apps
+COPY scripts ./scripts
 COPY server ./server
-COPY public ./public
 RUN pnpm install --frozen-lockfile && pnpm build
 
 FROM node:22-alpine AS runner
@@ -14,6 +15,9 @@ ENV NODE_ENV=production
 ENV PORT=8080
 RUN corepack enable && corepack prepare pnpm@10.12.1 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/assets/package.json ./packages/assets/package.json
+COPY packages/shared/package.json ./packages/shared/package.json
+COPY apps/small-earth/package.json ./apps/small-earth/package.json
 RUN pnpm install --prod --frozen-lockfile
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server

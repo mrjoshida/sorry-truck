@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -487,5 +487,55 @@ describe('Leaderboard API (/api/leaderboard)', () => {
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toBe('invalid_json');
+  });
+});
+
+describe('MPA static file serving', () => {
+  it('redirects directory routes to trailing slash, serves index.html, sets ktx2 MIME, and 404s missing assets', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sorry-truck-static-'));
+    try {
+      mkdirSync(join(dir, 'subapp'), { recursive: true });
+      mkdirSync(join(dir, 'assets/models'), { recursive: true });
+      mkdirSync(join(dir, 'assets/decoders/basis'), { recursive: true });
+      writeFileSync(join(dir, 'index.html'), '<h1>Root</h1>');
+      writeFileSync(join(dir, '404.html'), '<h1>404 Page</h1>');
+      writeFileSync(join(dir, 'subapp/index.html'), '<h1>Subapp</h1>');
+      writeFileSync(join(dir, 'assets/models/test.ktx2'), 'ktx2bytes');
+      writeFileSync(join(dir, 'assets/decoders/basis/basis_transcoder.wasm'), 'wasm');
+
+      const app = createApp({
+        store: new MemoryLeaderboardStore(),
+        distDir: dir,
+        serveStatic: true,
+      });
+
+      const redir = await app.request('/subapp?x=1');
+      expect(redir.status).toBe(308);
+      expect(redir.headers.get('location')).toBe('/subapp/?x=1');
+
+      const sub = await app.request('/subapp/');
+      expect(sub.status).toBe(200);
+      expect(await sub.text()).toContain('Subapp');
+      expect(sub.headers.get('cache-control')).toContain('no-store');
+
+      const missingAsset = await app.request('/assets/models/does-not-exist.glb');
+      expect(missingAsset.status).toBe(404);
+
+      const missingPage = await app.request('/nonexistent-route');
+      expect(missingPage.status).toBe(404);
+      expect(await missingPage.text()).toContain('404 Page');
+
+      const ktx2 = await app.request('/assets/models/test.ktx2');
+      expect(ktx2.status).toBe(200);
+      expect(ktx2.headers.get('content-type')).toBe('image/ktx2');
+      expect(ktx2.headers.get('cache-control')).toContain('max-age=0');
+
+      const wasm = await app.request('/assets/decoders/basis/basis_transcoder.wasm');
+      expect(wasm.status).toBe(200);
+      expect(wasm.headers.get('content-type')).toBe('application/wasm');
+      expect(wasm.headers.get('cache-control')).toContain('immutable');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

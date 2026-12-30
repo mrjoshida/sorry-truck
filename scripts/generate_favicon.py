@@ -3,7 +3,7 @@
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-OUT_PATH = Path(__file__).resolve().parent.parent / "public/favicon.png"
+OUT_PATH = Path(__file__).resolve().parent.parent / "packages/assets/public/favicon.png"
 SCALE = 8
 S = 64 * SCALE
 
