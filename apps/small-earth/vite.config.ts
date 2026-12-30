@@ -32,7 +32,7 @@ function emitVersionJson(): Plugin {
 }
 
 export default defineConfig(({ command }) => ({
-  base: '/',
+  base: '/sorry-world/',
   publicDir:
     command === 'serve'
       ? SHARED_PUBLIC_DIR

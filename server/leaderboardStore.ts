@@ -1,6 +1,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { DEFAULT_GAME_ID, type GameId } from './leaderboardValidation.js';
 
 export interface ScoreEntry {
   id: string;
@@ -18,12 +19,23 @@ export interface UpsertScoreResult {
 }
 
 export interface LeaderboardStore {
-  listTop(limit: number): Promise<ScoreEntry[]>;
-  addScore(entry: ScoreEntry): Promise<void>;
-  upsertScore(entry: ScoreEntry, playerIdHash?: string | null): Promise<UpsertScoreResult>;
+  listTop(limit: number, gameId?: GameId): Promise<ScoreEntry[]>;
+  addScore(entry: ScoreEntry, gameId?: GameId): Promise<void>;
+  upsertScore(
+    entry: ScoreEntry,
+    playerIdHash?: string | null,
+    gameId?: GameId,
+  ): Promise<UpsertScoreResult>;
 }
 
-type StoredScoreRecord = ScoreEntry & { playerIdHash?: string };
+type StoredScoreRecord = ScoreEntry & {
+  gameId?: GameId;
+  playerIdHash?: string;
+};
+
+function recordGameId(record: StoredScoreRecord): GameId {
+  return record.gameId ?? DEFAULT_GAME_ID;
+}
 
 function toPublicScore(record: StoredScoreRecord): ScoreEntry {
   return {
@@ -45,20 +57,46 @@ function compareScores(a: ScoreEntry, b: ScoreEntry): number {
   );
 }
 
+function prunePerGame(entries: StoredScoreRecord[], maxPerGame = 100): StoredScoreRecord[] {
+  const byGame = new Map<GameId, StoredScoreRecord[]>();
+  for (const e of entries) {
+    const gid = recordGameId(e);
+    const list = byGame.get(gid) ?? [];
+    list.push({ ...e, gameId: gid });
+    byGame.set(gid, list);
+  }
+  const result: StoredScoreRecord[] = [];
+  for (const list of byGame.values()) {
+    list.sort(compareScores);
+    result.push(...list.slice(0, maxPerGame));
+  }
+  return result;
+}
+
 export class MemoryLeaderboardStore implements LeaderboardStore {
   private entries: StoredScoreRecord[] = [];
 
-  async listTop(limit: number): Promise<ScoreEntry[]> {
-    return [...this.entries].sort(compareScores).slice(0, limit).map(toPublicScore);
+  async listTop(limit: number, gameId: GameId = DEFAULT_GAME_ID): Promise<ScoreEntry[]> {
+    return this.entries
+      .filter((e) => recordGameId(e) === gameId)
+      .sort(compareScores)
+      .slice(0, limit)
+      .map(toPublicScore);
   }
 
-  async addScore(entry: ScoreEntry): Promise<void> {
-    await this.upsertScore(entry, null);
+  async addScore(entry: ScoreEntry, gameId: GameId = DEFAULT_GAME_ID): Promise<void> {
+    await this.upsertScore(entry, null, gameId);
   }
 
-  async upsertScore(entry: ScoreEntry, playerIdHash?: string | null): Promise<UpsertScoreResult> {
+  async upsertScore(
+    entry: ScoreEntry,
+    playerIdHash?: string | null,
+    gameId: GameId = DEFAULT_GAME_ID,
+  ): Promise<UpsertScoreResult> {
     if (playerIdHash) {
-      const existing = this.entries.find((e) => e.playerIdHash === playerIdHash);
+      const existing = this.entries.find(
+        (e) => recordGameId(e) === gameId && e.playerIdHash === playerIdHash,
+      );
       if (existing) {
         if (entry.apologiesOwed <= existing.apologiesOwed) {
           return { entry: toPublicScore(existing), updated: false };
@@ -71,14 +109,14 @@ export class MemoryLeaderboardStore implements LeaderboardStore {
         existing.createdAt = entry.createdAt;
         return { entry: toPublicScore(existing), updated: true };
       }
-      this.entries.push({ ...toPublicScore(entry), playerIdHash });
+      this.entries.push({ ...toPublicScore(entry), gameId, playerIdHash });
     } else {
-      this.entries.push(toPublicScore(entry));
+      this.entries.push({ ...toPublicScore(entry), gameId });
     }
 
-    if (this.entries.length > 200) {
-      this.entries.sort(compareScores);
-      this.entries = this.entries.slice(0, 100);
+    const gameCount = this.entries.filter((e) => recordGameId(e) === gameId).length;
+    if (gameCount > 100) {
+      this.entries = prunePerGame(this.entries, 100);
     }
     return { entry: toPublicScore(entry), updated: true };
   }
@@ -111,16 +149,24 @@ export class LocalFileLeaderboardStore implements LeaderboardStore {
     return this.loadPromise;
   }
 
-  async listTop(limit: number): Promise<ScoreEntry[]> {
+  async listTop(limit: number, gameId: GameId = DEFAULT_GAME_ID): Promise<ScoreEntry[]> {
     await this.ensureLoaded();
-    return [...this.entries].sort(compareScores).slice(0, limit).map(toPublicScore);
+    return this.entries
+      .filter((e) => recordGameId(e) === gameId)
+      .sort(compareScores)
+      .slice(0, limit)
+      .map(toPublicScore);
   }
 
-  async addScore(entry: ScoreEntry): Promise<void> {
-    await this.upsertScore(entry, null);
+  async addScore(entry: ScoreEntry, gameId: GameId = DEFAULT_GAME_ID): Promise<void> {
+    await this.upsertScore(entry, null, gameId);
   }
 
-  async upsertScore(entry: ScoreEntry, playerIdHash?: string | null): Promise<UpsertScoreResult> {
+  async upsertScore(
+    entry: ScoreEntry,
+    playerIdHash?: string | null,
+    gameId: GameId = DEFAULT_GAME_ID,
+  ): Promise<UpsertScoreResult> {
     let result: UpsertScoreResult = { entry: toPublicScore(entry), updated: true };
 
     const task = this.writeQueue.then(async () => {
@@ -129,7 +175,9 @@ export class LocalFileLeaderboardStore implements LeaderboardStore {
       let resultEntry: ScoreEntry;
 
       if (playerIdHash) {
-        const existing = nextEntries.find((e) => e.playerIdHash === playerIdHash);
+        const existing = nextEntries.find(
+          (e) => recordGameId(e) === gameId && e.playerIdHash === playerIdHash,
+        );
         if (existing) {
           if (entry.apologiesOwed <= existing.apologiesOwed) {
             result = { entry: toPublicScore(existing), updated: false };
@@ -143,16 +191,15 @@ export class LocalFileLeaderboardStore implements LeaderboardStore {
           existing.createdAt = entry.createdAt;
           resultEntry = toPublicScore(existing);
         } else {
-          nextEntries.push({ ...toPublicScore(entry), playerIdHash });
+          nextEntries.push({ ...toPublicScore(entry), gameId, playerIdHash });
           resultEntry = toPublicScore(entry);
         }
       } else {
-        nextEntries.push(toPublicScore(entry));
+        nextEntries.push({ ...toPublicScore(entry), gameId });
         resultEntry = toPublicScore(entry);
       }
 
-      nextEntries.sort(compareScores);
-      const trimmed = nextEntries.slice(0, 100);
+      const trimmed = prunePerGame(nextEntries, 100);
       const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
       await writeFile(tmpPath, JSON.stringify(trimmed, null, 2), 'utf-8');
       await rename(tmpPath, this.filePath);
@@ -177,10 +224,11 @@ export class FirestoreLeaderboardStore implements LeaderboardStore {
     return this.dbPromise;
   }
 
-  async listTop(limit: number): Promise<ScoreEntry[]> {
+  async listTop(limit: number, gameId: GameId = DEFAULT_GAME_ID): Promise<ScoreEntry[]> {
     const db = await this.getDb();
     const snap = await db
       .collection(this.collectionName)
+      .where('gameId', '==', gameId)
       .orderBy('apologiesOwed', 'desc')
       .limit(limit)
       .get();
@@ -189,24 +237,28 @@ export class FirestoreLeaderboardStore implements LeaderboardStore {
       .sort(compareScores);
   }
 
-  async addScore(entry: ScoreEntry): Promise<void> {
-    await this.upsertScore(entry, null);
+  async addScore(entry: ScoreEntry, gameId: GameId = DEFAULT_GAME_ID): Promise<void> {
+    await this.upsertScore(entry, null, gameId);
   }
 
-  async upsertScore(entry: ScoreEntry, playerIdHash?: string | null): Promise<UpsertScoreResult> {
+  async upsertScore(
+    entry: ScoreEntry,
+    playerIdHash?: string | null,
+    gameId: GameId = DEFAULT_GAME_ID,
+  ): Promise<UpsertScoreResult> {
     const db = await this.getDb();
     const publicEntry = toPublicScore(entry);
 
     if (!playerIdHash) {
-      await db.collection(this.collectionName).doc(publicEntry.id).set(publicEntry);
+      await db.collection(this.collectionName).doc(publicEntry.id).set({ ...publicEntry, gameId });
       return { entry: publicEntry, updated: true };
     }
 
-    const docRef = db.collection(this.collectionName).doc(`player_${playerIdHash}`);
+    const docRef = db.collection(this.collectionName).doc(`player_${gameId}_${playerIdHash}`);
     return db.runTransaction(async (tx) => {
       const snap = await tx.get(docRef);
       if (!snap.exists) {
-        tx.set(docRef, publicEntry);
+        tx.set(docRef, { ...publicEntry, gameId });
         return { entry: publicEntry, updated: true };
       }
       const existing = toPublicScore(snap.data() as StoredScoreRecord);
@@ -214,7 +266,7 @@ export class FirestoreLeaderboardStore implements LeaderboardStore {
         return { entry: existing, updated: false };
       }
       const merged: ScoreEntry = { ...publicEntry, id: existing.id };
-      tx.set(docRef, merged);
+      tx.set(docRef, { ...merged, gameId });
       return { entry: merged, updated: true };
     });
   }

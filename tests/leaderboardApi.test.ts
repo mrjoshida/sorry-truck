@@ -539,3 +539,110 @@ describe('MPA static file serving', () => {
     }
   });
 });
+
+describe('Multi-game leaderboard isolation', () => {
+  it('keeps independent PBs, caches, validation, and top-100 pruning per gameId', async () => {
+    const app = createApp({ store: new MemoryLeaderboardStore(), serveStatic: false });
+
+    const se = await app.request('/api/leaderboard', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.1.0.1' },
+      body: JSON.stringify({
+        gameId: 'sorry-world',
+        name: 'SE_DRIVER',
+        apologiesOwed: 180_000,
+        apologiesYelled: 7,
+        maxStars: 3,
+        survivalSec: 40,
+        playerId: 'shared-hono-player-1',
+      }),
+    });
+    expect(se.status).toBe(201);
+
+    const hr = await app.request('/api/leaderboard', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.1.0.1' },
+      body: JSON.stringify({
+        gameId: 'hog-rash',
+        name: 'HOG_RIDER',
+        apologiesOwed: 320_000,
+        apologiesYelled: 4,
+        maxStars: 0,
+        survivalSec: 55,
+        playerId: 'shared-hono-player-1',
+      }),
+    });
+    expect(hr.status).toBe(201);
+
+    const badGet = await app.request('/api/leaderboard?game=bogus');
+    expect(badGet.status).toBe(400);
+    expect(((await badGet.json()) as { error: string }).error).toBe('invalid_game_id');
+
+    const badPost = await app.request('/api/leaderboard', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.1.0.2' },
+      body: JSON.stringify({
+        gameId: 'bogus',
+        name: 'NOPE',
+        apologiesOwed: 5000,
+        apologiesYelled: 1,
+        maxStars: 1,
+        survivalSec: 12,
+      }),
+    });
+    expect(badPost.status).toBe(400);
+    expect(((await badPost.json()) as { error: string }).error).toBe('invalid_game_id');
+
+    const seRes = (await (await app.request('/api/leaderboard')).json()) as {
+      gameId: string;
+      scores: Array<{ name: string }>;
+    };
+    expect(seRes.gameId).toBe('sorry-world');
+    expect(seRes.scores.map((s) => s.name)).toEqual(['SE_DRIVER']);
+
+    const hrRes = (await (await app.request('/api/leaderboard?game=hog-rash')).json()) as {
+      gameId: string;
+      scores: Array<{ name: string }>;
+    };
+    expect(hrRes.gameId).toBe('hog-rash');
+    expect(hrRes.scores.map((s) => s.name)).toEqual(['HOG_RIDER']);
+
+    // Verify per-game pruning on LocalFileLeaderboardStore preserves sorry-world entries
+    const dir = mkdtempSync(join(tmpdir(), 'sorry-truck-multigame-'));
+    try {
+      const fileStore = new LocalFileLeaderboardStore(join(dir, 'lb.json'));
+      await fileStore.upsertScore(
+        {
+          id: 'se-keep',
+          name: 'SE_KEEP',
+          apologiesOwed: 5000,
+          apologiesYelled: 1,
+          maxStars: 1,
+          survivalSec: 10,
+          createdAt: '2026-12-29T00:00:00.000Z',
+        },
+        null,
+        'sorry-world',
+      );
+      for (let i = 0; i < 105; i++) {
+        await fileStore.upsertScore(
+          {
+            id: `hr-${i}`,
+            name: `HR_${i}`,
+            apologiesOwed: 1000 + i,
+            apologiesYelled: 1,
+            maxStars: 0,
+            survivalSec: 10,
+            createdAt: '2026-12-29T00:00:01.000Z',
+          },
+          null,
+          'hog-rash',
+        );
+      }
+      expect((await fileStore.listTop(25, 'sorry-world')).map((s) => s.name)).toEqual(['SE_KEEP']);
+      expect((await fileStore.listTop(100, 'hog-rash')).length).toBe(100);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

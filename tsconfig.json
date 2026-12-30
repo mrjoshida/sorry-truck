@@ -2,7 +2,9 @@
   "files": [],
   "references": [
     { "path": "./packages/shared/tsconfig.json" },
+    { "path": "./apps/hub/tsconfig.json" },
     { "path": "./apps/small-earth/tsconfig.json" },
+    { "path": "./apps/hog-rash/tsconfig.json" },
     { "path": "./tsconfig.server.json" },
     { "path": "./tsconfig.tests.json" }
   ]

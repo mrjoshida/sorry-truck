@@ -1,3 +1,5 @@
+export type GameId = 'sorry-world' | 'hog-rash';
+
 export type VocalTier = 't1' | 't2' | 't3' | 't4' | 'busted';
 
 export type JobFormId = 'stock' | 'logging' | 'dozer' | 'tanker' | 'broadcast';

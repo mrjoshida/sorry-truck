@@ -1,6 +1,8 @@
 import {
   hashPlayerId,
   logLeaderboardRejection,
+  parseGameId,
+  type GameId,
   validateScoreSubmission,
 } from '../server/leaderboardValidation';
 
@@ -114,26 +116,33 @@ function mapRow(row: ScoreRow): ScoreEntry {
   };
 }
 
-async function handleGetLeaderboard(env: Env): Promise<Response> {
+async function handleGetLeaderboard(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const gameCheck = parseGameId(url.searchParams.get('game'));
+  if (!gameCheck.ok) {
+    return json({ error: gameCheck.error }, 400);
+  }
+  const gameId = gameCheck.gameId;
   try {
     const { results } = await env.DB.prepare(
       `SELECT id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at
        FROM scores
+       WHERE game_id = ?
        ORDER BY apologies_owed DESC, survival_sec DESC, created_at ASC
        LIMIT ?`,
     )
-      .bind(LEADERBOARD_LIMIT)
+      .bind(gameId, LEADERBOARD_LIMIT)
       .all<ScoreRow>();
 
     const scores = (results ?? []).map(mapRow);
     return json(
-      { scores },
+      { gameId, scores },
       200,
       { 'Cache-Control': `public, max-age=${CACHE_TTL_SEC}, s-maxage=${CACHE_TTL_SEC}` },
     );
   } catch (err) {
-    console.error(JSON.stringify({ event: 'leaderboard_read_failed', error: String(err) }));
-    return json({ scores: [], error: 'store_unavailable' }, 503);
+    console.error(JSON.stringify({ event: 'leaderboard_read_failed', gameId, error: String(err) }));
+    return json({ gameId, scores: [], error: 'store_unavailable' }, 503);
   }
 }
 
@@ -198,6 +207,7 @@ async function handlePostLeaderboard(
     return json({ error: 'store_unavailable' }, 503);
   }
 
+  const gameId: GameId = validated.gameId;
   const playerIdHash = validated.playerId ? await hashPlayerId(validated.playerId) : null;
   const entry: ScoreEntry = {
     id: crypto.randomUUID(),
@@ -215,9 +225,9 @@ async function handlePostLeaderboard(
 
     if (playerIdHash) {
       const writeResult = await env.DB.prepare(
-        `INSERT INTO scores (id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at, player_id_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(player_id_hash) WHERE player_id_hash IS NOT NULL DO UPDATE SET
+        `INSERT INTO scores (id, game_id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at, player_id_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(game_id, player_id_hash) WHERE player_id_hash IS NOT NULL DO UPDATE SET
            name = excluded.name,
            apologies_owed = excluded.apologies_owed,
            apologies_yelled = excluded.apologies_yelled,
@@ -228,6 +238,7 @@ async function handlePostLeaderboard(
       )
         .bind(
           entry.id,
+          gameId,
           entry.name,
           entry.apologiesOwed,
           entry.apologiesYelled,
@@ -242,18 +253,19 @@ async function handlePostLeaderboard(
       const stored = await env.DB.prepare(
         `SELECT id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at
          FROM scores
-         WHERE player_id_hash = ?`,
+         WHERE game_id = ? AND player_id_hash = ?`,
       )
-        .bind(playerIdHash)
+        .bind(gameId, playerIdHash)
         .first<ScoreRow>();
       canonicalEntry = stored ? mapRow(stored) : updated ? entry : null;
     } else {
       await env.DB.prepare(
-        `INSERT INTO scores (id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at, player_id_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+        `INSERT INTO scores (id, game_id, name, apologies_owed, apologies_yelled, max_stars, survival_sec, created_at, player_id_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       )
         .bind(
           entry.id,
+          gameId,
           entry.name,
           entry.apologiesOwed,
           entry.apologiesYelled,
@@ -264,7 +276,7 @@ async function handlePostLeaderboard(
         .run();
     }
 
-    // Keep D1 storage tiny forever asynchronously
+    // Keep D1 storage tiny forever asynchronously, pruning strictly per game
     const cleanupTasks: Array<Promise<unknown>> = [
       env.DB.prepare('DELETE FROM rate_limits WHERE window_start_ms < ?')
         .bind(nowMs - RATE_WINDOW_MS * 10)
@@ -273,19 +285,19 @@ async function handlePostLeaderboard(
     if (updated) {
       cleanupTasks.push(
         env.DB.prepare(
-          `DELETE FROM scores WHERE id NOT IN (
-             SELECT id FROM scores ORDER BY apologies_owed DESC, survival_sec DESC, created_at ASC LIMIT ?
+          `DELETE FROM scores WHERE game_id = ? AND id NOT IN (
+             SELECT id FROM scores WHERE game_id = ? ORDER BY apologies_owed DESC, survival_sec DESC, created_at ASC LIMIT ?
            )`,
         )
-          .bind(PRUNE_KEEP_ROWS)
+          .bind(gameId, gameId, PRUNE_KEEP_ROWS)
           .run(),
       );
     }
     ctx.waitUntil(Promise.all(cleanupTasks));
 
-    return json({ entry: canonicalEntry, updated }, updated ? 201 : 200);
+    return json({ gameId, entry: canonicalEntry, updated }, updated ? 201 : 200);
   } catch (err) {
-    console.error(JSON.stringify({ event: 'leaderboard_write_failed', error: String(err) }));
+    console.error(JSON.stringify({ event: 'leaderboard_write_failed', gameId, error: String(err) }));
     return json({ error: 'store_write_failed' }, 503);
   }
 }
@@ -318,7 +330,7 @@ export default {
         });
       }
       if (request.method === 'GET') {
-        return handleGetLeaderboard(env);
+        return handleGetLeaderboard(request, env);
       }
       if (request.method === 'POST') {
         return handlePostLeaderboard(request, env, ctx);

@@ -17,6 +17,10 @@ export const HARD_SCORE_CAP = 2_000_000_000;
 export const ZERO_ACTIVITY_SCORE_THRESHOLD = 1_000_000;
 export const MIN_SCORE_FOR_STARS_CHECK = 250_000;
 
+export const ALLOWED_GAME_IDS = ['sorry-world', 'hog-rash'] as const;
+export type GameId = (typeof ALLOWED_GAME_IDS)[number];
+export const DEFAULT_GAME_ID: GameId = 'sorry-world';
+
 export const MAX_APOLOGIES_YELLED = 2000;
 export const MAX_SURVIVAL_SEC = 3600;
 export const MIN_SURVIVAL_SEC = 1;
@@ -25,6 +29,7 @@ const PLAYER_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 export type LeaderboardValidationError =
   | 'invalid_json'
+  | 'invalid_game_id'
   | 'invalid_name'
   | 'invalid_numbers'
   | 'out_of_range'
@@ -32,6 +37,7 @@ export type LeaderboardValidationError =
   | 'implausible_score';
 
 export interface ValidatedScoreSubmission {
+  gameId: GameId;
   name: string;
   apologiesOwed: number;
   apologiesYelled: number;
@@ -46,6 +52,7 @@ export interface ValidatedScoreSubmission {
 
 export interface RejectionLogMeta {
   reason: LeaderboardValidationError;
+  gameId?: string;
   survivalSec?: number;
   apologiesOwed?: number;
   maxPlausibleScore?: number;
@@ -87,6 +94,18 @@ export async function hashPlayerId(playerId: string): Promise<string> {
   ).join('');
 }
 
+export function parseGameId(
+  raw: unknown,
+): { ok: true; gameId: GameId } | { ok: false; error: 'invalid_game_id' } {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, gameId: DEFAULT_GAME_ID };
+  }
+  if (typeof raw === 'string' && (ALLOWED_GAME_IDS as readonly string[]).includes(raw)) {
+    return { ok: true, gameId: raw as GameId };
+  }
+  return { ok: false, error: 'invalid_game_id' };
+}
+
 export function validatePlayerId(
   raw: unknown,
 ): { ok: true; playerId: string | null } | { ok: false; error: 'invalid_player_id' } {
@@ -116,9 +135,18 @@ function parseOptionalCount(
 
 export function validateScoreSubmission(body: Record<string, unknown>): ValidationResult {
   const buildId = sanitizeBuildId(body.buildId);
+  const gameCheck = parseGameId(body.gameId);
+  if (!gameCheck.ok) {
+    return {
+      ok: false,
+      error: gameCheck.error,
+      meta: { reason: gameCheck.error, buildId },
+    };
+  }
+  const gameId = gameCheck.gameId;
   const name = sanitizePlayerName(body.name);
   if (!name || name.length < 1) {
-    return { ok: false, error: 'invalid_name', meta: { reason: 'invalid_name', buildId } };
+    return { ok: false, error: 'invalid_name', meta: { reason: 'invalid_name', gameId, buildId } };
   }
 
   const apologiesOwed = body.apologiesOwed;
@@ -240,12 +268,13 @@ export function validateScoreSubmission(body: Record<string, unknown>): Validati
     };
   }
 
-  if (roundedStars === 0 && roundedOwed >= MIN_SCORE_FOR_STARS_CHECK) {
+  if (gameId === 'sorry-world' && roundedStars === 0 && roundedOwed >= MIN_SCORE_FOR_STARS_CHECK) {
     return {
       ok: false,
       error: 'implausible_score',
       meta: {
         reason: 'implausible_score',
+        gameId,
         survivalSec: roundedSurvival,
         apologiesOwed: roundedOwed,
         maxPlausibleScore,
@@ -259,6 +288,7 @@ export function validateScoreSubmission(body: Record<string, unknown>): Validati
 
   const noSpins = midairSpinsCheck.value === null || midairSpinsCheck.value === 0;
   if (
+    gameId === 'sorry-world' &&
     propsCheck.value !== null &&
     copsCheck.value !== null &&
     propsCheck.value === 0 &&
@@ -271,6 +301,7 @@ export function validateScoreSubmission(body: Record<string, unknown>): Validati
       error: 'implausible_score',
       meta: {
         reason: 'implausible_score',
+        gameId,
         survivalSec: roundedSurvival,
         apologiesOwed: roundedOwed,
         maxPlausibleScore,
@@ -285,6 +316,7 @@ export function validateScoreSubmission(body: Record<string, unknown>): Validati
   return {
     ok: true,
     data: {
+      gameId,
       name,
       apologiesOwed: roundedOwed,
       apologiesYelled: Math.min(MAX_APOLOGIES_YELLED, Math.round(apologiesYelled)),
@@ -310,6 +342,7 @@ export function logLeaderboardRejection(
     error,
     reason: meta.reason,
   };
+  if (meta.gameId !== undefined) safeMeta.gameId = meta.gameId;
   if (meta.survivalSec !== undefined) safeMeta.survivalSec = meta.survivalSec;
   if (meta.apologiesOwed !== undefined) safeMeta.apologiesOwed = meta.apologiesOwed;
   if (meta.maxPlausibleScore !== undefined) safeMeta.maxPlausibleScore = meta.maxPlausibleScore;

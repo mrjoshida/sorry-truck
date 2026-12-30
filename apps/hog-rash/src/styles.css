@@ -1,0 +1,229 @@
+@import '@sorry-truck/shared/ui/tokens.css';
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background: var(--bg-dark);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+}
+
+body {
+  background-image:
+    radial-gradient(circle at 85% 12%, rgba(255, 90, 0, 0.22), transparent 44%),
+    radial-gradient(circle at 12% 90%, rgba(255, 43, 214, 0.16), transparent 46%),
+    linear-gradient(180deg, #161024 0%, #0e1318 100%);
+}
+
+.hr-shell {
+  min-height: 100dvh;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: max(16px, env(safe-area-inset-top)) clamp(16px, 4vw, 36px) max(26px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.hr-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hr-hub-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  color: var(--cream);
+  background: rgba(12, 16, 22, 0.9);
+  border: 2px solid var(--cream);
+  padding: 7px 12px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  box-shadow: 3px 3px 0 #000;
+  white-space: nowrap;
+}
+
+.hr-hub-link:hover {
+  color: var(--hazard-yellow);
+  border-color: var(--hazard-yellow);
+}
+
+.hr-hub-link:focus-visible {
+  outline: 2px solid var(--hazard-yellow);
+  outline-offset: 2px;
+}
+
+.hr-main {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.hr-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.hr-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.4rem, 6vw, 4.4rem);
+  font-weight: 400;
+  line-height: 0.98;
+  color: var(--sorry-red);
+  background: var(--cream);
+  padding: 0.16em 0.42em;
+  border: 4px solid var(--ink);
+  box-shadow:
+    inset 0 0 0 4px var(--cream),
+    inset 0 0 0 8px var(--sorry-red),
+    8px 8px 0 var(--ink);
+  transform: rotate(-1.5deg);
+}
+
+.hr-sub {
+  margin: 6px 0 0;
+  max-width: 64ch;
+  color: #cbd5e1;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.hr-panel {
+  background: #141c27;
+  border: 3px solid var(--paper);
+  box-shadow: 6px 6px 0 var(--ink);
+  padding: 18px;
+}
+
+.hr-panel h2 {
+  margin: 0 0 14px;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--hazard-yellow);
+}
+
+.hr-bikes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 14px;
+}
+
+.hr-bike-card {
+  border: 2px solid #3c516a;
+  background: #0f1620;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hr-bike-accent {
+  width: 36px;
+  height: 6px;
+  border: 1px solid var(--ink);
+}
+
+.hr-bike-card h3 {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 400;
+  color: var(--cream);
+}
+
+.hr-bike-style {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--hazard-yellow);
+}
+
+.hr-bike-card p {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #b8c6d8;
+}
+
+.hr-lower-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 18px;
+}
+
+.hr-weapons-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hr-weapons-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.78rem;
+  padding: 7px 10px;
+  background: #0f1620;
+  border: 1px solid #3c516a;
+}
+
+.hr-weapons-list strong {
+  color: var(--cream);
+  white-space: nowrap;
+}
+
+.hr-weapons-list span {
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.hr-lb-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hr-lb-list li {
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  font-size: 0.78rem;
+  padding: 6px 10px;
+  background: #0f1620;
+  border: 1px solid #3c516a;
+}
+
+.hr-lb-list .hr-lb-empty {
+  display: block;
+  text-align: center;
+  color: var(--text-muted);
+  padding: 14px 8px;
+}
+
+.hr-lb-cash {
+  color: var(--cash-green);
+  font-weight: 700;
+}

@@ -11,7 +11,9 @@ import {
 import {
   hashPlayerId,
   logLeaderboardRejection,
+  parseGameId,
   sanitizePlayerName,
+  type GameId,
   validateScoreSubmission,
 } from './leaderboardValidation.js';
 
@@ -48,7 +50,11 @@ function cacheControlForPath(reqPath: string, ext: string): string {
   if (reqPath.startsWith('/assets/models/') || reqPath.startsWith('/assets/audio/')) {
     return 'public, max-age=0, must-revalidate';
   }
-  if (reqPath.startsWith('/assets/decoders/') || reqPath.startsWith('/assets/')) {
+  if (
+    reqPath.startsWith('/assets/decoders/') ||
+    reqPath.startsWith('/assets/') ||
+    /^\/[^/]+\/assets\//.test(reqPath)
+  ) {
     return 'public, max-age=31536000, immutable';
   }
   return 'public, max-age=60';
@@ -116,8 +122,7 @@ export function createApp(opts: AppOptions = {}): Hono {
   const serveStatic = opts.serveStatic ?? true;
   const cacheTtlMs = opts.cacheTtlMs ?? 15_000;
 
-  let cachedScores: ScoreEntry[] | null = null;
-  let cachedAt = 0;
+  const cachedByGame = new Map<GameId, { scores: ScoreEntry[]; at: number }>();
 
   // In-memory per-IP rate limiters: 5 valid submissions/min + 20 invalid/min throttle
   const rateBuckets = new Map<string, number[]>();
@@ -138,22 +143,27 @@ export function createApp(opts: AppOptions = {}): Hono {
   );
 
   app.get('/api/leaderboard', async (c) => {
+    const gameCheck = parseGameId(c.req.query('game'));
+    if (!gameCheck.ok) {
+      return c.json({ error: gameCheck.error }, 400);
+    }
+    const gameId = gameCheck.gameId;
     const now = Date.now();
-    if (cachedScores && now - cachedAt < cacheTtlMs) {
-      return c.json({ scores: cachedScores, cached: true }, 200, {
+    const cached = cachedByGame.get(gameId);
+    if (cached && now - cached.at < cacheTtlMs) {
+      return c.json({ gameId, scores: cached.scores, cached: true }, 200, {
         'Cache-Control': leaderboardCacheHeader,
       });
     }
     try {
-      const scores = await store.listTop(25);
-      cachedScores = scores;
-      cachedAt = now;
-      return c.json({ scores, cached: false }, 200, {
+      const scores = await store.listTop(25, gameId);
+      cachedByGame.set(gameId, { scores, at: now });
+      return c.json({ gameId, scores, cached: false }, 200, {
         'Cache-Control': leaderboardCacheHeader,
       });
     } catch (err) {
       console.error('Leaderboard read failed:', err);
-      return c.json({ scores: cachedScores ?? [], error: 'store_unavailable' }, 503);
+      return c.json({ gameId, scores: cached?.scores ?? [], error: 'store_unavailable' }, 503);
     }
   });
 
@@ -212,11 +222,14 @@ export function createApp(opts: AppOptions = {}): Hono {
     };
 
     try {
-      const result = await store.upsertScore(entry, playerIdHash);
+      const result = await store.upsertScore(entry, playerIdHash, validated.gameId);
       if (result.updated) {
-        cachedScores = null; // Invalidate read cache so new PB appears immediately!
+        cachedByGame.delete(validated.gameId); // Invalidate only the affected game's read cache
       }
-      return c.json({ entry: result.entry, updated: result.updated }, result.updated ? 201 : 200);
+      return c.json(
+        { gameId: validated.gameId, entry: result.entry, updated: result.updated },
+        result.updated ? 201 : 200,
+      );
     } catch (err) {
       // Roll back the reserved slot only if the store itself failed
       const idx = recent.indexOf(now);

@@ -92,6 +92,46 @@ body {
   width: 100%;
 }
 
+.title-top-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.title-hub-link {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.74rem;
+  letter-spacing: 0.1em;
+  color: var(--cream);
+  background: rgba(12, 16, 22, 0.76);
+  border: 2px solid var(--cream);
+  border-radius: 2px;
+  padding: 6px 10px;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.8);
+  transition: transform 0.1s ease;
+}
+
+.title-hub-link:hover {
+  background: rgba(12, 16, 22, 0.92);
+  color: var(--hazard-yellow);
+  border-color: var(--hazard-yellow);
+  transform: translate(-1px, -1px);
+}
+
+.title-hub-link:focus-visible {
+  outline: 2px solid var(--hazard-yellow);
+  outline-offset: 2px;
+}
+
 .title-mute-btn {
   pointer-events: auto;
   display: inline-flex;
@@ -1935,6 +1975,8 @@ dialog::backdrop {
 .citation-meta-line {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 6px;
   font-size: 0.6rem;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -1942,6 +1984,17 @@ dialog::backdrop {
   border-bottom: 2px solid #18181b;
   padding-bottom: 0.2rem;
   margin-bottom: 0.3rem;
+}
+
+.citation-hub-link {
+  color: var(--sorry-red);
+  text-decoration: none;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.citation-hub-link:hover {
+  text-decoration: underline;
 }
 
 .busted-stamp {
@@ -2692,25 +2745,35 @@ dialog::backdrop {
   }
 
   .title-top-bar {
-    gap: 8px;
+    gap: 6px;
+  }
+
+  .title-top-left {
+    gap: 5px;
+  }
+
+  .title-hub-link {
+    padding: 5px 6px;
+    font-size: 0.56rem;
+    letter-spacing: 0.05em;
   }
 
   .title-mute-btn {
-    padding: 5px 8px;
-    font-size: 0.62rem;
-    letter-spacing: 0.07em;
-    gap: 4px;
+    padding: 5px 6px;
+    font-size: 0.56rem;
+    letter-spacing: 0.05em;
+    gap: 3px;
   }
 
   .title-mute-btn .mute-svg {
-    width: 11px;
-    height: 11px;
+    width: 10px;
+    height: 10px;
   }
 
   .broadcast-bug {
-    font-size: 0.62rem;
-    letter-spacing: 0.07em;
-    gap: 5px;
+    font-size: 0.54rem;
+    letter-spacing: 0.04em;
+    gap: 4px;
   }
 
   .live-dot {
