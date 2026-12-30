@@ -1,0 +1,272 @@
+import { getBikeDef, type BikeId } from '../meta';
+import { GUARDRAIL_OFFSET_X, ROAD_HALF_WIDTH, type ChunkHazard } from '../world/HighwaySpline';
+
+export interface BikeInput {
+  throttle: number; // -1..1
+  steer: number; // -1..1 (positive = right)
+  boost: boolean;
+  brake: boolean;
+}
+
+export interface PlayerBikeState {
+  bikeId: BikeId;
+  s: number;
+  lateralX: number;
+  lateralVel: number;
+  speedMps: number;
+  baseTopSpeedMps: number;
+  accelMps2: number;
+  handling: number;
+  leanRad: number;
+  wheelieRad: number;
+  airborneY: number;
+  verticalVel: number;
+  airTimeSec: number;
+  totalAirRamps: number;
+  hp: number;
+  maxHp: number;
+  nitro: number;
+  nitroActiveTimer: number;
+  oilWobbleTimer: number;
+  hitFlashTimer: number;
+  invulnTimer: number;
+  busted: boolean;
+  wheelSpinRad: number;
+  steerRad: number;
+}
+
+export interface BikeStepEvent {
+  type: 'ramp_launch' | 'ramp_land' | 'boost_arch' | 'oil_slick' | 'guardrail_scrape' | 'barrier_hit' | 'busted';
+  amount?: number;
+}
+
+export function createInitialBikeState(bikeId: BikeId): PlayerBikeState {
+  const def = getBikeDef(bikeId);
+  return {
+    bikeId,
+    s: 12,
+    lateralX: 1.4,
+    lateralVel: 0,
+    speedMps: 0,
+    baseTopSpeedMps: def.topSpeedMps,
+    accelMps2: def.accelMps2,
+    handling: def.handling,
+    leanRad: 0,
+    wheelieRad: 0,
+    airborneY: 0,
+    verticalVel: 0,
+    airTimeSec: 0,
+    totalAirRamps: 0,
+    hp: def.maxHp,
+    maxHp: def.maxHp,
+    nitro: 45,
+    nitroActiveTimer: 0,
+    oilWobbleTimer: 0,
+    hitFlashTimer: 0,
+    invulnTimer: 0,
+    busted: false,
+    wheelSpinRad: 0,
+    steerRad: 0,
+  };
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  if (!Number.isFinite(v)) return lo;
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+export function applyBikeDamage(state: PlayerBikeState, damage: number, events: BikeStepEvent[], ignoreInvuln = false): boolean {
+  if (state.busted || damage <= 0) return false;
+  if (!ignoreInvuln && state.invulnTimer > 0) return false;
+  state.hp = Math.max(0, state.hp - damage);
+  state.hitFlashTimer = 0.28;
+  state.invulnTimer = 0.72;
+  if (state.hp <= 0) {
+    state.busted = true;
+    state.nitroActiveTimer = 0;
+    events.push({ type: 'busted' });
+  }
+  return true;
+}
+
+export function stepBikePhysics(
+  state: PlayerBikeState,
+  input: BikeInput,
+  dtRaw: number,
+  hazards: readonly ChunkHazard[],
+  consumedHazards: Set<string>,
+  autoCruise = true,
+  timeSec = 0,
+): BikeStepEvent[] {
+  const dt = clamp(dtRaw, 0, 0.05);
+  const events: BikeStepEvent[] = [];
+
+  state.hitFlashTimer = Math.max(0, state.hitFlashTimer - dt);
+  state.invulnTimer = Math.max(0, state.invulnTimer - dt);
+  state.oilWobbleTimer = Math.max(0, state.oilWobbleTimer - dt);
+  state.nitroActiveTimer = Math.max(0, state.nitroActiveTimer - dt);
+
+  if (state.busted) {
+    state.speedMps = Math.max(0, state.speedMps - 28 * dt);
+    state.s += state.speedMps * dt;
+    state.wheelSpinRad += (state.speedMps / 0.43) * dt;
+    if (state.airborneY > 0 || state.verticalVel > 0) {
+      state.verticalVel -= 26.0 * dt;
+      state.airborneY += state.verticalVel * dt;
+      if (state.airborneY <= 0) {
+        state.airborneY = 0;
+        state.verticalVel = 0;
+      }
+    }
+    state.leanRad += (1.15 - state.leanRad) * Math.min(1, dt * 4.5);
+    return events;
+  }
+
+  // Trigger nitro burst if requested and fueled (threshold matches deduction)
+  if (input.boost && state.nitro >= 22 && state.nitroActiveTimer <= 0.05) {
+    state.nitroActiveTimer = 1.65;
+    state.nitro = Math.max(0, state.nitro - 22);
+  }
+  const boostMult = state.nitroActiveTimer > 0 ? 1.28 : 1.0;
+  const maxSpeed = state.baseTopSpeedMps * boostMult;
+
+  // Longitudinal speed: arcade infinite-runner auto-cruise keeps pace fast unless braking
+  const wantsBrake = input.brake || input.throttle < -0.2;
+  const cruiseFloor = autoCruise ? state.baseTopSpeedMps * 0.56 : 0;
+
+  if (wantsBrake) {
+    state.speedMps = Math.max(14, state.speedMps - 34 * dt);
+  } else if (state.nitroActiveTimer > 0) {
+    state.speedMps = Math.min(maxSpeed, state.speedMps + state.accelMps2 * 1.9 * dt);
+  } else if (input.throttle > 0.1 || state.speedMps < cruiseFloor) {
+    const accel = input.throttle > 0.1 ? state.accelMps2 : state.accelMps2 * 0.85;
+    state.speedMps = Math.min(maxSpeed, state.speedMps + accel * dt);
+  } else {
+    // Gentle coasting toward 72% top speed for crisp arcade pacing
+    const target = state.baseTopSpeedMps * 0.72;
+    state.speedMps += (target - state.speedMps) * Math.min(1, dt * 0.85);
+  }
+
+  // Slow passive nitro trickle so players stay engaged
+  state.nitro = Math.min(100, state.nitro + dt * 1.8);
+
+  // Steering & counter-lean with oil-slick wobble hazard
+  const steerInput = clamp(input.steer, -1, 1);
+  const wobble = state.oilWobbleTimer > 0 ? Math.sin(timeSec * 24) * 5.6 * (state.oilWobbleTimer / 0.9) : 0;
+  const airControl = state.airborneY > 0.05 ? 0.55 : 1.0;
+  const targetLatVel = steerInput * 11.4 * state.handling * airControl + wobble;
+  state.lateralVel += (targetLatVel - state.lateralVel) * Math.min(1, dt * 10.5 * state.handling);
+
+  state.s += state.speedMps * dt;
+  state.lateralX += state.lateralVel * dt;
+  state.wheelSpinRad += (state.speedMps / 0.43) * dt;
+
+  // Leaning & steering visuals
+  const targetLean = clamp(-state.lateralVel * 0.046, -0.46, 0.46);
+  state.leanRad += (targetLean - state.leanRad) * Math.min(1, dt * 11.0);
+  state.steerRad += (clamp(-steerInput * 0.24, -0.28, 0.28) - state.steerRad) * Math.min(1, dt * 12.0);
+
+  // Guardrail containment & spark scrape
+  const edgeLimit = GUARDRAIL_OFFSET_X - 0.88;
+  if (Math.abs(state.lateralX) > edgeLimit) {
+    state.lateralX = Math.sign(state.lateralX) * edgeLimit;
+    state.lateralVel *= -0.22;
+    state.speedMps = Math.max(18, state.speedMps - 8.5 * dt);
+    events.push({ type: 'guardrail_scrape' });
+  }
+
+  // Airborne ramp gravity
+  if (state.airborneY > 0 || state.verticalVel > 0) {
+    state.airTimeSec += dt;
+    state.verticalVel -= 26.0 * dt;
+    state.airborneY += state.verticalVel * dt;
+    const targetWheelie = clamp(state.verticalVel * 0.022, -0.14, 0.34);
+    state.wheelieRad += (targetWheelie - state.wheelieRad) * Math.min(1, dt * 10);
+    if (state.airborneY <= 0) {
+      state.airborneY = 0;
+      state.verticalVel = 0;
+      const airBonus = Math.round(clamp(state.airTimeSec, 0.2, 3.0) * 180);
+      state.airTimeSec = 0;
+      state.nitro = Math.min(100, state.nitro + 16);
+      events.push({ type: 'ramp_land', amount: airBonus });
+    }
+  } else {
+    const targetWheelie = state.nitroActiveTimer > 0 ? 0.14 : 0;
+    state.wheelieRad += (targetWheelie - state.wheelieRad) * Math.min(1, dt * 8);
+  }
+
+  // Hazard checks (sweep-safe longitudinal margin prevents high-speed barrier tunneling)
+  const sweepMargin = Math.max(0.9, state.speedMps * dt * 0.55);
+  for (const h of hazards) {
+    if (consumedHazards.has(h.id)) continue;
+    const ds = Math.abs(state.s - h.s);
+    const dx = Math.abs(state.lateralX - h.lateralX);
+    if (ds > h.halfLength + sweepMargin || dx > h.halfWidth + 0.45) continue;
+
+    if (h.kind === 'ramp') {
+      if (state.airborneY < 0.35) {
+        consumedHazards.add(h.id);
+        state.verticalVel = Math.max(10.5, state.speedMps * 0.24);
+        state.airborneY = 0.06;
+        state.airTimeSec = 0;
+        state.totalAirRamps += 1;
+        state.wheelieRad = 0.3;
+        events.push({ type: 'ramp_launch' });
+      }
+    } else if (h.kind === 'boost_arch') {
+      consumedHazards.add(h.id);
+      state.nitro = Math.min(100, state.nitro + 28);
+      state.nitroActiveTimer = Math.max(state.nitroActiveTimer, 1.35);
+      state.speedMps = Math.min(state.baseTopSpeedMps * 1.34, state.speedMps + 10);
+      events.push({ type: 'boost_arch', amount: 150 });
+    } else if (h.kind === 'oil_slick') {
+      if (state.airborneY < 0.35) {
+        consumedHazards.add(h.id);
+        state.oilWobbleTimer = 0.9;
+        events.push({ type: 'oil_slick' });
+      }
+    } else if (h.kind === 'barrier') {
+      if (state.airborneY < 1.1) {
+        consumedHazards.add(h.id);
+        const dmg = Math.round(18 + state.speedMps * 0.32);
+        if (applyBikeDamage(state, dmg, events)) {
+          state.speedMps = Math.max(16, state.speedMps * 0.56);
+          state.lateralVel = (state.lateralX >= h.lateralX ? 1 : -1) * 7.5;
+          events.push({ type: 'barrier_hit', amount: dmg });
+        }
+      }
+    }
+  }
+
+  return events;
+}
+
+export interface NearMissTarget {
+  id: string;
+  s: number;
+  lateralX: number;
+  halfWidth: number;
+  nearMissAwarded: boolean;
+}
+
+export function checkNearMiss(
+  state: PlayerBikeState,
+  target: NearMissTarget,
+): boolean {
+  if (state.busted || target.nearMissAwarded || state.speedMps < 26) return false;
+  if (state.airborneY > 1.4) return false;
+  const ds = Math.abs(state.s - target.s);
+  const dx = Math.abs(state.lateralX - target.lateralX);
+  const minHitDx = target.halfWidth + 0.42;
+  const maxNearDx = target.halfWidth + 2.35;
+  if (ds <= 2.4 && dx > minHitDx && dx <= maxNearDx) {
+    target.nearMissAwarded = true;
+    state.nitro = Math.min(100, state.nitro + 12);
+    return true;
+  }
+  return false;
+}
+
+export function isOffShoulder(lateralX: number): boolean {
+  return Math.abs(lateralX) > ROAD_HALF_WIDTH;
+}
