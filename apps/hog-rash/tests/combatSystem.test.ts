@@ -455,4 +455,28 @@ describe('CombatSystem', () => {
     expect(cnKo[0].bountyAwarded).toBe(Math.round(400 * 1.3));
     expect(cnKo[0].callout).toMatch(/^CONE KO!/);
   });
+
+  it('awards elevated cruiser wreck payout, heal, and nitro when knocking out PATROL CRUISER', () => {
+    const state = createInitialCombatState('the-pack');
+    equipWeapon(state, 'crowbar');
+    const cruiser = makeEnemy({
+      id: 'patrol-cruiser',
+      kind: 'patrol',
+      name: 'PATROL CRUISER',
+      hp: 10,
+      maxHp: 130,
+      weaponId: null,
+      armored: true,
+      lateralX: 2.2,
+    });
+    startPlayerAttack(state, 'heavy_right');
+    for (let i = 0; i < 8; i++) stepPlayerCombat(state, 0.03, [cruiser]);
+    const hits = resolvePlayerHits(state, 50, 0, [cruiser], 400);
+    expect(hits[0].knockedOut).toBe(true);
+    expect(hits[0].bountyAwarded).toBe(1200);
+    expect(hits[0].healAmount).toBe(60);
+    expect(hits[0].nitroGain).toBe(25);
+    expect(hits[0].callout).toMatch(/^CRUISER WRECKED!/);
+    expect(state.patrolsWrecked).toBe(1);
+  });
 });

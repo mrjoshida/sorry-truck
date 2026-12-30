@@ -640,9 +640,11 @@ export function resolvePlayerHits(
       } else if (e.kind === 'patrol') {
         state.patrolsWrecked += 1;
         state.knockouts += 1;
-        bountyAwarded += awardBounty(state, Math.round(650 * coneBonus), !stolenWeapon);
-        callout = `PATROL DOWN! +$${bountyAwarded}`;
-        healAmount += 48;
+        const isCruiser = e.name === 'PATROL CRUISER';
+        bountyAwarded += awardBounty(state, Math.round((isCruiser ? 1200 : 650) * coneBonus), !stolenWeapon);
+        callout = isCruiser ? `CRUISER WRECKED! +$${bountyAwarded}` : `PATROL DOWN! +$${bountyAwarded}`;
+        healAmount += isCruiser ? 60 : 48;
+        if (isCruiser) nitroGain += 25;
       } else {
         state.knockouts += 1;
         bountyAwarded += awardBounty(state, Math.round(400 * coneBonus), !stolenWeapon);
