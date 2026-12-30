@@ -1,5 +1,11 @@
 import { getBikeDef, type BikeId } from '../meta';
-import { GUARDRAIL_OFFSET_X, ROAD_HALF_WIDTH, type ChunkHazard } from '../world/HighwaySpline';
+import {
+  GUARDRAIL_OFFSET_X,
+  ROAD_HALF_WIDTH,
+  sampleRoad,
+  type ChunkHazard,
+  type RoadSample,
+} from '../world/HighwaySpline';
 
 export interface BikeInput {
   throttle: number; // -1..1
@@ -23,6 +29,10 @@ export interface PlayerBikeState {
   verticalVel: number;
   airTimeSec: number;
   totalAirRamps: number;
+  launchedFromRamp: boolean;
+  crestHopCooldown: number;
+  draftCharge01: number;
+  draftBonusCooldown: number;
   hp: number;
   maxHp: number;
   nitro: number;
@@ -38,7 +48,16 @@ export interface PlayerBikeState {
 }
 
 export interface BikeStepEvent {
-  type: 'ramp_launch' | 'ramp_land' | 'boost_arch' | 'oil_slick' | 'guardrail_scrape' | 'barrier_hit' | 'busted';
+  type:
+    | 'ramp_launch'
+    | 'ramp_land'
+    | 'crest_hop'
+    | 'slipstream_burst'
+    | 'boost_arch'
+    | 'oil_slick'
+    | 'guardrail_scrape'
+    | 'barrier_hit'
+    | 'busted';
   amount?: number;
 }
 
@@ -59,6 +78,10 @@ export function createInitialBikeState(bikeId: BikeId): PlayerBikeState {
     verticalVel: 0,
     airTimeSec: 0,
     totalAirRamps: 0,
+    launchedFromRamp: false,
+    crestHopCooldown: 0,
+    draftCharge01: 0,
+    draftBonusCooldown: 0,
     hp: def.maxHp,
     maxHp: def.maxHp,
     nitro: 45,
@@ -97,12 +120,28 @@ export function applyBikeDamage(state: PlayerBikeState, damage: number, events: 
   state.hitFlashTimer = 0.28;
   state.invulnTimer = 1.35;
   state.sinceLastDamageSec = 0;
+  state.draftCharge01 = 0;
   if (state.hp <= 0) {
     state.busted = true;
     state.nitroActiveTimer = 0;
     events.push({ type: 'busted' });
   }
   return true;
+}
+
+export function isPlayerDrafting(
+  state: PlayerBikeState,
+  traffic: ReadonlyArray<{ active: boolean; oncoming: boolean; s: number; lateralX: number; halfWidth: number }>,
+): boolean {
+  if (state.busted || state.airborneY > 0.5 || state.speedMps < 28) return false;
+  for (const car of traffic) {
+    if (!car.active || car.oncoming) continue;
+    const ds = car.s - state.s;
+    if (ds >= 3.5 && ds <= 20.0 && Math.abs(car.lateralX - state.lateralX) <= car.halfWidth + 0.7) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function stepBikePhysics(
@@ -113,15 +152,20 @@ export function stepBikePhysics(
   consumedHazards: Set<string>,
   autoCruise = true,
   timeSec = 0,
+  roadSample?: RoadSample,
+  drafting = false,
 ): BikeStepEvent[] {
   const dt = clamp(dtRaw, 0, 0.05);
   const events: BikeStepEvent[] = [];
+  const road = roadSample ?? sampleRoad(state.s);
 
   state.hitFlashTimer = Math.max(0, state.hitFlashTimer - dt);
   state.invulnTimer = Math.max(0, state.invulnTimer - dt);
   state.healFlashTimer = Math.max(0, state.healFlashTimer - dt);
   state.oilWobbleTimer = Math.max(0, state.oilWobbleTimer - dt);
   state.nitroActiveTimer = Math.max(0, state.nitroActiveTimer - dt);
+  state.crestHopCooldown = Math.max(0, state.crestHopCooldown - dt);
+  state.draftBonusCooldown = Math.max(0, state.draftBonusCooldown - dt);
   state.sinceLastDamageSec += dt;
 
   if (!state.busted && state.hp > 0 && state.hp < state.maxHp && state.sinceLastDamageSec >= 5.5) {
@@ -144,16 +188,42 @@ export function stepBikePhysics(
     return events;
   }
 
+  const safeSlope = Number.isFinite(road.slopeRad) ? road.slopeRad : 0;
+  const safeCurv = Number.isFinite(road.curvature) ? road.curvature : 0;
+  const safeVertCurv = Number.isFinite(road.verticalCurvature) ? road.verticalCurvature : 0;
+  const wantsBrake = input.brake || input.throttle < -0.2;
+
+  // Drafting / slipstream charge & pull-out burst (blocked when braking, slow, or hit)
+  if (drafting && !wantsBrake) {
+    state.draftCharge01 = Math.min(1, state.draftCharge01 + dt / 0.85);
+    state.nitro = Math.min(100, state.nitro + dt * 6.5 * state.draftCharge01);
+  } else {
+    if (
+      state.draftCharge01 >= 0.85 &&
+      state.draftBonusCooldown <= 0 &&
+      !wantsBrake &&
+      state.speedMps >= 28 &&
+      state.hitFlashTimer <= 0.15
+    ) {
+      state.nitro = Math.min(100, state.nitro + 10);
+      state.speedMps = Math.max(state.speedMps, Math.min(state.baseTopSpeedMps * 1.24, state.speedMps + 5.5));
+      state.draftBonusCooldown = 3.0;
+      events.push({ type: 'slipstream_burst', amount: 125 });
+    }
+    state.draftCharge01 = Math.max(0, state.draftCharge01 - dt * 2.2);
+  }
+
   // Trigger nitro burst if requested and fueled (threshold matches deduction)
   if (input.boost && state.nitro >= 22 && state.nitroActiveTimer <= 0.05) {
     state.nitroActiveTimer = 1.65;
     state.nitro = Math.max(0, state.nitro - 22);
   }
   const boostMult = state.nitroActiveTimer > 0 ? 1.28 : 1.0;
-  const maxSpeed = state.baseTopSpeedMps * boostMult;
+  const draftMult = 1 + state.draftCharge01 * 0.08;
+  const downhillBonus = safeSlope < 0 ? Math.min(0.04, -safeSlope * 0.5) : 0;
+  const maxSpeed = state.baseTopSpeedMps * boostMult * draftMult * (1 + downhillBonus);
 
   // Longitudinal speed: arcade infinite-runner auto-cruise keeps pace fast unless braking
-  const wantsBrake = input.brake || input.throttle < -0.2;
   const cruiseFloor = autoCruise ? state.baseTopSpeedMps * 0.56 : 0;
 
   if (wantsBrake) {
@@ -169,22 +239,29 @@ export function stepBikePhysics(
     state.speedMps += (target - state.speedMps) * Math.min(1, dt * 0.85);
   }
 
+  // Slope gravity feel on grounded bikes
+  if (state.airborneY <= 0.05) {
+    state.speedMps = clamp(state.speedMps - Math.sin(safeSlope) * 24 * dt, 14, maxSpeed * 1.05);
+  }
+
   // Slow passive nitro trickle so players stay engaged
   state.nitro = Math.min(100, state.nitro + dt * 1.8);
 
-  // Steering & counter-lean with oil-slick wobble hazard
+  // Steering & counter-lean with centrifugal corner drift and oil-slick wobble hazard
   const steerInput = clamp(input.steer, -1, 1);
   const wobble = state.oilWobbleTimer > 0 ? Math.sin(timeSec * 24) * 5.6 * (state.oilWobbleTimer / 0.9) : 0;
   const airControl = state.airborneY > 0.05 ? 0.55 : 1.0;
-  const targetLatVel = steerInput * 11.4 * state.handling * airControl + wobble;
+  const airCornerScale = state.airborneY > 0.15 ? 0.35 : 1.0;
+  const centrifugalVel = clamp(-safeCurv * state.speedMps * state.speedMps * 1.45, -5.2, 5.2) * airCornerScale;
+  const targetLatVel = steerInput * 11.4 * state.handling * airControl + centrifugalVel + wobble;
   state.lateralVel += (targetLatVel - state.lateralVel) * Math.min(1, dt * 10.5 * state.handling);
 
   state.s += state.speedMps * dt;
   state.lateralX += state.lateralVel * dt;
   state.wheelSpinRad += (state.speedMps / 0.43) * dt;
 
-  // Leaning & steering visuals
-  const targetLean = clamp(-state.lateralVel * 0.046, -0.46, 0.46);
+  // Leaning & steering visuals (holding a line against corner drift still leans visibly into the turn)
+  const targetLean = clamp(-steerInput * 0.20 - state.lateralVel * 0.032, -0.46, 0.46);
   state.leanRad += (targetLean - state.leanRad) * Math.min(1, dt * 11.0);
   state.steerRad += (clamp(-steerInput * 0.24, -0.28, 0.28) - state.steerRad) * Math.min(1, dt * 12.0);
 
@@ -197,7 +274,24 @@ export function stepBikePhysics(
     events.push({ type: 'guardrail_scrape' });
   }
 
-  // Airborne ramp gravity
+  // Hill-crest mini-hop at high speed
+  if (
+    state.airborneY === 0 &&
+    state.verticalVel === 0 &&
+    state.speedMps >= state.baseTopSpeedMps * 0.96 &&
+    state.crestHopCooldown <= 0 &&
+    safeVertCurv < -0.00055
+  ) {
+    state.verticalVel = clamp(-safeVertCurv * state.speedMps * state.speedMps * 1.45, 4.2, 7.6);
+    state.airborneY = 0.05;
+    state.airTimeSec = 0;
+    state.launchedFromRamp = false;
+    state.wheelieRad = 0.22;
+    state.crestHopCooldown = 2.5;
+    events.push({ type: 'crest_hop' });
+  }
+
+  // Airborne ramp & crest gravity
   if (state.airborneY > 0 || state.verticalVel > 0) {
     state.airTimeSec += dt;
     state.verticalVel -= 26.0 * dt;
@@ -207,10 +301,14 @@ export function stepBikePhysics(
     if (state.airborneY <= 0) {
       state.airborneY = 0;
       state.verticalVel = 0;
+      const fromRamp = state.launchedFromRamp;
+      state.launchedFromRamp = false;
       const airBonus = Math.round(clamp(state.airTimeSec, 0.2, 3.0) * 180);
       state.airTimeSec = 0;
-      state.nitro = Math.min(100, state.nitro + 16);
-      events.push({ type: 'ramp_land', amount: airBonus });
+      if (fromRamp) {
+        state.nitro = Math.min(100, state.nitro + 16);
+        events.push({ type: 'ramp_land', amount: airBonus });
+      }
     }
   } else {
     const targetWheelie = state.nitroActiveTimer > 0 ? 0.14 : 0;
@@ -231,6 +329,7 @@ export function stepBikePhysics(
         state.verticalVel = Math.max(10.5, state.speedMps * 0.24);
         state.airborneY = 0.06;
         state.airTimeSec = 0;
+        state.launchedFromRamp = true;
         state.totalAirRamps += 1;
         state.wheelieRad = 0.3;
         events.push({ type: 'ramp_launch' });

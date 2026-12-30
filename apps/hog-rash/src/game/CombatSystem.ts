@@ -89,6 +89,7 @@ export interface HitOutcome {
   healAmount: number;
   triggeredSorry: boolean;
   callout: string;
+  shovedEnemyIds?: string[];
 }
 
 interface AttackDurations {
@@ -467,6 +468,7 @@ export function resolvePlayerHits(
     let healAmount = 0;
     let triggeredSorry = false;
     let wasCounterSteal = false;
+    let shovedEnemyIds: string[] | undefined;
     // Dedicated Shift+Space Steal triggers at most one post-steal I'M SORRRY!! shockwave per swing
     if (isSteal && !stoleThisSwing && e.weaponId !== null) {
       stoleThisSwing = true;
@@ -495,6 +497,8 @@ export function resolvePlayerHits(
           other.hitFlashTimer = 0.22;
           other.hp = Math.max(1, other.hp - 12);
           other.hasBeenHitThisSwing = true;
+          if (!shovedEnemyIds) shovedEnemyIds = [];
+          shovedEnemyIds.push(other.id);
         }
       }
     }
@@ -584,6 +588,7 @@ export function resolvePlayerHits(
       healAmount,
       triggeredSorry,
       callout,
+      ...(shovedEnemyIds ? { shovedEnemyIds } : {}),
     });
   }
 

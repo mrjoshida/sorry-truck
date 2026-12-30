@@ -105,6 +105,7 @@ export interface RoadSample {
   slopeRad: number;
   headingRad: number;
   curvature: number;
+  verticalCurvature: number;
   biomeIndex: number;
   biome: BiomeId;
   nextBiome: BiomeId;
@@ -217,6 +218,7 @@ export function sampleRoad(s: number): RoadSample {
   const dxdS = (x2 - x0) / (safeS >= ds ? 2 * ds : ds);
   const dydS = (y2 - y0) / (safeS >= ds ? 2 * ds : ds);
   const d2xdS2 = safeS >= ds ? (x2 - 2 * x1 + x0) / (ds * ds) : 0;
+  const d2ydS2 = safeS >= ds ? (y2 - 2 * y1 + y0) / (ds * ds) : 0;
 
   // Negative sign because forward travel is along -Z; turning right (+X) tilts yaw clockwise
   const headingRad = -Math.atan(dxdS);
@@ -236,6 +238,7 @@ export function sampleRoad(s: number): RoadSample {
     slopeRad,
     headingRad,
     curvature: d2xdS2,
+    verticalCurvature: d2ydS2,
     biomeIndex,
     biome: getBiomeForIndex(biomeIndex),
     nextBiome: getBiomeForIndex(biomeIndex + 1),

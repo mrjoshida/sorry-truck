@@ -306,4 +306,17 @@ describe('CombatSystem', () => {
     expect(breakHits[0].callout).toBe('WEAPON BROKE!');
     expect(breakState.lastCallout).toBe('WEAPON BROKE!');
   });
+
+  it('records shovedEnemyIds when post-steal Sorry shockwave splashes nearby riders', () => {
+    const state = createInitialCombatState('the-pack');
+    const armed = makeEnemy({ id: 'armed-r', lateralX: 1.9, weaponId: 'crowbar' });
+    const bystander = makeEnemy({ id: 'bystander-l', lateralX: -2.4, hp: 50, maxHp: 50 });
+    startPlayerAttack(state, 'steal_right');
+    for (let i = 0; i < 6; i++) stepPlayerCombat(state, 0.02, [armed, bystander]);
+    const hits = resolvePlayerHits(state, 50, 0, [armed, bystander], 120);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].triggeredSorry).toBe(true);
+    expect(hits[0].shovedEnemyIds).toEqual(['bystander-l']);
+    expect(bystander.hp).toBe(38);
+  });
 });
