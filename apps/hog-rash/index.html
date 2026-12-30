@@ -16,37 +16,211 @@
     />
   </head>
   <body>
-    <div class="hr-shell">
-      <header class="hr-top-bar">
-        <a href="/" class="hr-hub-link" id="btn-hog-hub">&larr; GAMES</a>
+    <canvas id="hog-canvas" aria-label="Hog Rash 3D highway canvas"></canvas>
+
+    <!-- Loading Overlay -->
+    <div id="hog-loading" class="hog-loading">
+      <div class="hog-loading-card">
+        <div class="hog-logo-stamp hog-logo-sm">HOG RASH</div>
+        <p id="hog-loading-label" class="hog-loading-label">Loading highway...</p>
+        <div class="hog-loading-track"><div id="hog-loading-fill" class="hog-loading-fill"></div></div>
+      </div>
+    </div>
+
+    <!-- Title Overlay (live 3D bike showcase behind) -->
+    <div id="hog-title-overlay" class="hog-title-overlay" hidden>
+      <header class="hog-top-bar">
+        <a href="/" class="hog-chip-btn" id="btn-hog-hub">&larr; GAMES</a>
+        <div class="hog-top-actions">
+          <button type="button" class="hog-chip-btn" id="btn-hog-controls">CONTROLS</button>
+          <button type="button" class="hog-chip-btn" id="btn-hog-lb">MOST WANTED</button>
+          <button type="button" class="hog-icon-btn hog-mute-btn" id="btn-hog-mute" aria-label="Mute sound" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M11 5 6 9H2v6h4l5 4V5z" />
+              <path class="icon-sound-on" d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
+              <path class="icon-sound-off" style="display:none" d="m22 9-6 6m0-6 6 6" />
+            </svg>
+          </button>
+        </div>
       </header>
 
-      <main class="hr-main">
-        <section class="hr-hero">
-          <h1 class="hr-title">HOG RASH</h1>
-          <p class="hr-sub">Coming soon.</p>
-        </section>
+      <div class="hog-title-bottom">
+        <h1 class="hog-logo-stamp">HOG RASH</h1>
 
-        <section aria-labelledby="bikes-heading" class="hr-panel">
-          <h2 id="bikes-heading">THE BIKES</h2>
-          <div id="hr-bikes" class="hr-bikes-grid"></div>
-        </section>
-
-        <div class="hr-lower-grid">
-          <section aria-labelledby="weapons-heading" class="hr-panel">
-            <h2 id="weapons-heading">WEAPONS</h2>
-            <ul id="hr-weapons" class="hr-weapons-list"></ul>
-          </section>
-
-          <section aria-labelledby="ledger-heading" class="hr-panel">
-            <h2 id="ledger-heading">MOST WANTED</h2>
-            <ol id="hr-lb-list" class="hr-lb-list">
-              <li class="hr-lb-empty">Loading...</li>
-            </ol>
-          </section>
+        <div class="hog-bike-strip" role="group" aria-label="Choose bike">
+          <button type="button" class="hog-bike-btn is-selected" data-bike-id="the-pack" aria-pressed="true">
+            <span class="hb-accent" style="background:#ff5a00"></span>
+            <span class="hb-name">THE PACK</span>
+            <span class="hb-style">Flame Chopper</span>
+            <span class="hb-stats">SPD 3 · HVY 5</span>
+          </button>
+          <button type="button" class="hog-bike-btn" data-bike-id="pit-viper" aria-pressed="false">
+            <span class="hb-accent" style="background:#ff2bd6"></span>
+            <span class="hb-name">PIT VIPER</span>
+            <span class="hb-style">Neon Sportbike</span>
+            <span class="hb-stats">SPD 5 · HVY 3</span>
+          </button>
+          <button type="button" class="hog-bike-btn" data-bike-id="sorrry-hog" aria-pressed="false">
+            <span class="hb-accent" style="background:#39ff14"></span>
+            <span class="hb-name">SORRRY HOG</span>
+            <span class="hb-style">Skull Cruiser</span>
+            <span class="hb-stats">SPD 4 · HVY 4</span>
+          </button>
         </div>
-      </main>
+
+        <div class="hog-cta-row">
+          <button type="button" id="btn-hog-ride" class="hog-ride-btn">RIDE</button>
+          <div class="hog-settings-group" role="group" aria-label="Graphics and look">
+            <button type="button" class="hog-mini-btn is-active" data-quality="classic" aria-pressed="true">CLASSIC</button>
+            <button type="button" class="hog-mini-btn" data-quality="ultra" aria-pressed="false">ULTRA</button>
+            <button type="button" class="hog-mini-btn hog-filter-btn" aria-label="Cycle render look">
+              LOOK: <span class="hog-filter-name">DUSK</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
+
+    <!-- Gameplay HUD -->
+    <div id="hog-hud" class="hog-hud" hidden>
+      <div class="hog-hud-top">
+        <div class="hog-hud-left-top">
+          <div class="hog-bounty-row">
+            <span id="hud-bounty" class="hog-bounty">$0</span>
+            <span id="hud-combo" class="hog-combo" hidden>2x</span>
+          </div>
+          <div id="hud-stars" class="hog-stars" aria-label="Wanted level">★☆☆☆☆</div>
+        </div>
+
+        <div class="hog-hud-center-top">
+          <div id="hud-biome-toast" class="hog-biome-toast" hidden>COLUMBIA GORGE</div>
+          <div id="hud-boss-bar" class="hog-boss-bar" hidden>
+            <span id="hud-boss-name" class="hog-boss-name">IRON JAW</span>
+            <div class="hog-boss-track"><div id="hud-boss-fill" class="hog-boss-fill"></div></div>
+          </div>
+          <div id="hud-callout" class="hog-callout" hidden>KNOCKOUT!</div>
+        </div>
+
+        <div class="hog-hud-right-top">
+          <button type="button" class="hog-mini-btn hog-filter-btn" aria-label="Cycle render look">
+            <span class="hog-filter-name">DUSK</span>
+          </button>
+          <button type="button" class="hog-icon-btn hog-mute-btn" aria-label="Mute sound" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M11 5 6 9H2v6h4l5 4V5z" />
+              <path class="icon-sound-on" d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
+              <path class="icon-sound-off" style="display:none" d="m22 9-6 6m0-6 6 6" />
+            </svg>
+          </button>
+          <a href="/" class="hog-mini-btn" aria-label="Back to games">HUB</a>
+        </div>
+      </div>
+
+      <!-- Flank Threat Indicators -->
+      <div id="hud-threat-left" class="hog-threat hog-threat-left" aria-hidden="true" hidden>&larr;</div>
+      <div id="hud-threat-right" class="hog-threat hog-threat-right" aria-hidden="true" hidden>&rarr;</div>
+
+      <div class="hog-hud-footer">
+        <div class="hog-hud-bottom">
+          <div class="hog-speed-weapon">
+            <div class="hog-speed-box">
+              <span id="hud-mph" class="hog-mph">0</span>
+              <span class="hog-mph-unit">MPH</span>
+              <span id="hud-dist" class="hog-dist">0.00 MI</span>
+            </div>
+            <div class="hog-weapon-box">
+              <span id="hud-weapon-name" class="hog-weapon-name">HEAVY CHAIN</span>
+              <span id="hud-weapon-dur" class="hog-weapon-dur">14/14</span>
+            </div>
+          </div>
+
+          <div class="hog-bars-box">
+            <div class="hog-meter" role="progressbar" aria-label="Bike health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hud-hp-meter">
+              <span>BIKE</span>
+              <div class="hog-meter-track"><div id="hud-hp-fill" class="hog-meter-fill hp"></div></div>
+            </div>
+            <div class="hog-meter" role="progressbar" aria-label="Nitro meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="45" id="hud-nitro-meter">
+              <span>NITRO</span>
+              <div class="hog-meter-track"><div id="hud-nitro-fill" class="hog-meter-fill nitro"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Touch Controls (coarse pointer mobile only) -->
+        <div class="hog-touch-controls" aria-label="Touch controls">
+          <div class="hog-touch-steer">
+            <button type="button" id="btn-touch-left" class="hog-touch-btn" aria-label="Steer left">&larr;</button>
+            <button type="button" id="btn-touch-right" class="hog-touch-btn" aria-label="Steer right">&rarr;</button>
+          </div>
+          <div class="hog-touch-combat">
+            <button type="button" id="btn-touch-swing-l" class="hog-touch-btn" aria-label="Swing left">L HIT</button>
+            <button type="button" id="btn-touch-swing-r" class="hog-touch-btn" aria-label="Swing right">R HIT</button>
+            <button type="button" id="btn-touch-kick" class="hog-touch-btn" aria-label="Side kick">KICK</button>
+            <button type="button" id="btn-touch-surge" class="hog-touch-btn hog-touch-surge" aria-label="Apology surge">SORRY</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Most Wanted Leaderboard Dialog -->
+    <dialog id="hog-lb-dialog" class="hog-dialog" closedby="any" aria-labelledby="hog-lb-title">
+      <div class="hog-dialog-head">
+        <h1 id="hog-lb-title">MOST WANTED</h1>
+        <form method="dialog">
+          <button type="submit" class="hog-mini-btn" aria-label="Close">CLOSE</button>
+        </form>
+      </div>
+      <ol id="hog-lb-list" class="hog-lb-list">
+        <li class="hog-lb-empty">Loading...</li>
+      </ol>
+    </dialog>
+
+    <!-- Controls Dialog -->
+    <dialog id="hog-controls-dialog" class="hog-dialog" closedby="any" aria-labelledby="hog-controls-title">
+      <div class="hog-dialog-head">
+        <h1 id="hog-controls-title">CONTROLS</h1>
+        <form method="dialog">
+          <button type="submit" class="hog-mini-btn" aria-label="Close">CLOSE</button>
+        </form>
+      </div>
+      <ul class="hog-controls-list">
+        <li><strong>A / D or Arrows</strong><span>Steer &amp; lean</span></li>
+        <li><strong>W / S</strong><span>Throttle / brake</span></li>
+        <li><strong>Q / Left Click</strong><span>Swing left (hold heavy)</span></li>
+        <li><strong>E / Right Click</strong><span>Swing right (hold heavy)</span></li>
+        <li><strong>X / K / F</strong><span>Side kick / shove</span></li>
+        <li><strong>Space</strong><span>Apology Surge shockwave</span></li>
+        <li><strong>Shift</strong><span>Nitro boost</span></li>
+        <li><strong>V / M / R</strong><span>Look / Mute / Restart</span></li>
+      </ul>
+      <p class="hog-controls-tip">Hit a rival with a light swing or kick during their gold windup to steal their weapon.</p>
+    </dialog>
+
+    <!-- Wrecked / Busted End-of-Run Dialog -->
+    <dialog id="hog-wrecked-dialog" class="hog-dialog" aria-labelledby="hog-wrecked-title">
+      <div class="hog-dialog-head">
+        <h1 id="hog-wrecked-title">WRECKED</h1>
+      </div>
+      <dl class="hog-summary-grid">
+        <div><dt>BOUNTY</dt><dd id="hw-bounty">$0</dd></div>
+        <div><dt>KNOCKOUTS</dt><dd id="hw-knockouts">0</dd></div>
+        <div><dt>STEALS</dt><dd id="hw-steals">0</dd></div>
+        <div><dt>MAX STARS</dt><dd id="hw-stars">1 / 5</dd></div>
+        <div><dt>DISTANCE</dt><dd id="hw-dist">0.00 MI</dd></div>
+      </dl>
+      <form id="hw-form" class="hog-submit-form">
+        <label for="hw-name-input">CALLSIGN</label>
+        <div class="hog-submit-row">
+          <input id="hw-name-input" type="text" maxlength="12" placeholder="ROADHOG" autocomplete="nickname" />
+          <button type="submit" id="btn-hw-submit" class="hog-chip-btn">FILE RECORD</button>
+        </div>
+        <p id="hw-submit-status" class="hog-submit-status" aria-live="polite"></p>
+      </form>
+      <div class="hog-dialog-actions">
+        <button type="button" id="btn-hw-retry" class="hog-ride-btn">RIDE AGAIN</button>
+        <a href="/" class="hog-chip-btn">GAMES</a>
+      </div>
+    </dialog>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

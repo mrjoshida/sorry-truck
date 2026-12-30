@@ -20,6 +20,7 @@ export const HUB_GAMES: readonly HubGameEntry[] = [
     id: 'hog-rash',
     title: 'Hog Rash',
     href: '/hog-rash/',
+    previewImg: '/hog-rash-card.png',
     previewAlt: 'Hog Rash',
   },
 ];

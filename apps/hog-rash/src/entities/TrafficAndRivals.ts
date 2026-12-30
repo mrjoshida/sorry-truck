@@ -1,0 +1,512 @@
+import * as THREE from 'three';
+import { WEAPON_IDS, getWeaponDef, type WeaponId } from '../meta';
+import {
+  BIOME_PALETTES,
+  GUARDRAIL_OFFSET_X,
+  LANE_CENTERS,
+  roadToWorld,
+  sampleRoad,
+} from '../world/HighwaySpline';
+import { BikeRigView, type HogRashAssetBank } from './BikeRigView';
+import type { CombatEnemy, EnemyKind } from '../game/CombatSystem';
+import type { NearMissTarget } from '../game/BikePhysics';
+
+export interface TrafficCar extends NearMissTarget {
+  group: THREE.Group;
+  oncoming: boolean;
+  speedMps: number;
+  laneIdx: number;
+  active: boolean;
+  isPatrol: boolean;
+  redBeacon?: THREE.Mesh;
+  blueBeacon?: THREE.Mesh;
+}
+
+export interface EnemyEntity {
+  data: CombatEnemy;
+  rig: BikeRigView;
+  preferredSide: -1 | 1;
+  speedMps: number;
+  wheelSpinRad: number;
+  leanRad: number;
+  attackCooldown: number;
+  hitPlayerThisSwing: boolean;
+  knockoutY: number;
+  knockoutVy: number;
+  knockoutSpin: number;
+  nearMissAwarded: boolean;
+  beaconRed?: THREE.Mesh;
+  beaconBlue?: THREE.Mesh;
+}
+
+export interface EnemyAttackHitEvent {
+  enemyId: string;
+  damage: number;
+  heavy: boolean;
+}
+
+const CIV_ROOT_NAMES = ['CivSedan', 'CivPickup', 'CivHatchback'] as const;
+
+export class TrafficAndRivals {
+  public readonly group = new THREE.Group();
+  public readonly traffic: TrafficCar[] = [];
+  public readonly enemies: EnemyEntity[] = [];
+  private readonly bank: HogRashAssetBank;
+  private nextEnemyUid = 1;
+  private spawnedBossBiomes = new Set<number>();
+  private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly beaconGeom = new THREE.SphereGeometry(0.14, 8, 8);
+  private readonly carShadowGeom = new THREE.PlaneGeometry(2.3, 4.9);
+  private readonly carShadowMat = new THREE.MeshBasicMaterial({
+    color: 0x000000,
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  private readonly redBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+  private readonly blueBeaconMat = new THREE.MeshBasicMaterial({ color: 0x2277ff });
+
+  constructor(bank: HogRashAssetBank) {
+    this.bank = bank;
+    this.carShadowGeom.rotateX(-Math.PI / 2);
+    this.initTrafficPool();
+  }
+
+  private initTrafficPool(): void {
+    // 5 civilian cars (2 oncoming left, 3 forward right) + 1 patrol interceptor
+    for (let i = 0; i < 6; i++) {
+      const isPatrol = i === 5;
+      const group = new THREE.Group();
+      if (isPatrol) {
+        const src = this.bank.stateInterceptor.scene.clone(true);
+        src.traverse((o) => {
+          if (o instanceof THREE.Mesh) {
+            o.castShadow = true;
+            o.receiveShadow = true;
+          }
+        });
+        group.add(src);
+      } else {
+        const rootName = CIV_ROOT_NAMES[i % CIV_ROOT_NAMES.length];
+        const src = this.bank.civilianCars.scene.getObjectByName(rootName);
+        if (src) {
+          const clone = src.clone(true);
+          clone.position.set(0, 0, 0);
+          clone.traverse((o) => {
+            if (o instanceof THREE.Mesh) {
+              o.castShadow = true;
+              o.receiveShadow = true;
+            }
+          });
+          group.add(clone);
+        }
+      }
+      let redBeacon: THREE.Mesh | undefined;
+      let blueBeacon: THREE.Mesh | undefined;
+      if (isPatrol) {
+        redBeacon = new THREE.Mesh(this.beaconGeom, this.redBeaconMat);
+        blueBeacon = new THREE.Mesh(this.beaconGeom, this.blueBeaconMat);
+        redBeacon.position.set(-0.42, 1.62, 0.05);
+        blueBeacon.position.set(0.42, 1.62, 0.05);
+        group.add(redBeacon, blueBeacon);
+      }
+      const sh = new THREE.Mesh(this.carShadowGeom, this.carShadowMat);
+      sh.position.set(0, 0.03, 0);
+      group.add(sh);
+      this.group.add(group);
+      const oncoming = !isPatrol && i < 2;
+      this.traffic.push({
+        id: `car-${i}`,
+        group,
+        oncoming,
+        speedMps: oncoming ? 30 : 28,
+        laneIdx: oncoming ? i % 2 : 2 + (i % 2),
+        s: 120 + i * 70,
+        lateralX: LANE_CENTERS[oncoming ? i % 2 : 2 + (i % 2)],
+        halfWidth: 1.05,
+        nearMissAwarded: false,
+        active: !isPatrol,
+        isPatrol,
+        redBeacon,
+        blueBeacon,
+      });
+    }
+  }
+
+  spawnEnemy(
+    kind: EnemyKind,
+    playerS: number,
+    side: -1 | 1,
+    weaponId?: WeaponId,
+    bossName?: string,
+  ): EnemyEntity {
+    const id = `enemy-${this.nextEnemyUid++}`;
+    const bikeId = kind === 'patrol' ? 'sorrry-hog' : Math.random() > 0.5 ? 'pit-viper' : 'sorrry-hog';
+    const variant = kind === 'patrol' ? 'Rider_Patrol' : 'Rider_Rival';
+    const chosenWeapon = weaponId ?? WEAPON_IDS[Math.floor(Math.random() * WEAPON_IDS.length)];
+    const maxHp = kind === 'boss' ? 230 : kind === 'patrol' ? 115 : 85;
+    const scale = kind === 'boss' ? 1.14 : 1.0;
+
+    const rig = new BikeRigView(this.bank, bikeId, variant, chosenWeapon, scale, true);
+    let beaconRed: THREE.Mesh | undefined;
+    let beaconBlue: THREE.Mesh | undefined;
+    if (kind === 'patrol') {
+      beaconRed = new THREE.Mesh(this.beaconGeom, this.redBeaconMat);
+      beaconBlue = new THREE.Mesh(this.beaconGeom, this.blueBeaconMat);
+      beaconRed.position.set(-0.34, 1.55, 0.95);
+      beaconBlue.position.set(0.34, 1.55, 0.95);
+      rig.root.add(beaconRed, beaconBlue);
+    }
+    this.group.add(rig.root);
+
+    const data: CombatEnemy = {
+      id,
+      kind,
+      name: bossName,
+      s: playerS + (kind === 'boss' ? 38 : -16 - Math.random() * 14),
+      lateralX: side * (kind === 'boss' ? 2.2 : 3.1),
+      hp: maxHp,
+      maxHp,
+      weaponId: chosenWeapon,
+      attackPhase: 'idle',
+      attackTimer: 0,
+      attackHeavy: false,
+      staggerTimer: 0,
+      hitFlashTimer: 0,
+      lateralKnockVel: 0,
+      knockedOut: false,
+      hasBeenHitThisSwing: false,
+      armored: kind === 'patrol' || kind === 'boss',
+    };
+
+    const ent: EnemyEntity = {
+      data,
+      rig,
+      preferredSide: side,
+      speedMps: 44,
+      wheelSpinRad: 0,
+      leanRad: 0,
+      attackCooldown: kind === 'boss' ? 1.3 : 1.8 + Math.random() * 1.4,
+      hitPlayerThisSwing: false,
+      knockoutY: 0,
+      knockoutVy: 0,
+      knockoutSpin: 0,
+      nearMissAwarded: false,
+      beaconRed,
+      beaconBlue,
+    };
+    this.enemies.push(ent);
+    return ent;
+  }
+
+  getActiveBoss(): EnemyEntity | null {
+    return this.enemies.find((e) => e.data.kind === 'boss' && !e.data.knockedOut) ?? null;
+  }
+
+  getFlankIndicators(playerS: number, playerLatX: number): {
+    left: { active: boolean; stealable: boolean };
+    right: { active: boolean; stealable: boolean };
+  } {
+    const left = { active: false, stealable: false };
+    const right = { active: false, stealable: false };
+    for (const e of this.enemies) {
+      if (e.data.knockedOut) continue;
+      const ds = Math.abs(e.data.s - playerS);
+      if (ds > 7.5) continue;
+      const dx = e.data.lateralX - playerLatX;
+      if (dx < 0) {
+        left.active = true;
+        if (e.data.attackPhase === 'windup' && e.data.attackHeavy && e.data.weaponId) left.stealable = true;
+      } else {
+        right.active = true;
+        if (e.data.attackPhase === 'windup' && e.data.attackHeavy && e.data.weaponId) right.stealable = true;
+      }
+    }
+    return { left, right };
+  }
+
+  update(
+    dtRaw: number,
+    timeSec: number,
+    playerS: number,
+    playerLatX: number,
+    playerSpeedMps: number,
+    wantedStars: number,
+    isPlaying: boolean,
+    playerAirborneY = 0,
+  ): {
+    enemyHits: EnemyAttackHitEvent[];
+    trafficHits: Array<{ id: string; damage: number; lateralX: number; isPatrol: boolean }>;
+    guardrailKos: Array<{ id: string; kind: EnemyKind; name?: string }>;
+  } {
+    const dt = Number.isFinite(dtRaw) ? Math.max(0, Math.min(0.05, dtRaw)) : 0;
+    const enemyHits: EnemyAttackHitEvent[] = [];
+    const trafficHits: Array<{ id: string; damage: number; lateralX: number; isPatrol: boolean }> = [];
+    const guardrailKos: Array<{ id: string; kind: EnemyKind; name?: string }> = [];
+
+    // Update pooled civilian traffic & patrol interceptor
+    for (const car of this.traffic) {
+      if (car.isPatrol) {
+        const shouldBeActive = isPlaying && wantedStars >= 2;
+        if (shouldBeActive && !car.active) {
+          // Spawn smoothly behind player when patrol activates (prevents teleport warp)
+          car.s = playerS - 28;
+          car.lateralX = playerLatX > 0 ? -3.0 : 3.0;
+          car.nearMissAwarded = false;
+        }
+        car.active = shouldBeActive;
+      }
+      car.group.visible = car.active;
+      if (!car.active) continue;
+
+      if (car.isPatrol) {
+        // Patrol interceptor closes and paces player's flank at capped chase speed
+        const targetS = playerS + (Math.sin(timeSec * 0.4) > 0 ? 4.5 : -6.0);
+        const desiredSpeed = Math.max(12, Math.min(playerSpeedMps + 22, playerSpeedMps + (targetS - car.s) * 2.2));
+        car.s += desiredSpeed * dt;
+        const targetX = playerLatX + (playerLatX > 0 ? -2.9 : 2.9);
+        car.lateralX += (targetX - car.lateralX) * Math.min(1, dt * 1.4);
+        if (car.redBeacon && car.blueBeacon) {
+          const flash = Math.sin(timeSec * 16) > 0;
+          car.redBeacon.visible = flash;
+          car.blueBeacon.visible = !flash;
+        }
+      } else {
+        car.s += (car.oncoming ? -car.speedMps : car.speedMps) * dt;
+        if (car.s < playerS - 38 || car.s > playerS + 380) {
+          car.s = playerS + 185 + Math.random() * 140;
+          car.laneIdx = car.oncoming ? Math.floor(Math.random() * 2) : 2 + Math.floor(Math.random() * 2);
+          car.lateralX = LANE_CENTERS[car.laneIdx];
+          car.nearMissAwarded = false;
+        }
+      }
+
+      const pose = roadToWorld(car.s, car.lateralX, 0);
+      car.group.position.set(pose.x, pose.y, pose.z);
+      this.euler.set(pose.slopeRad, pose.headingRad + (car.oncoming ? Math.PI : 0), pose.bankRad);
+      car.group.rotation.copy(this.euler);
+
+      if (isPlaying && playerAirborneY < 1.35) {
+        const ds = Math.abs(playerS - car.s);
+        const dx = Math.abs(playerLatX - car.lateralX);
+        if (ds < 2.65 && dx < car.halfWidth + 0.42) {
+          trafficHits.push({
+            id: car.id,
+            damage: Math.round(14 + (car.oncoming ? 18 : 6)),
+            lateralX: car.lateralX,
+            isPatrol: car.isPatrol,
+          });
+        }
+      }
+    }
+
+    if (!isPlaying) return { enemyHits, trafficHits, guardrailKos };
+
+    // Spawn Biome-Milestone Road Boss as player crosses into each new biome transition
+    const sample = sampleRoad(playerS);
+    if (sample.biomeIndex >= 1 && !this.spawnedBossBiomes.has(sample.biomeIndex)) {
+      this.spawnedBossBiomes.add(sample.biomeIndex);
+      const bossName = BIOME_PALETTES[sample.biome].bossName;
+      this.spawnEnemy('boss', playerS, Math.random() > 0.5 ? 1 : -1, 'crowbar', bossName);
+    }
+
+    // Keep 2 to 3 active enemies scaled by Wanted Stars
+    const activeCount = this.enemies.filter((e) => !e.data.knockedOut).length;
+    const desiredCount = Math.min(4, 2 + Math.floor((wantedStars - 1) / 2));
+    if (activeCount < desiredCount) {
+      const side: -1 | 1 = this.enemies.filter((e) => !e.data.knockedOut && e.preferredSide === -1).length <=
+        this.enemies.filter((e) => !e.data.knockedOut && e.preferredSide === 1).length
+        ? -1
+        : 1;
+      const isPatrol = wantedStars >= 2 && Math.random() < 0.35 + wantedStars * 0.08;
+      this.spawnEnemy(isPatrol ? 'patrol' : 'rival', playerS, side);
+    }
+
+    // Update active and ragdolling enemies
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const ent = this.enemies[i];
+      const d = ent.data;
+      d.hitFlashTimer = Math.max(0, d.hitFlashTimer - dt);
+      d.staggerTimer = Math.max(0, d.staggerTimer - dt);
+
+      if (d.knockedOut) {
+        ent.knockoutVy -= 19.0 * dt;
+        ent.knockoutY = Math.max(0, ent.knockoutY + ent.knockoutVy * dt);
+        ent.knockoutSpin += 8.5 * dt;
+        d.lateralX += d.lateralKnockVel * dt;
+        d.s += Math.max(6, ent.speedMps * 0.45) * dt;
+        ent.speedMps = Math.max(0, ent.speedMps - 22 * dt);
+
+        const pose = roadToWorld(d.s, d.lateralX, ent.knockoutY);
+        ent.rig.root.position.set(pose.x, pose.y, pose.z);
+        this.euler.set(ent.knockoutSpin * 0.35, pose.headingRad + ent.knockoutSpin, Math.PI * 0.42 * Math.sign(d.lateralKnockVel || 1));
+        ent.rig.root.rotation.copy(this.euler);
+
+        if (d.s < playerS - 28 || d.s > playerS + 140) {
+          this.group.remove(ent.rig.root);
+          ent.rig.dispose();
+          this.enemies.splice(i, 1);
+        }
+        continue;
+      }
+
+      // Flanking AI chases player's longitudinal position smoothly
+      const targetS = playerS + (d.kind === 'boss' ? 0.4 : Math.sin(timeSec * 0.9 + i) * 1.1);
+      const sError = targetS - d.s;
+      const desiredSpeed = Math.max(20, Math.min(72, playerSpeedMps + sError * 3.2));
+      ent.speedMps += (desiredSpeed - ent.speedMps) * Math.min(1, dt * 4.5);
+      d.s += ent.speedMps * dt;
+
+      // Lateral flank steering + knockback decay
+      const flankGap = d.kind === 'boss' ? 2.05 : 1.95;
+      const desiredLatX = Math.max(
+        -(GUARDRAIL_OFFSET_X - 1.1),
+        Math.min(GUARDRAIL_OFFSET_X - 1.1, playerLatX + ent.preferredSide * flankGap),
+      );
+      if (Math.abs(d.lateralKnockVel) > 0.25) {
+        d.lateralX += d.lateralKnockVel * dt;
+        d.lateralKnockVel *= Math.exp(-5.0 * dt);
+        // Guardrail slam deals bonus damage when knocked hard into rail!
+        if (Math.abs(d.lateralX) > GUARDRAIL_OFFSET_X - 1.0) {
+          d.lateralX = Math.sign(d.lateralX) * (GUARDRAIL_OFFSET_X - 1.0);
+          if (Math.abs(d.lateralKnockVel) > 5.2) {
+            d.hp = Math.max(0, d.hp - 26);
+            d.hitFlashTimer = 0.25;
+            if (d.hp <= 0) {
+              d.knockedOut = true;
+              ent.knockoutVy = 5.5;
+              guardrailKos.push({ id: d.id, kind: d.kind, name: d.name });
+            }
+          }
+          d.lateralKnockVel *= -0.4;
+        }
+      } else {
+        const move = (desiredLatX - d.lateralX) * Math.min(1, dt * 2.4);
+        d.lateralX += move;
+        ent.leanRad += (Math.max(-0.38, Math.min(0.38, -move * 6.0)) - ent.leanRad) * Math.min(1, dt * 8);
+      }
+
+      // Sync weapon presence (stolen weapons clear to null; BikeRigView owns active swing hand)
+      if (d.weaponId === null) ent.rig.setWeapon(null);
+
+      // Attack AI with generous telegraphed heavy windup so player can steal weapons!
+      let telegraph01 = 0;
+      if (d.staggerTimer <= 0 && Math.abs(d.s - playerS) < 3.1 && Math.abs(d.lateralX - playerLatX) < 3.2) {
+        if (d.attackPhase === 'idle') {
+          ent.attackCooldown -= dt;
+          if (ent.attackCooldown <= 0) {
+            d.attackPhase = 'windup';
+            d.attackHeavy = d.weaponId !== null && (d.kind === 'boss' || Math.random() < 0.62);
+            d.attackTimer = d.attackHeavy ? 0.68 : 0.34;
+            ent.hitPlayerThisSwing = false;
+          }
+        } else {
+          d.attackTimer -= dt;
+          if (d.attackPhase === 'windup') {
+            telegraph01 = d.attackHeavy ? 1 - Math.max(0, d.attackTimer / 0.68) : 0;
+            if (d.attackTimer <= 0) {
+              d.attackPhase = 'active';
+              d.attackTimer = 0.22;
+            }
+          } else if (d.attackPhase === 'active') {
+            if (
+              !ent.hitPlayerThisSwing &&
+              playerAirborneY < 1.15 &&
+              Math.abs(d.s - playerS) < 2.6 &&
+              Math.abs(d.lateralX - playerLatX) < 2.55
+            ) {
+              ent.hitPlayerThisSwing = true;
+              const wpnDmg = d.weaponId ? getWeaponDef(d.weaponId).damage : 10;
+              enemyHits.push({
+                enemyId: d.id,
+                damage: Math.round(wpnDmg * (d.attackHeavy ? 0.72 : 0.45) * (d.kind === 'boss' ? 1.15 : 0.85)),
+                heavy: d.attackHeavy,
+              });
+            }
+            if (d.attackTimer <= 0) {
+              d.attackPhase = 'recovery';
+              d.attackTimer = 0.48;
+            }
+          } else {
+            if (d.attackTimer <= 0) {
+              d.attackPhase = 'idle';
+              ent.attackCooldown = d.kind === 'boss' ? 1.55 : 2.1 + Math.random() * 1.4;
+            }
+          }
+        }
+      } else if (d.attackPhase !== 'idle') {
+        // Cancel stalled windup/attack cleanly if player escapes flank range or staggers rival
+        d.attackPhase = 'idle';
+        d.attackTimer = 0;
+      }
+
+      if (ent.beaconRed && ent.beaconBlue) {
+        const flash = Math.sin(timeSec * 16 + i) > 0;
+        ent.beaconRed.visible = flash;
+        ent.beaconBlue.visible = !flash;
+      }
+
+      ent.wheelSpinRad += (ent.speedMps / 0.43) * dt;
+      const pose = roadToWorld(d.s, d.lateralX, 0);
+      ent.rig.root.position.set(pose.x, pose.y, pose.z);
+      this.euler.set(pose.slopeRad, pose.headingRad, pose.bankRad + ent.leanRad);
+      ent.rig.root.rotation.copy(this.euler);
+
+      const swingSide = d.lateralX < playerLatX ? 'right' : 'left';
+      const attackKind =
+        d.attackPhase === 'idle'
+          ? null
+          : d.attackHeavy
+            ? swingSide === 'left'
+              ? 'heavy_left'
+              : 'heavy_right'
+            : swingSide === 'left'
+              ? 'light_left'
+              : 'light_right';
+
+      ent.rig.update(
+        dt,
+        ent.wheelSpinRad,
+        0,
+        ent.leanRad,
+        attackKind,
+        d.attackPhase,
+        d.hitFlashTimer,
+        telegraph01,
+      );
+    }
+
+    return { enemyHits, trafficHits, guardrailKos };
+  }
+
+  reset(playerS = 12): void {
+    for (const ent of this.enemies) {
+      this.group.remove(ent.rig.root);
+      ent.rig.dispose();
+    }
+    this.enemies.length = 0;
+    this.spawnedBossBiomes.clear();
+    this.traffic.forEach((car, i) => {
+      car.nearMissAwarded = false;
+      car.active = !car.isPatrol;
+      car.s = playerS + 100 + i * 72;
+      car.laneIdx = car.oncoming ? i % 2 : 2 + (i % 2);
+      car.lateralX = LANE_CENTERS[car.laneIdx];
+    });
+  }
+
+  dispose(): void {
+    for (const ent of this.enemies) {
+      this.group.remove(ent.rig.root);
+      ent.rig.dispose();
+    }
+    this.enemies.length = 0;
+    this.beaconGeom.dispose();
+    this.carShadowGeom.dispose();
+    this.carShadowMat.dispose();
+    this.redBeaconMat.dispose();
+    this.blueBeaconMat.dispose();
+  }
+}

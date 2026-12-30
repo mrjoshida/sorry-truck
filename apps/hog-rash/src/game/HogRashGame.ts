@@ -1,0 +1,1244 @@
+import * as THREE from 'three';
+import { AudioEngine } from '@sorry-truck/shared/audio/AudioEngine';
+import { InputManager } from '@sorry-truck/shared/input/InputManager';
+import {
+  loadSavedGraphicsQuality,
+  saveGraphicsQuality,
+  type GraphicsQuality,
+} from '@sorry-truck/shared/core/GraphicsQuality';
+import { fetchLeaderboard, submitScore } from '@sorry-truck/shared/api/leaderboardClient';
+import {
+  getBikeDef,
+  getWeaponDef,
+  HOG_RASH_BIKES,
+  type BikeId,
+  type WeaponId,
+} from '../meta';
+import {
+  BIOME_LENGTH,
+  BIOME_PALETTES,
+  roadToWorld,
+  sampleRoad,
+} from '../world/HighwaySpline';
+import { HighwayWorldView } from '../world/HighwayWorldView';
+import {
+  applyBikeDamage,
+  checkNearMiss,
+  createInitialBikeState,
+  stepBikePhysics,
+  type PlayerBikeState,
+} from './BikePhysics';
+import {
+  awardBounty,
+  createInitialCombatState,
+  equipWeapon,
+  pickKickSide,
+  recomputeWantedStars,
+  resolvePlayerHits,
+  setCallout,
+  startPlayerAttack,
+  stepPlayerCombat,
+  type AttackKind,
+  type CombatPlayerState,
+} from './CombatSystem';
+import {
+  BikeRigView,
+  disposeSharedShadowTex,
+  loadHogRashAssetBank,
+  type HogRashAssetBank,
+} from '../entities/BikeRigView';
+import { TrafficAndRivals } from '../entities/TrafficAndRivals';
+import { FlatParticles } from '../render/FlatParticles';
+import { HOG_FILTER_MODES, HogRashRenderer } from '../render/HogRashRenderer';
+
+export type GamePhase = 'loading' | 'title' | 'playing' | 'wrecked';
+
+function getOrCreatePlayerId(): string {
+  try {
+    const key = 'sorry_truck_player_id';
+    let id = localStorage.getItem(key);
+    if (!id) {
+      id = `hr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return `hr-${Date.now().toString(36)}`;
+  }
+}
+
+export interface HogRashQaSnapshot {
+  phase: GamePhase;
+  bikeId: BikeId;
+  weaponId: WeaponId;
+  durability: number;
+  hp: number;
+  maxHp: number;
+  speedMps: number;
+  distanceM: number;
+  biome: string;
+  bounty: number;
+  combo: number;
+  wantedStars: number;
+  knockouts: number;
+  steals: number;
+  bossActive: boolean;
+  muted: boolean;
+  quality: GraphicsQuality;
+  filterMode: number;
+  drawCalls: number;
+  triangles: number;
+  activeRivals: number;
+  activeTraffic: number;
+  airborneY: number;
+  nitro: number;
+}
+
+declare global {
+  interface Window {
+    __hogRash?: {
+      getState: () => HogRashQaSnapshot;
+      selectBike: (id: BikeId) => void;
+      startRun: () => void;
+      setQuality: (q: GraphicsQuality) => void;
+      setFilterMode: (idx: number) => void;
+      toggleMute: () => boolean;
+      triggerAttack: (kind: AttackKind) => boolean;
+      advanceToBiome: (index: number) => void;
+      spawnTestRival: (side?: -1 | 1, heavyWindup?: boolean) => void;
+      triggerWrecked: () => void;
+      setUiHidden: (hidden: boolean) => void;
+      setCardHeroPose: (bikeId?: BikeId) => void;
+    };
+  }
+}
+
+const TOUCH_HOLD_KEY = new Set<string>();
+
+export class HogRashGame {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly renderer: HogRashRenderer;
+  private readonly audio = new AudioEngine();
+  private readonly input: InputManager;
+  private readonly particles = new FlatParticles();
+
+  private bank: HogRashAssetBank | null = null;
+  private world: HighwayWorldView | null = null;
+  private entities: TrafficAndRivals | null = null;
+  private playerRig: BikeRigView | null = null;
+
+  private phase: GamePhase = 'loading';
+  private selectedBike: BikeId = 'the-pack';
+  private bikeState: PlayerBikeState = createInitialBikeState('the-pack');
+  private combatState: CombatPlayerState = createInitialCombatState('the-pack');
+  private consumedHazards = new Set<string>();
+  private consumedPickups = new Set<string>();
+  private runTimeSec = 0;
+  private totalTimeSec = 0;
+  private lastBiomeIndex = 0;
+  private biomeToastText = '';
+  private biomeToastTimer = 0;
+  private impactShake = 0;
+  private impactFlash = 0;
+  private bustedFade = 0;
+  private rafId = 0;
+  private lastFrameMs = 0;
+  private hudThrottle = 0;
+  private recordFiled = false;
+  private cardHeroMode = false;
+  private titleOrbitPaused = false;
+  private disposed = false;
+  private lbRequestId = 0;
+
+  // Swing hold detection for Left/Right charged heavy swings
+  private holdLeftSec = 0;
+  private holdRightSec = 0;
+  private holdLeftActive = false;
+  private holdRightActive = false;
+  private boostQueued = false;
+
+  private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpWorld = new THREE.Vector3();
+  private readonly tmpExhaustL = new THREE.Vector3();
+  private readonly tmpExhaustR = new THREE.Vector3();
+  private readonly tmpCamTarget = new THREE.Vector3();
+  private readonly tmpCamPos = new THREE.Vector3();
+
+  // DOM handles
+  private readonly loadingEl: HTMLElement | null;
+  private readonly loadingFillEl: HTMLElement | null;
+  private readonly titleEl: HTMLElement | null;
+  private readonly hudEl: HTMLElement | null;
+  private readonly wreckedDialog: HTMLDialogElement | null;
+  private readonly lbDialog: HTMLDialogElement | null;
+  private readonly controlsDialog: HTMLDialogElement | null;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const savedQuality = loadSavedGraphicsQuality();
+    this.renderer = new HogRashRenderer(canvas, savedQuality);
+    this.renderer.scene.add(this.particles.mesh);
+    this.audio.setEngineProfile('vtwin');
+    this.audio.setRigVariant(getBikeDef(this.selectedBike).audioRig);
+
+    this.input = new InputManager({
+      onAnyInteraction: () => {
+        void this.audio.unlock();
+      },
+      onToggleMute: () => {
+        this.toggleMute();
+      },
+    });
+
+    this.loadingEl = document.getElementById('hog-loading');
+    this.loadingFillEl = document.getElementById('hog-loading-fill');
+    this.titleEl = document.getElementById('hog-title-overlay');
+    this.hudEl = document.getElementById('hog-hud');
+    this.wreckedDialog = document.getElementById('hog-wrecked-dialog') as HTMLDialogElement | null;
+    this.lbDialog = document.getElementById('hog-lb-dialog') as HTMLDialogElement | null;
+    this.controlsDialog = document.getElementById('hog-controls-dialog') as HTMLDialogElement | null;
+
+    this.bindUi();
+    this.bindEvents();
+    this.syncMuteButtons();
+    this.syncQualityButtons();
+    this.syncFilterLabel();
+    this.exposeQaHook();
+  }
+
+  async init(): Promise<void> {
+    this.setPhase('loading');
+    try {
+      this.bank = await loadHogRashAssetBank((label, ratio) => {
+        if (this.disposed) return;
+        const msg = document.getElementById('hog-loading-label');
+        if (msg) msg.textContent = label;
+        if (this.loadingFillEl) this.loadingFillEl.style.width = `${Math.round(ratio * 100)}%`;
+      });
+      if (this.disposed) return;
+
+      this.world = new HighwayWorldView(this.bank.highwayProps, this.bank.weapons);
+      this.renderer.scene.add(this.world.group);
+
+      this.entities = new TrafficAndRivals(this.bank);
+      this.renderer.scene.add(this.entities.group);
+
+      this.selectBike(this.selectedBike);
+      this.world.reset(this.bikeState.s);
+      this.entities.reset(this.bikeState.s);
+
+      this.setPhase('title');
+      this.lastFrameMs = performance.now();
+      this.loop(this.lastFrameMs);
+    } catch (err) {
+      const msg = document.getElementById('hog-loading-label');
+      if (msg) msg.textContent = 'Failed to load 3D assets. Refresh to retry.';
+      console.error('Hog Rash asset load failed:', err);
+    }
+  }
+
+  private setPhase(phase: GamePhase): void {
+    this.phase = phase;
+    if (this.loadingEl) this.loadingEl.hidden = phase !== 'loading';
+    if (this.titleEl) this.titleEl.hidden = phase !== 'title';
+    if (this.hudEl) this.hudEl.hidden = phase !== 'playing';
+  }
+
+  public selectBike(bikeId: BikeId): void {
+    const valid = HOG_RASH_BIKES.find((b) => b.id === bikeId) ? bikeId : 'the-pack';
+    this.selectedBike = valid;
+    this.bikeState = createInitialBikeState(valid);
+    this.combatState = createInitialCombatState(valid);
+    this.audio.setRigVariant(getBikeDef(valid).audioRig);
+
+    if (this.bank) {
+      if (this.playerRig) {
+        this.renderer.scene.remove(this.playerRig.root);
+        this.playerRig.dispose();
+      }
+      this.playerRig = new BikeRigView(
+        this.bank,
+        valid,
+        'Rider_Player',
+        this.combatState.weaponId,
+        1.0,
+        false,
+      );
+      this.renderer.scene.add(this.playerRig.root);
+      this.positionPlayerRig();
+    }
+
+    document.querySelectorAll<HTMLElement>('[data-bike-id]').forEach((card) => {
+      const active = card.dataset.bikeId === valid;
+      card.setAttribute('aria-pressed', active ? 'true' : 'false');
+      card.classList.toggle('is-selected', active);
+    });
+  }
+
+  public startRun(): void {
+    if (!this.bank || !this.world || !this.entities) return;
+    if (this.wreckedDialog?.open) this.wreckedDialog.close();
+    if (this.lbDialog?.open) this.lbDialog.close();
+    if (this.controlsDialog?.open) this.controlsDialog.close();
+
+    this.cardHeroMode = false;
+    this.titleOrbitPaused = false;
+    this.clearTransientInputs();
+    this.bikeState = createInitialBikeState(this.selectedBike);
+    this.bikeState.speedMps = 22;
+    this.combatState = createInitialCombatState(this.selectedBike);
+    this.consumedHazards.clear();
+    this.consumedPickups.clear();
+    this.runTimeSec = 0;
+    this.lastBiomeIndex = 0;
+    this.biomeToastText = BIOME_PALETTES.gorge.label;
+    this.biomeToastTimer = 2.4;
+    this.impactShake = 0;
+    this.impactFlash = 0;
+    this.bustedFade = 0;
+    this.recordFiled = false;
+
+    this.playerRig?.setWeapon(this.combatState.weaponId, 'R');
+    this.world.reset(this.bikeState.s);
+    this.entities.reset(this.bikeState.s);
+    // Spawn an immediate rival flanking right so combat action starts right away!
+    this.entities.spawnEnemy('rival', this.bikeState.s, 1, 'bat');
+
+    void this.audio.unlock().then(() => {
+      this.audio.startRunAudio();
+    });
+
+    this.setPhase('playing');
+    this.updateHud();
+  }
+
+  public triggerWrecked(): void {
+    if (this.phase === 'wrecked') return;
+    this.clearTransientInputs();
+    this.bikeState.hp = 0;
+    this.bikeState.busted = true;
+    this.setPhase('wrecked');
+    this.audio.triggerBustedSequence();
+    this.populateWreckedDialog();
+    this.wreckedDialog?.showModal();
+  }
+
+  private clearTransientInputs(): void {
+    this.holdLeftActive = false;
+    this.holdRightActive = false;
+    this.holdLeftSec = 0;
+    this.holdRightSec = 0;
+    this.boostQueued = false;
+    TOUCH_HOLD_KEY.clear();
+  }
+
+  private populateWreckedDialog(): void {
+    const title = document.getElementById('hog-wrecked-title');
+    if (title) title.textContent = this.combatState.wantedStars >= 3 ? 'BUSTED' : 'WRECKED';
+
+    const set = (id: string, val: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    set('hw-bounty', `$${this.combatState.bounty.toLocaleString()}`);
+    set('hw-knockouts', String(this.combatState.knockouts));
+    set('hw-steals', String(this.combatState.steals));
+    set('hw-stars', `${this.combatState.maxWantedStars} / 5`);
+    set('hw-dist', `${(this.bikeState.s / 1609.34).toFixed(2)} MI`);
+
+    const status = document.getElementById('hw-submit-status');
+    if (status) status.textContent = '';
+    const submitBtn = document.getElementById('btn-hw-submit') as HTMLButtonElement | null;
+    if (submitBtn) submitBtn.disabled = false;
+  }
+
+  private toggleMute(): boolean {
+    const muted = this.audio.toggleMute();
+    this.syncMuteButtons();
+    return muted;
+  }
+
+  private syncMuteButtons(): void {
+    const muted = this.audio.isMuted();
+    document.querySelectorAll<HTMLButtonElement>('.hog-mute-btn').forEach((btn) => {
+      btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+      btn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+      btn.classList.toggle('is-muted', muted);
+      const wave = btn.querySelector('.icon-sound-on') as HTMLElement | null;
+      const off = btn.querySelector('.icon-sound-off') as HTMLElement | null;
+      if (wave) wave.style.display = muted ? 'none' : '';
+      if (off) off.style.display = muted ? '' : 'none';
+    });
+  }
+
+  private setQuality(q: GraphicsQuality): void {
+    saveGraphicsQuality(q);
+    this.renderer.setQuality(q);
+    this.syncQualityButtons();
+  }
+
+  private syncQualityButtons(): void {
+    const q = this.renderer.getQuality();
+    document.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      const active = btn.dataset.quality === q;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.classList.toggle('is-active', active);
+    });
+  }
+
+  private syncFilterLabel(): void {
+    const name = HOG_FILTER_MODES[this.renderer.getFilterMode()] ?? 'DUSK';
+    document.querySelectorAll<HTMLElement>('.hog-filter-name').forEach((el) => {
+      el.textContent = name;
+    });
+  }
+
+  private bindUi(): void {
+    // Bike selector cards on Title overlay
+    document.querySelectorAll<HTMLButtonElement>('[data-bike-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.bikeId as BikeId;
+        this.selectBike(id);
+      });
+    });
+
+    // Graphics quality toggle
+    document.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const q = btn.dataset.quality as GraphicsQuality;
+        if (q === 'classic' || q === 'ultra') this.setQuality(q);
+      });
+    });
+
+    // Look/Filter cycle buttons
+    document.querySelectorAll<HTMLButtonElement>('.hog-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.renderer.setFilterMode(this.renderer.getFilterMode() + 1);
+        this.syncFilterLabel();
+      });
+    });
+
+    // Mute buttons
+    document.querySelectorAll<HTMLButtonElement>('.hog-mute-btn').forEach((btn) => {
+      btn.addEventListener('click', () => this.toggleMute());
+    });
+
+    // Start run
+    document.getElementById('btn-hog-ride')?.addEventListener('click', () => {
+      this.startRun();
+    });
+
+    // Most Wanted dialog (safe DOM creation + stale-response guard)
+    const openLb = async () => {
+      const list = document.getElementById('hog-lb-list');
+      const reqId = ++this.lbRequestId;
+      if (list) {
+        list.replaceChildren();
+        const loadingLi = document.createElement('li');
+        loadingLi.className = 'hog-lb-empty';
+        loadingLi.textContent = 'Loading...';
+        list.appendChild(loadingLi);
+      }
+      this.lbDialog?.showModal();
+      let scores;
+      try {
+        scores = await fetchLeaderboard({ gameId: 'hog-rash', bustCache: true });
+      } catch {
+        if (reqId !== this.lbRequestId || !list) return;
+        list.replaceChildren();
+        const errLi = document.createElement('li');
+        errLi.className = 'hog-lb-empty';
+        errLi.textContent = 'Could not load scores.';
+        list.appendChild(errLi);
+        return;
+      }
+      if (reqId !== this.lbRequestId || !list) return;
+      list.replaceChildren();
+      if (scores.length === 0) {
+        const emptyLi = document.createElement('li');
+        emptyLi.className = 'hog-lb-empty';
+        emptyLi.textContent = 'No scores yet.';
+        list.appendChild(emptyLi);
+        return;
+      }
+      scores.slice(0, 10).forEach((s, idx) => {
+        const li = document.createElement('li');
+        const rank = document.createElement('span');
+        rank.className = 'lb-rank';
+        rank.textContent = `${idx + 1}.`;
+        const name = document.createElement('span');
+        name.className = 'lb-name';
+        name.textContent = typeof s.name === 'string' ? s.name : 'ROADHOG';
+        const cash = document.createElement('span');
+        cash.className = 'lb-cash';
+        const amt = typeof s.apologiesOwed === 'number' && Number.isFinite(s.apologiesOwed) ? s.apologiesOwed : 0;
+        cash.textContent = `$${amt.toLocaleString()}`;
+        li.append(rank, name, cash);
+        list.appendChild(li);
+      });
+    };
+    document.getElementById('btn-hog-lb')?.addEventListener('click', () => void openLb());
+
+    // Controls dialog
+    document.getElementById('btn-hog-controls')?.addEventListener('click', () => {
+      this.controlsDialog?.showModal();
+    });
+
+    // Wrecked dialog actions
+    document.getElementById('btn-hw-retry')?.addEventListener('click', () => {
+      this.startRun();
+    });
+    document.getElementById('hw-form')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (this.recordFiled) return;
+      const inputEl = document.getElementById('hw-name-input') as HTMLInputElement | null;
+      const status = document.getElementById('hw-submit-status');
+      const submitBtn = document.getElementById('btn-hw-submit') as HTMLButtonElement | null;
+      const rawName = (inputEl?.value ?? '').trim() || 'ROADHOG';
+      const name = rawName.slice(0, 12);
+      if (submitBtn) submitBtn.disabled = true;
+      if (status) status.textContent = 'Filing...';
+
+      const res = await submitScore({
+        gameId: 'hog-rash',
+        name,
+        apologiesOwed: Math.max(0, Math.round(this.combatState.bounty)),
+        apologiesYelled: this.combatState.apologiesYelled,
+        maxStars: this.combatState.maxWantedStars,
+        survivalSec: Math.max(1, Math.round(this.runTimeSec)),
+        playerId: getOrCreatePlayerId(),
+        propsSmashed: this.combatState.steals,
+        copsWrecked: this.combatState.patrolsWrecked,
+        midairSpins: this.bikeState.totalAirRamps,
+      });
+      if (res.ok) {
+        this.recordFiled = true;
+        if (status) status.textContent = 'Filed to Most Wanted.';
+      } else {
+        if (submitBtn) submitBtn.disabled = false;
+        if (status) status.textContent = res.error || 'Could not file record.';
+      }
+    });
+
+    // Prevent Escape from soft-locking the Wrecked summary dialog with no active UI
+    this.wreckedDialog?.addEventListener('cancel', (ev) => {
+      ev.preventDefault();
+    });
+
+    // Reset dialog returnValue cleanly on close (Modern Web Guidance)
+    for (const d of [this.lbDialog, this.controlsDialog, this.wreckedDialog]) {
+      d?.addEventListener('close', () => {
+        d.returnValue = '';
+      });
+    }
+
+    // Fallback light-dismiss for Safari without <dialog closedby="any">
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e: PointerEvent, dialog: HTMLDialogElement) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      for (const d of document.querySelectorAll<HTMLDialogElement>('dialog[closedby="any"]')) {
+        let pressedOutside = false;
+        d.addEventListener('pointerdown', (e) => {
+          pressedOutside = outside(e, d);
+        });
+        d.addEventListener('pointerup', (e) => {
+          if (pressedOutside && outside(e, d)) d.close();
+        });
+      }
+    }
+
+    // Touch controls binding (mobile portrait & landscape)
+    const bindSteerBtn = (id: string, dir: number) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const down = (e: Event) => {
+        e.preventDefault();
+        TOUCH_HOLD_KEY.add(id);
+        this.input.setTouchState({ steer: dir, autoThrottle: true });
+      };
+      const up = () => {
+        TOUCH_HOLD_KEY.delete(id);
+        if (TOUCH_HOLD_KEY.size === 0) this.input.setTouchState({ steer: 0, autoThrottle: true });
+      };
+      el.addEventListener('pointerdown', down);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+      el.addEventListener('pointerleave', up);
+    };
+    bindSteerBtn('btn-touch-left', -1);
+    bindSteerBtn('btn-touch-right', 1);
+
+    document.getElementById('btn-touch-swing-l')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.tryPlayerAttack('light_left');
+    });
+    document.getElementById('btn-touch-swing-r')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.tryPlayerAttack('light_right');
+    });
+    document.getElementById('btn-touch-kick')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (!this.entities) return;
+      this.tryPlayerAttack(pickKickSide(this.bikeState.s, this.bikeState.lateralX, this.entities.enemies.map((en) => en.data)));
+    });
+    document.getElementById('btn-touch-surge')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.tryApologySurge();
+    });
+
+    // Enable auto-throttle on coarse pointer touch devices
+    if (window.matchMedia('(pointer: coarse)').matches) {
+      this.input.setTouchState({ autoThrottle: true });
+    }
+  }
+
+  private readonly onResize = (): void => {
+    this.renderer.resize(window.innerWidth, window.innerHeight);
+  };
+
+  private readonly onWindowBlur = (): void => {
+    this.clearTransientInputs();
+  };
+
+  private readonly onVisibilityChange = (): void => {
+    if (document.hidden) this.clearTransientInputs();
+  };
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    const active = document.activeElement as HTMLElement | null;
+    if (
+      active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement ||
+      active?.isContentEditable
+    ) {
+      return;
+    }
+    if (this.phase !== 'playing') {
+      if (this.phase === 'title' && e.code === 'Enter' && !this.lbDialog?.open && !this.controlsDialog?.open) {
+        this.startRun();
+      }
+      return;
+    }
+    if (e.code === 'KeyQ' && !e.repeat) {
+      this.holdLeftActive = true;
+      this.holdLeftSec = 0;
+    } else if (e.code === 'KeyE' && !e.repeat) {
+      this.holdRightActive = true;
+      this.holdRightSec = 0;
+    } else if ((e.code === 'KeyX' || e.code === 'KeyK' || e.code === 'KeyF') && !e.repeat) {
+      const enemies = this.entities?.enemies.map((en) => en.data) ?? [];
+      this.tryPlayerAttack(pickKickSide(this.bikeState.s, this.bikeState.lateralX, enemies));
+    } else if (e.code === 'Space' && !e.repeat) {
+      e.preventDefault();
+      this.tryApologySurge();
+    } else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
+      this.boostQueued = true;
+    } else if (e.code === 'KeyV' && !e.repeat) {
+      this.renderer.setFilterMode(this.renderer.getFilterMode() + 1);
+      this.syncFilterLabel();
+    } else if (e.code === 'KeyR' && !e.repeat) {
+      this.startRun();
+    }
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    if (this.phase !== 'playing') {
+      this.holdLeftActive = false;
+      this.holdRightActive = false;
+      return;
+    }
+    if (e.code === 'KeyQ' && this.holdLeftActive) {
+      this.holdLeftActive = false;
+      this.tryPlayerAttack(this.holdLeftSec >= 0.28 ? 'heavy_left' : 'light_left');
+    } else if (e.code === 'KeyE' && this.holdRightActive) {
+      this.holdRightActive = false;
+      this.tryPlayerAttack(this.holdRightSec >= 0.28 ? 'heavy_right' : 'light_right');
+    }
+  };
+
+  private readonly onContextMenu = (e: MouseEvent): void => {
+    if (this.phase === 'playing') e.preventDefault();
+  };
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    if (this.phase !== 'playing' || e.pointerType === 'touch') return;
+    void this.audio.unlock();
+    if (e.button === 0) {
+      this.holdLeftActive = true;
+      this.holdLeftSec = 0;
+    } else if (e.button === 2) {
+      this.holdRightActive = true;
+      this.holdRightSec = 0;
+    }
+  };
+
+  private readonly onPointerUp = (e: PointerEvent): void => {
+    if (this.phase !== 'playing' || e.pointerType === 'touch') return;
+    if (e.button === 0 && this.holdLeftActive) {
+      this.holdLeftActive = false;
+      this.tryPlayerAttack(this.holdLeftSec >= 0.28 ? 'heavy_left' : 'light_left');
+    } else if (e.button === 2 && this.holdRightActive) {
+      this.holdRightActive = false;
+      this.tryPlayerAttack(this.holdRightSec >= 0.28 ? 'heavy_right' : 'light_right');
+    }
+  };
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointerup', this.onPointerUp);
+  }
+
+  private tryPlayerAttack(kind: AttackKind): boolean {
+    if (this.phase !== 'playing') return false;
+    const started = startPlayerAttack(this.combatState, kind);
+    if (started && kind !== 'surge') {
+      this.audio.playNearMissWhoosh();
+    }
+    return started;
+  }
+
+  private tryApologySurge(): boolean {
+    if (this.phase !== 'playing') return false;
+    if (this.bikeState.nitro < 20) return false;
+    if (!startPlayerAttack(this.combatState, 'surge')) return false;
+    this.bikeState.nitro = Math.max(0, this.bikeState.nitro - 25);
+    this.bikeState.nitroActiveTimer = Math.max(this.bikeState.nitroActiveTimer, 1.5);
+    this.impactShake = Math.max(this.impactShake, 0.35);
+    this.audio.playApology('t2', true);
+    this.audio.playShockwaveSfx();
+    this.particles.burst(this.tmpWorld, 28, 0x39ff14, 6, 15, 0.16, 0.45, 4);
+    return true;
+  }
+
+  private positionPlayerRig(): void {
+    if (!this.playerRig) return;
+    const pose = roadToWorld(this.bikeState.s, this.bikeState.lateralX, this.bikeState.airborneY);
+    this.tmpWorld.set(pose.x, pose.y, pose.z);
+    this.playerRig.root.position.copy(this.tmpWorld);
+    this.euler.set(
+      pose.slopeRad + this.bikeState.wheelieRad,
+      pose.headingRad,
+      pose.bankRad + this.bikeState.leanRad,
+    );
+    this.playerRig.root.rotation.copy(this.euler);
+  }
+
+  private loop = (nowMs: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+    const dt = Math.max(0.001, Math.min(0.05, (nowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = nowMs;
+    this.totalTimeSec += dt;
+
+    if (this.holdLeftActive) this.holdLeftSec += dt;
+    if (this.holdRightActive) this.holdRightSec += dt;
+
+    this.stepFrame(dt);
+    this.renderer.render(
+      this.totalTimeSec,
+      Math.min(1, this.bikeState.speedMps / 64),
+      this.impactFlash,
+      this.bustedFade,
+    );
+  };
+
+  private stepFrame(dt: number): void {
+    if (!this.world || !this.entities || !this.playerRig) return;
+
+    const sample = sampleRoad(this.bikeState.s);
+    const jawOpen = this.audio.getJawOpen01(dt, this.bikeState.busted);
+
+    if (this.phase === 'title') {
+      this.world.update(this.bikeState.s, this.totalTimeSec, this.consumedPickups);
+      this.entities.update(dt, this.totalTimeSec, this.bikeState.s, this.bikeState.lateralX, 0, 1, false);
+      this.positionPlayerRig();
+      this.playerRig.update(dt, this.totalTimeSec * 2.5, 0, 0, null, 'idle', 0, 0, jawOpen);
+      this.renderer.applyBiomeAtmosphere(sample, this.tmpWorld);
+
+      // Smooth 3/4 showcase camera orbit (or crisp hero poster angle when capturing Hub card)
+      const isPortrait = window.innerHeight > window.innerWidth;
+      const isShortLandscape = window.innerHeight <= 460 && !isPortrait;
+      if (this.cardHeroMode) {
+        // Front-3/4 right hero angle showing BOTH handlebars, flames headroom, and continuous curving highway
+        this.tmpCamPos.set(this.tmpWorld.x + 2.95, this.tmpWorld.y + 1.85, this.tmpWorld.z - 5.9);
+        this.tmpCamTarget.set(this.tmpWorld.x - 0.15, this.tmpWorld.y + 1.25, this.tmpWorld.z + 0.2);
+      } else if (isPortrait) {
+        this.tmpCamPos.set(this.tmpWorld.x + 4.4, this.tmpWorld.y + 2.65, this.tmpWorld.z + 7.6);
+        this.tmpCamTarget.set(this.tmpWorld.x, this.tmpWorld.y + 0.35, this.tmpWorld.z - 0.4);
+      } else if (isShortLandscape) {
+        this.tmpCamPos.set(this.tmpWorld.x + 4.9, this.tmpWorld.y + 2.85, this.tmpWorld.z + 6.9);
+        this.tmpCamTarget.set(this.tmpWorld.x - 0.35, this.tmpWorld.y + 0.85, this.tmpWorld.z - 0.5);
+      } else {
+        const ang = this.titleOrbitPaused ? 0.62 : 0.54 + Math.sin(this.totalTimeSec * 0.24) * 0.28;
+        this.tmpCamPos.set(
+          this.tmpWorld.x + Math.sin(ang) * 7.6,
+          this.tmpWorld.y + 2.95,
+          this.tmpWorld.z + Math.cos(ang) * 7.8,
+        );
+        this.tmpCamTarget.set(this.tmpWorld.x - 0.45, this.tmpWorld.y + 0.85, this.tmpWorld.z - 0.6);
+      }
+      this.renderer.camera.position.copy(this.tmpCamPos);
+      this.renderer.camera.fov = this.cardHeroMode ? 44 : isPortrait ? 56 : isShortLandscape ? 54 : 48;
+      this.renderer.camera.updateProjectionMatrix();
+      this.renderer.camera.lookAt(this.tmpCamTarget);
+      this.particles.update(dt);
+      return;
+    }
+
+    if (this.phase === 'wrecked') {
+      this.bustedFade = Math.min(1, this.bustedFade + dt * 1.4);
+      this.impactFlash = Math.max(0, this.impactFlash - dt * 2.2);
+      const { hazards } = this.world.update(this.bikeState.s, this.totalTimeSec, this.consumedPickups);
+      stepBikePhysics(this.bikeState, { throttle: 0, steer: 0, boost: false, brake: true }, dt, hazards, this.consumedHazards, false, this.totalTimeSec);
+      this.positionPlayerRig();
+      this.playerRig.update(dt, this.bikeState.wheelSpinRad, 0, this.bikeState.leanRad, null, 'idle', 0, 0, jawOpen);
+      this.particles.update(dt);
+      return;
+    }
+
+    // Active gameplay loop
+    this.runTimeSec += dt;
+    this.impactShake = Math.max(0, this.impactShake - dt * 2.6);
+    this.impactFlash = Math.max(0, this.impactFlash - dt * 3.8);
+    if (this.biomeToastTimer > 0) this.biomeToastTimer = Math.max(0, this.biomeToastTimer - dt);
+
+    const drive = this.input.sampleDrive();
+    const { hazards, pickups } = this.world.update(this.bikeState.s, this.totalTimeSec, this.consumedPickups);
+    const bikeEvents = stepBikePhysics(
+      this.bikeState,
+      {
+        throttle: drive.throttle,
+        steer: drive.steer,
+        boost: this.boostQueued,
+        brake: drive.throttle < -0.2,
+      },
+      dt,
+      hazards,
+      this.consumedHazards,
+      true,
+      this.totalTimeSec,
+    );
+    this.boostQueued = false;
+
+    for (const ev of bikeEvents) {
+      if (ev.type === 'ramp_launch') {
+        setCallout(this.combatState, 'AIRTIME!', 1.2);
+        this.audio.playSpinMilestone(1);
+      } else if (ev.type === 'ramp_land') {
+        const amt = awardBounty(this.combatState, ev.amount ?? 200, true);
+        setCallout(this.combatState, `CLEAN LANDING +$${amt}`, 1.2);
+        this.audio.playSpinLanding(1);
+      } else if (ev.type === 'boost_arch') {
+        const amt = awardBounty(this.combatState, ev.amount ?? 150, false);
+        setCallout(this.combatState, `SPEED BOOST +$${amt}`, 1.1);
+        this.audio.playPowerupPickup('nitro');
+      } else if (ev.type === 'oil_slick') {
+        setCallout(this.combatState, 'OIL SLICK!', 1.0);
+        this.impactShake = Math.max(this.impactShake, 0.25);
+        this.audio.playTireBlowout();
+      } else if (ev.type === 'guardrail_scrape') {
+        this.audio.playGuardrailSplinter();
+        this.particles.burst(this.tmpWorld, 4, 0xffaa33, 3, 9, 0.1, 0.28, 16);
+      } else if (ev.type === 'barrier_hit') {
+        this.impactShake = Math.max(this.impactShake, 0.65);
+        this.impactFlash = Math.max(this.impactFlash, 0.72);
+        this.audio.playSmashSfx('gaspump');
+        this.particles.burst(this.tmpWorld, 18, 0xff7722, 5, 13, 0.14, 0.42, 18);
+        setCallout(this.combatState, 'CRASH!', 1.0);
+      } else if (ev.type === 'busted') {
+        this.triggerWrecked();
+        return;
+      }
+    }
+
+    // Check roadside weapon pickups (skip while airborne over them)
+    if (this.bikeState.airborneY < 1.3) {
+      for (const pu of pickups) {
+        if (this.consumedPickups.has(pu.id)) continue;
+        if (Math.abs(this.bikeState.s - pu.s) < 2.2 && Math.abs(this.bikeState.lateralX - pu.lateralX) < 1.9) {
+          this.consumedPickups.add(pu.id);
+          equipWeapon(this.combatState, pu.weaponId);
+          this.playerRig.setWeapon(this.combatState.weaponId, 'R');
+          setCallout(this.combatState, `GOT ${getWeaponDef(pu.weaponId).name.toUpperCase()}!`, 1.3);
+          this.audio.playPowerupPickup('weapon');
+        }
+      }
+    }
+
+    // Biome transition toast
+    if (sample.biomeIndex > this.lastBiomeIndex) {
+      this.lastBiomeIndex = sample.biomeIndex;
+      this.biomeToastText = BIOME_PALETTES[sample.biome].label;
+      this.biomeToastTimer = 2.8;
+    }
+
+    // Update traffic, rivals, patrols, and Road Bosses (pass airborneY so jumps clear ground hits!)
+    const { enemyHits, trafficHits, guardrailKos } = this.entities.update(
+      dt,
+      this.totalTimeSec,
+      this.bikeState.s,
+      this.bikeState.lateralX,
+      this.bikeState.speedMps,
+      this.combatState.wantedStars,
+      true,
+      this.bikeState.airborneY,
+    );
+
+    // Award full bounty, kill credit, boss rewards & feedback on guardrail slam knockouts!
+    for (const ko of guardrailKos) {
+      let amt = 0;
+      if (ko.kind === 'boss') {
+        this.combatState.bossesDefeated += 1;
+        amt = awardBounty(this.combatState, 1800, true);
+        equipWeapon(this.combatState, 'crowbar');
+        this.playerRig.setWeapon(this.combatState.weaponId, 'R');
+        setCallout(this.combatState, `${ko.name ?? 'BOSS'} RAIL KO! +$${amt}`, 1.6);
+      } else if (ko.kind === 'patrol') {
+        this.combatState.patrolsWrecked += 1;
+        this.combatState.knockouts += 1;
+        amt = awardBounty(this.combatState, 650, true);
+        setCallout(this.combatState, `RAIL KO! +$${amt}`, 1.45);
+      } else {
+        this.combatState.knockouts += 1;
+        amt = awardBounty(this.combatState, 400, true);
+        setCallout(this.combatState, `RAIL KO! +$${amt}`, 1.45);
+      }
+      this.impactShake = Math.max(this.impactShake, 0.58);
+      this.impactFlash = Math.max(this.impactFlash, 0.45);
+      this.audio.playSmashSfx('cruiser');
+      this.particles.burst(this.tmpWorld, 20, 0xffaa22, 5, 13, 0.14, 0.42, 16);
+    }
+
+    // Near-miss nitro refills past civilian cars & rivals
+    for (const car of this.entities.traffic) {
+      if (car.active && checkNearMiss(this.bikeState, car)) {
+        const amt = awardBounty(this.combatState, 100, false);
+        setCallout(this.combatState, `NEAR MISS +$${amt}`, 0.95);
+        this.audio.playNearMissWhoosh();
+      }
+    }
+
+    // Traffic/patrol collision damage
+    for (const th of trafficHits) {
+      const dmgEvents: Array<{ type: 'busted' | 'ramp_launch' | 'ramp_land' | 'boost_arch' | 'oil_slick' | 'guardrail_scrape' | 'barrier_hit'; amount?: number }> = [];
+      if (applyBikeDamage(this.bikeState, th.damage, dmgEvents)) {
+        this.impactShake = Math.max(this.impactShake, 0.7);
+        this.impactFlash = Math.max(this.impactFlash, 0.75);
+        this.bikeState.lateralVel = (this.bikeState.lateralX >= th.lateralX ? 1 : -1) * 9.5;
+        this.bikeState.speedMps = Math.max(18, this.bikeState.speedMps * 0.62);
+        this.audio.playSmashSfx(th.isPatrol ? 'cruiser' : 'traffic');
+        this.particles.burst(this.tmpWorld, 20, 0xffaa22, 5, 14, 0.14, 0.45, 18);
+        setCallout(this.combatState, th.isPatrol ? 'RAMMED BY PATROL!' : 'TRAFFIC HIT!', 1.0);
+        if (this.bikeState.busted) {
+          this.triggerWrecked();
+          return;
+        }
+      }
+    }
+
+    // Enemy melee hits on player
+    for (const eh of enemyHits) {
+      const dmgEvents: Array<{ type: 'busted' | 'ramp_launch' | 'ramp_land' | 'boost_arch' | 'oil_slick' | 'guardrail_scrape' | 'barrier_hit'; amount?: number }> = [];
+      if (applyBikeDamage(this.bikeState, eh.damage, dmgEvents)) {
+        this.impactShake = Math.max(this.impactShake, eh.heavy ? 0.55 : 0.35);
+        this.impactFlash = Math.max(this.impactFlash, eh.heavy ? 0.65 : 0.4);
+        this.audio.playSmashSfx('props');
+        this.particles.burst(this.tmpWorld, 12, 0xff4422, 4, 10, 0.12, 0.32, 16);
+        if (this.bikeState.busted) {
+          this.triggerWrecked();
+          return;
+        }
+      }
+    }
+
+    // Step player melee combat & hit resolution
+    const enemyDatas = this.entities.enemies.map((e) => e.data);
+    stepPlayerCombat(this.combatState, dt, enemyDatas);
+    const hitOutcomes = resolvePlayerHits(
+      this.combatState,
+      this.bikeState.s,
+      this.bikeState.lateralX,
+      enemyDatas,
+      this.bikeState.s,
+      this.bikeState.airborneY,
+    );
+    for (const out of hitOutcomes) {
+      this.playerRig.setWeapon(this.combatState.weaponId, 'R');
+      this.impactShake = Math.max(this.impactShake, out.knockedOut ? 0.6 : 0.32);
+      this.impactFlash = Math.max(this.impactFlash, out.knockedOut ? 0.55 : 0.25);
+      this.audio.playSmashSfx(out.knockedOut ? 'cruiser' : 'props');
+      this.particles.burst(
+        this.tmpWorld,
+        out.knockedOut ? 22 : 12,
+        out.stolenWeapon ? 0xfacc15 : 0xff8811,
+        4,
+        12,
+        0.13,
+        0.38,
+        16,
+      );
+    }
+
+    recomputeWantedStars(this.combatState, this.bikeState.s);
+
+    // Position & animate player rig (keep contact shadow grounded during jumps)
+    this.positionPlayerRig();
+    this.playerRig.update(
+      dt,
+      this.bikeState.wheelSpinRad,
+      this.bikeState.steerRad,
+      this.bikeState.leanRad,
+      this.combatState.attackKind,
+      this.combatState.attackPhase,
+      this.bikeState.hitFlashTimer,
+      0,
+      jawOpen,
+      this.bikeState.airborneY,
+    );
+
+    // Exhaust flames on nitro boost
+    if (this.bikeState.nitroActiveTimer > 0 && Math.random() < 0.75) {
+      this.playerRig.getExhaustWorldPos('L', this.tmpExhaustL);
+      this.playerRig.getExhaustWorldPos('R', this.tmpExhaustR);
+      const col = this.selectedBike === 'pit-viper' ? 0x00e5ff : this.selectedBike === 'sorrry-hog' ? 0x39ff14 : 0xff6b00;
+      this.particles.burst(this.tmpExhaustL, 1, col, 1, 3, 0.14, 0.18, -2, 8);
+      this.particles.burst(this.tmpExhaustR, 1, col, 1, 3, 0.14, 0.18, -2, 8);
+    }
+    this.particles.update(dt);
+
+    // Atmosphere & dynamic chase camera
+    this.renderer.applyBiomeAtmosphere(sample, this.tmpWorld);
+    const fovTarget = 60 + Math.min(14, (this.bikeState.speedMps / 72) * 10 + (this.bikeState.nitroActiveTimer > 0 ? 6 : 0));
+    this.renderer.camera.fov += (fovTarget - this.renderer.camera.fov) * Math.min(1, dt * 6);
+    this.renderer.camera.updateProjectionMatrix();
+
+    const shakeX = this.impactShake > 0 ? (Math.random() - 0.5) * this.impactShake * 0.45 : 0;
+    const shakeY = this.impactShake > 0 ? (Math.random() - 0.5) * this.impactShake * 0.35 : 0;
+    const camDist = 6.2 + (this.bikeState.nitroActiveTimer > 0 ? 0.55 : 0);
+    this.tmpCamPos.set(
+      this.tmpWorld.x * 0.85 + sample.centerX * 0.15 + shakeX,
+      this.tmpWorld.y + 3.25 + shakeY,
+      this.tmpWorld.z + camDist,
+    );
+    this.tmpCamTarget.set(
+      this.tmpWorld.x + this.bikeState.lateralVel * 0.12,
+      this.tmpWorld.y + 1.05,
+      this.tmpWorld.z - 14.0,
+    );
+    this.renderer.camera.position.lerp(this.tmpCamPos, Math.min(1, dt * 11));
+    this.renderer.camera.lookAt(this.tmpCamTarget);
+    this.renderer.camera.rotation.z += this.bikeState.leanRad * -0.14;
+
+    // Audio drive loop update
+    const speedRatio = Math.min(1, this.bikeState.speedMps / this.bikeState.baseTopSpeedMps);
+    this.audio.updateDriving(speedRatio, this.bikeState.nitroActiveTimer > 0, this.combatState.wantedStars, false);
+    this.audio.updateMusicState(dt, {
+      combo: this.combatState.combo,
+      wantedStars: this.combatState.wantedStars,
+      airborne: this.bikeState.airborneY > 0.25,
+      bareRims: this.bikeState.oilWobbleTimer > 0,
+      health01: Math.max(0, Math.min(1, this.bikeState.hp / Math.max(1, this.bikeState.maxHp))),
+      turboActive: this.bikeState.nitroActiveTimer > 0,
+      chromeActive: false,
+    });
+
+    // Throttled DOM HUD refresh (~20Hz)
+    this.hudThrottle += dt;
+    if (this.hudThrottle >= 0.05) {
+      this.hudThrottle = 0;
+      this.updateHud();
+    }
+  }
+
+  private updateHud(): void {
+    const set = (id: string, text: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+
+    const mph = Math.round(this.bikeState.speedMps * 2.23694);
+    set('hud-bounty', `$${this.combatState.bounty.toLocaleString()}`);
+    set('hud-mph', String(mph));
+    set('hud-dist', `${(this.bikeState.s / 1609.34).toFixed(2)} MI`);
+    set('hud-weapon-name', getWeaponDef(this.combatState.weaponId).name.toUpperCase());
+    set('hud-weapon-dur', `${this.combatState.durability}/${this.combatState.maxDurability}`);
+    set('hud-stars', '★'.repeat(this.combatState.wantedStars) + '☆'.repeat(5 - this.combatState.wantedStars));
+    const starsEl = document.getElementById('hud-stars');
+    if (starsEl) starsEl.setAttribute('aria-label', `Wanted level ${this.combatState.wantedStars} of 5`);
+
+    const hpPct = Math.round((this.bikeState.hp / Math.max(1, this.bikeState.maxHp)) * 100);
+    const nitroPct = Math.round(this.bikeState.nitro);
+    document.getElementById('hud-hp-meter')?.setAttribute('aria-valuenow', String(hpPct));
+    document.getElementById('hud-nitro-meter')?.setAttribute('aria-valuenow', String(nitroPct));
+
+    const comboEl = document.getElementById('hud-combo');
+    if (comboEl) {
+      comboEl.hidden = this.combatState.combo <= 1;
+      comboEl.textContent = `${this.combatState.combo}x`;
+    }
+
+    const hpFill = document.getElementById('hud-hp-fill');
+    if (hpFill) hpFill.style.width = `${Math.round((this.bikeState.hp / Math.max(1, this.bikeState.maxHp)) * 100)}%`;
+
+    const nitroFill = document.getElementById('hud-nitro-fill');
+    if (nitroFill) nitroFill.style.width = `${Math.round(this.bikeState.nitro)}%`;
+
+    const calloutEl = document.getElementById('hud-callout');
+    if (calloutEl) {
+      calloutEl.hidden = this.combatState.lastCalloutTimer <= 0;
+      calloutEl.textContent = this.combatState.lastCallout;
+    }
+
+    const toastEl = document.getElementById('hud-biome-toast');
+    if (toastEl) {
+      toastEl.hidden = this.biomeToastTimer <= 0;
+      toastEl.textContent = this.biomeToastText;
+    }
+
+    const boss = this.entities?.getActiveBoss() ?? null;
+    const bossBar = document.getElementById('hud-boss-bar');
+    if (bossBar) {
+      bossBar.hidden = !boss;
+      if (boss) {
+        set('hud-boss-name', boss.data.name ?? 'ROAD BOSS');
+        const bossFill = document.getElementById('hud-boss-fill');
+        if (bossFill) bossFill.style.width = `${Math.round((boss.data.hp / Math.max(1, boss.data.maxHp)) * 100)}%`;
+      }
+    }
+
+    if (this.entities) {
+      const threats = this.entities.getFlankIndicators(this.bikeState.s, this.bikeState.lateralX);
+      const tL = document.getElementById('hud-threat-left');
+      const tR = document.getElementById('hud-threat-right');
+      if (tL) {
+        tL.hidden = !threats.left.active;
+        tL.classList.toggle('is-stealable', threats.left.stealable);
+      }
+      if (tR) {
+        tR.hidden = !threats.right.active;
+        tR.classList.toggle('is-stealable', threats.right.stealable);
+      }
+    }
+  }
+
+  private exposeQaHook(): void {
+    window.__hogRash = {
+      getState: () => {
+        const stats = this.renderer.getDrawStats();
+        const sample = sampleRoad(this.bikeState.s);
+        return {
+          phase: this.phase,
+          bikeId: this.selectedBike,
+          weaponId: this.combatState.weaponId,
+          durability: this.combatState.durability,
+          hp: Math.round(this.bikeState.hp),
+          maxHp: this.bikeState.maxHp,
+          speedMps: Number(this.bikeState.speedMps.toFixed(1)),
+          distanceM: Number(this.bikeState.s.toFixed(1)),
+          biome: sample.biome,
+          bounty: this.combatState.bounty,
+          combo: this.combatState.combo,
+          wantedStars: this.combatState.wantedStars,
+          knockouts: this.combatState.knockouts,
+          steals: this.combatState.steals,
+          bossActive: Boolean(this.entities?.getActiveBoss()),
+          muted: this.audio.isMuted(),
+          quality: this.renderer.getQuality(),
+          filterMode: this.renderer.getFilterMode(),
+          drawCalls: stats.drawCalls,
+          triangles: stats.triangles,
+          activeRivals: this.entities ? this.entities.enemies.filter((e) => !e.data.knockedOut).length : 0,
+          activeTraffic: this.entities ? this.entities.traffic.filter((c) => c.active).length : 0,
+          airborneY: Number(this.bikeState.airborneY.toFixed(2)),
+          nitro: Math.round(this.bikeState.nitro),
+        };
+      },
+      selectBike: (id) => this.selectBike(id),
+      startRun: () => this.startRun(),
+      setQuality: (q) => this.setQuality(q),
+      setFilterMode: (idx) => {
+        this.renderer.setFilterMode(idx);
+        this.syncFilterLabel();
+      },
+      toggleMute: () => this.toggleMute(),
+      triggerAttack: (kind) => this.tryPlayerAttack(kind),
+      advanceToBiome: (index) => {
+        const targetS = Math.max(12, index * BIOME_LENGTH + 80);
+        this.bikeState.s = targetS;
+        this.consumedHazards.clear();
+        this.consumedPickups.clear();
+        this.world?.reset(targetS);
+        this.entities?.reset(targetS);
+        this.lastBiomeIndex = index;
+        const sample = sampleRoad(targetS);
+        this.biomeToastText = BIOME_PALETTES[sample.biome].label;
+        this.biomeToastTimer = 2.0;
+        this.positionPlayerRig();
+      },
+      spawnTestRival: (side = 1, heavyWindup = false) => {
+        if (!this.entities) return;
+        const ent = this.entities.spawnEnemy('rival', this.bikeState.s, side, 'chain');
+        ent.data.s = this.bikeState.s;
+        ent.data.lateralX = this.bikeState.lateralX + side * 1.9;
+        if (heavyWindup) {
+          ent.data.attackPhase = 'windup';
+          ent.data.attackHeavy = true;
+          ent.data.attackTimer = 2.0;
+        }
+      },
+      triggerWrecked: () => this.triggerWrecked(),
+      setUiHidden: (hidden) => {
+        document.body.classList.toggle('hog-ui-hidden', hidden);
+      },
+      setCardHeroPose: (bikeId = 'the-pack') => {
+        this.selectBike(bikeId);
+        // Position well inside the highway so rolling hills & pine forest frame behind the bike
+        this.bikeState.s = 112;
+        this.bikeState.lateralX = 1.2;
+        this.world?.reset(this.bikeState.s);
+        this.entities?.reset(this.bikeState.s);
+        if (this.entities) {
+          const rival = this.entities.spawnEnemy('rival', this.bikeState.s, -1, 'bat');
+          rival.data.s = this.bikeState.s - 3.6;
+          rival.data.lateralX = -1.75;
+          const pose = roadToWorld(rival.data.s, rival.data.lateralX, 0);
+          rival.rig.root.position.set(pose.x, pose.y, pose.z);
+          rival.rig.root.rotation.set(pose.slopeRad, pose.headingRad, pose.bankRad - 0.14);
+        }
+        this.cardHeroMode = true;
+        this.titleOrbitPaused = true;
+        this.setPhase('title');
+        this.positionPlayerRig();
+      },
+    };
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    this.clearTransientInputs();
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    delete window.__hogRash;
+    this.input.dispose();
+    this.particles.dispose();
+    this.playerRig?.dispose();
+    this.world?.dispose();
+    this.entities?.dispose();
+    disposeSharedShadowTex();
+    this.renderer.dispose();
+  }
+}
