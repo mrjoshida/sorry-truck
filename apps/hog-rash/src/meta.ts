@@ -2,6 +2,7 @@ import type { PlayableRigId } from '@sorry-truck/shared/flavor/VariantFlavor';
 
 export type BikeId = 'the-pack' | 'pit-viper' | 'sorrry-hog';
 export type WeaponId = 'chain' | 'bat' | 'crowbar' | 'wrench' | 'rebar' | 'cone';
+export type WeaponQuirk = 'yank' | 'homerun' | 'armor_crack' | 'stun_wobble' | 'combo_rush' | 'bonk_spin';
 
 export interface PlannedBike {
   readonly id: BikeId;
@@ -34,6 +35,7 @@ export interface PlannedWeapon {
   readonly recoverySec: number;
   readonly maxDurability: number;
   readonly armorBreak: boolean;
+  readonly quirk: WeaponQuirk;
   readonly accent: string;
 }
 
@@ -92,39 +94,41 @@ export const HOG_RASH_WEAPONS: readonly PlannedWeapon[] = [
   {
     id: 'chain',
     name: 'Heavy Chain',
-    role: 'Long reach, pulls riders off balance',
+    role: 'Long reach, yanks riders inward',
     nodeName: 'Weapon_Chain',
     damage: 24,
     heavyMultiplier: 1.75,
-    reachM: 2.75,
-    knockback: 7.2,
+    reachM: 2.85,
+    knockback: 7.4,
     windupSec: 0.12,
     activeSec: 0.22,
     recoverySec: 0.22,
     maxDurability: 18,
     armorBreak: false,
+    quirk: 'yank',
     accent: '#94a3b8',
   },
   {
     id: 'bat',
     name: 'Aluminum Bat',
-    role: 'Fast swing, big knockback',
+    role: 'Fast swing, home-run knockback into traffic',
     nodeName: 'Weapon_Bat',
     damage: 22,
     heavyMultiplier: 1.65,
     reachM: 2.35,
-    knockback: 10.5,
-    windupSec: 0.08,
+    knockback: 13.5,
+    windupSec: 0.07,
     activeSec: 0.19,
     recoverySec: 0.18,
     maxDurability: 16,
     armorBreak: false,
+    quirk: 'homerun',
     accent: '#facc15',
   },
   {
     id: 'crowbar',
     name: 'Steel Crowbar',
-    role: 'Breaks through armored escorts',
+    role: 'Cracks patrol & boss armor for bonus damage',
     nodeName: 'Weapon_Crowbar',
     damage: 28,
     heavyMultiplier: 1.85,
@@ -135,12 +139,13 @@ export const HOG_RASH_WEAPONS: readonly PlannedWeapon[] = [
     recoverySec: 0.20,
     maxDurability: 20,
     armorBreak: true,
+    quirk: 'armor_crack',
     accent: '#ef4444',
   },
   {
     id: 'wrench',
     name: 'Pipe Wrench',
-    role: 'Heavy stun',
+    role: 'Heavy stun, cancels rival windups',
     nodeName: 'Weapon_Wrench',
     damage: 32,
     heavyMultiplier: 1.9,
@@ -151,12 +156,13 @@ export const HOG_RASH_WEAPONS: readonly PlannedWeapon[] = [
     recoverySec: 0.24,
     maxDurability: 18,
     armorBreak: true,
+    quirk: 'stun_wobble',
     accent: '#fb923c',
   },
   {
     id: 'rebar',
     name: 'Rebar Pipe',
-    role: 'Balanced mid-range hits',
+    role: 'Fast combo hits that refill Nitro',
     nodeName: 'Weapon_Rebar',
     damage: 25,
     heavyMultiplier: 1.7,
@@ -164,15 +170,16 @@ export const HOG_RASH_WEAPONS: readonly PlannedWeapon[] = [
     knockback: 8.4,
     windupSec: 0.10,
     activeSec: 0.20,
-    recoverySec: 0.20,
+    recoverySec: 0.14,
     maxDurability: 16,
     armorBreak: false,
+    quirk: 'combo_rush',
     accent: '#a3a3a3',
   },
   {
     id: 'cone',
     name: 'Traffic Cone',
-    role: 'Roadside bonk',
+    role: 'Roadside bonk with bonus KO bounty',
     nodeName: 'Weapon_Cone',
     damage: 14,
     heavyMultiplier: 1.45,
@@ -183,6 +190,7 @@ export const HOG_RASH_WEAPONS: readonly PlannedWeapon[] = [
     recoverySec: 0.16,
     maxDurability: 12,
     armorBreak: false,
+    quirk: 'bonk_spin',
     accent: '#ff6b1a',
   },
 ];

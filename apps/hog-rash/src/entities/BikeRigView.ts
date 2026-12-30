@@ -253,7 +253,11 @@ export class BikeRigView {
   private readonly surgeRing: THREE.Mesh;
   private readonly damageStage1: THREE.Object3D | null;
   private readonly damageStage2: THREE.Object3D | null;
+  private readonly headlightsIntact: THREE.Object3D | null;
   private readonly headlightsBroken: THREE.Object3D | null;
+  private readonly rearDamageGlow: THREE.Mesh;
+  private damageRatio01 = 1;
+  private damagePulseTime = 0;
   private readonly hitEmissiveRestore: Array<{ mat: THREE.MeshStandardMaterial; hex: number; intensity: number }> = [];
 
   constructor(
@@ -274,10 +278,23 @@ export class BikeRigView {
     // Hide optional damage overlays by default so intact bikes render spotless
     this.damageStage1 = bikeClone.getObjectByName('DamageStage1') ?? null;
     this.damageStage2 = bikeClone.getObjectByName('DamageStage2') ?? null;
+    this.headlightsIntact = bikeClone.getObjectByName('HeadlightsIntact') ?? null;
     this.headlightsBroken = bikeClone.getObjectByName('HeadlightsBroken') ?? null;
-    if (this.damageStage1) this.damageStage1.visible = false;
-    if (this.damageStage2) this.damageStage2.visible = false;
-    if (this.headlightsBroken) this.headlightsBroken.visible = false;
+
+    // Subtle rear red-orange engine glow so low HP reads instantly from chase view
+    const glowGeom = new THREE.SphereGeometry(0.42, 10, 8);
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: 0xff3b00,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.rearDamageGlow = new THREE.Mesh(glowGeom, glowMat);
+    this.rearDamageGlow.position.set(0, 0.72, 0.65);
+    this.rearDamageGlow.visible = false;
+    this.root.add(this.rearDamageGlow);
+    this.setDamageRatio(1.0);
 
     this.root.add(bikeClone);
     this.root.scale.setScalar(scale);
@@ -480,6 +497,21 @@ export class BikeRigView {
     this.setWeapon(weaponId, this.currentWeaponSide);
   }
 
+  setDamageRatio(hpRatio01: number): void {
+    const r = Math.max(0, Math.min(1, Number.isFinite(hpRatio01) ? hpRatio01 : 1));
+    this.damageRatio01 = r;
+    const s1 = r <= 0.60;
+    const s2 = r <= 0.30;
+    if (this.damageStage1) this.damageStage1.visible = s1;
+    if (this.damageStage2) this.damageStage2.visible = s2;
+    if (this.headlightsBroken) this.headlightsBroken.visible = s2;
+    if (this.headlightsIntact) this.headlightsIntact.visible = !s2;
+    if (r > 0.35) {
+      this.rearDamageGlow.visible = false;
+      (this.rearDamageGlow.material as THREE.MeshBasicMaterial).opacity = 0;
+    }
+  }
+
   resetCombatAnim(): void {
     this.lastSwingSeq = 0;
     this.activeActionName = '';
@@ -549,6 +581,14 @@ export class BikeRigView {
     if (this.wheelFR) this.wheelFR.rotation.x = wheelSpinRad;
     if (this.wheelPivotFL) this.wheelPivotFL.rotation.y = steerRad;
     if (this.jawPivot) this.jawPivot.rotation.x = jawOpen01 * 0.36;
+    if (this.damageRatio01 <= 0.35) {
+      this.damagePulseTime += dt;
+      const flick = 0.55 + 0.45 * Math.sin(this.damagePulseTime * 19);
+      this.rearDamageGlow.visible = true;
+      (this.rearDamageGlow.material as THREE.MeshBasicMaterial).opacity = 0.16 + flick * 0.24;
+      const gs = 0.85 + flick * 0.32;
+      this.rearDamageGlow.scale.set(gs, gs * 0.72, gs);
+    }
 
     // Pin contact shadow to road height and subtly shrink/fade during stunt jumps
     this.contactShadow.position.y = Math.max(-4, -airborneY) + 0.03;
@@ -803,6 +843,8 @@ export class BikeRigView {
     (this.slashArc.material as THREE.Material).dispose();
     this.surgeRing.geometry.dispose();
     (this.surgeRing.material as THREE.Material).dispose();
+    this.rearDamageGlow.geometry.dispose();
+    (this.rearDamageGlow.material as THREE.Material).dispose();
     for (const rec of this.hitEmissiveRestore) {
       rec.mat.dispose();
     }

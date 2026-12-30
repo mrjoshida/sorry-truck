@@ -319,4 +319,140 @@ describe('CombatSystem', () => {
     expect(hits[0].shovedEnemyIds).toEqual(['bystander-l']);
     expect(bystander.hp).toBe(38);
   });
+
+  it('auto_steal resolves to boot kick on unarmed rivals or during steal cooldown, while heavy windup bypasses cooldown', () => {
+    const state = createInitialCombatState('the-pack');
+    const startDur = state.durability;
+    const unarmed = makeEnemy({
+      id: 'u-kick',
+      weaponId: null,
+      lateralX: 1.8,
+      attackPhase: 'windup',
+      attackTimer: 0.4,
+      hp: 100,
+      maxHp: 100,
+    });
+    const k = resolveCombatActionKind(state, 'auto_steal', 50, 0, 0, [unarmed]);
+    expect(k).toBe('kick_right');
+    startPlayerAttack(state, k);
+    for (let i = 0; i < 5; i++) stepPlayerCombat(state, 0.03, [unarmed]);
+    const kickHits = resolvePlayerHits(state, 50, 0, [unarmed], 200);
+    expect(kickHits[0].knockbackVel).toBeCloseTo(15.8, 1);
+    expect(kickHits[0].callout).toBe('BOOT KICK!');
+    expect(unarmed.attackPhase).toBe('idle');
+    expect(state.durability).toBe(startDur);
+
+    // Regular steal sets 3.2s cooldown; subsequent non-winding armed auto_steal kicks instead
+    const cdState = createInitialCombatState('pit-viper');
+    const armed = makeEnemy({ id: 'a1', weaponId: 'wrench', lateralX: 1.8, hp: 120, maxHp: 120 });
+    startPlayerAttack(cdState, 'steal_right');
+    for (let i = 0; i < 5; i++) stepPlayerCombat(cdState, 0.03, [armed]);
+    const firstSteal = resolvePlayerHits(cdState, 50, 0, [armed], 200);
+    expect(firstSteal[0].stolenWeapon).toBe('wrench');
+    expect(firstSteal[0].nitroGain).toBe(20);
+    expect(cdState.stealCooldownSec).toBeCloseTo(3.2, 2);
+
+    const idleArmed = makeEnemy({ id: 'a2', weaponId: 'bat', lateralX: 1.8, attackPhase: 'idle' });
+    expect(resolveCombatActionKind(cdState, 'auto_steal', 50, 0, 0, [idleArmed])).toBe('kick_right');
+
+    // Heavy-windup armed rival bypasses cooldown and pays counter-steal bonus with zero added cooldown
+    const windingArmed = makeEnemy({
+      id: 'a3',
+      weaponId: 'crowbar',
+      lateralX: -1.8,
+      attackPhase: 'windup',
+      attackHeavy: true,
+    });
+    expect(resolveCombatActionKind(cdState, 'auto_steal', 50, 0, 0, [windingArmed])).toBe('steal_left');
+    cdState.attackPhase = 'idle';
+    expect(startPlayerAttack(cdState, 'steal_left')).toBe(true);
+    for (let i = 0; i < 5; i++) stepPlayerCombat(cdState, 0.03, [windingArmed]);
+    const csHits = resolvePlayerHits(cdState, 50, 0, [windingArmed], 200);
+    expect(csHits[0].wasCounterSteal).toBe(true);
+    expect(csHits[0].stolenWeapon).toBe('crowbar');
+    expect(csHits[0].healAmount).toBe(30);
+    expect(csHits[0].nitroGain).toBe(25);
+    expect(cdState.stealCooldownSec).toBeLessThan(3.2);
+  });
+
+  it('applies distinct mechanical quirks for all 6 weapons', () => {
+    // 1. Chain yank inward (light, |dx| > 2.0) and heavy whip outward
+    const chainState = createInitialCombatState('the-pack');
+    const farRival = makeEnemy({ id: 'ch', lateralX: 2.3, hp: 200, maxHp: 200 });
+    startPlayerAttack(chainState, 'light_right');
+    for (let i = 0; i < 6; i++) stepPlayerCombat(chainState, 0.03, [farRival]);
+    const yank = resolvePlayerHits(chainState, 50, 0, [farRival], 100);
+    expect(yank[0].knockbackVel).toBeCloseTo(-3.8, 1);
+    expect(yank[0].callout).toBe('YANKED!');
+
+    const whipState = createInitialCombatState('the-pack');
+    const whipTarget = makeEnemy({ id: 'wh', lateralX: 2.3, hp: 200, maxHp: 200 });
+    startPlayerAttack(whipState, 'heavy_right');
+    for (let i = 0; i < 8; i++) stepPlayerCombat(whipState, 0.03, [whipTarget]);
+    const whip = resolvePlayerHits(whipState, 50, 0, [whipTarget], 100);
+    expect(whip[0].knockbackVel).toBeCloseTo(11.5, 1);
+    expect(whip[0].callout).toBe('WHIPPED!');
+
+    // 2. Bat heavy HOME RUN knockback (13.5 * 1.55 = 20.925)
+    const batState = createInitialCombatState('pit-viper');
+    const batTarget = makeEnemy({ id: 'bt', lateralX: 1.9, hp: 200, maxHp: 200 });
+    startPlayerAttack(batState, 'heavy_right');
+    for (let i = 0; i < 8; i++) stepPlayerCombat(batState, 0.03, [batTarget]);
+    const hr = resolvePlayerHits(batState, 50, 0, [batTarget], 100);
+    expect(hr[0].knockbackVel).toBeCloseTo(13.5 * 1.55, 1);
+    expect(hr[0].callout).toBe('HOME RUN!');
+
+    // 3. Crowbar +35% armored damage and heavy ARMOR CRACKED strips armored flag
+    const crowState = createInitialCombatState('sorrry-hog');
+    const patrol = makeEnemy({ id: 'cr', kind: 'patrol', armored: true, lateralX: 1.9, hp: 300, maxHp: 300 });
+    startPlayerAttack(crowState, 'heavy_right');
+    for (let i = 0; i < 8; i++) stepPlayerCombat(crowState, 0.03, [patrol]);
+    const cr = resolvePlayerHits(crowState, 50, 0, [patrol], 100);
+    expect(cr[0].damage).toBe(Math.round(28 * 1.85 * 1.12 * 1.35));
+    expect(patrol.armored).toBe(false);
+    expect(cr[0].callout).toBe('ARMOR CRACKED!');
+
+    // 4. Wrench long stun + windup cancel
+    const wrenchState = createInitialCombatState('the-pack');
+    equipWeapon(wrenchState, 'wrench');
+    const winder = makeEnemy({ id: 'wr', lateralX: 1.9, attackPhase: 'windup', attackTimer: 0.5, hp: 200, maxHp: 200 });
+    startPlayerAttack(wrenchState, 'light_right');
+    for (let i = 0; i < 8; i++) stepPlayerCombat(wrenchState, 0.03, [winder]);
+    const wr = resolvePlayerHits(wrenchState, 50, 0, [winder], 100);
+    expect(wr[0].callout).toBe('STUNNED!');
+    expect(winder.attackPhase).toBe('idle');
+    expect(winder.staggerTimer).toBeGreaterThanOrEqual(0.95);
+
+    // 5. Rebar refills Nitro (+8 light, +14 heavy)
+    const rebarState = createInitialCombatState('pit-viper');
+    equipWeapon(rebarState, 'rebar');
+    const rbTarget = makeEnemy({ id: 'rb', lateralX: 1.9, hp: 200, maxHp: 200 });
+    startPlayerAttack(rebarState, 'light_right');
+    for (let i = 0; i < 6; i++) stepPlayerCombat(rebarState, 0.03, [rbTarget]);
+    expect(resolvePlayerHits(rebarState, 50, 0, [rbTarget], 100)[0].nitroGain).toBe(8);
+    const rbHeavy = createInitialCombatState('pit-viper');
+    equipWeapon(rbHeavy, 'rebar');
+    const rbTarget2 = makeEnemy({ id: 'rb2', lateralX: 1.9, hp: 200, maxHp: 200 });
+    startPlayerAttack(rbHeavy, 'heavy_right');
+    for (let i = 0; i < 8; i++) stepPlayerCombat(rbHeavy, 0.03, [rbTarget2]);
+    expect(resolvePlayerHits(rbHeavy, 50, 0, [rbTarget2], 100)[0].nitroGain).toBe(14);
+
+    // 6. Cone BONK and 1.3x CONE KO bounty
+    const coneState = createInitialCombatState('the-pack');
+    equipWeapon(coneState, 'cone');
+    const bonkTarget = makeEnemy({ id: 'cn1', lateralX: 1.9, hp: 200, maxHp: 200 });
+    startPlayerAttack(coneState, 'light_right');
+    for (let i = 0; i < 6; i++) stepPlayerCombat(coneState, 0.03, [bonkTarget]);
+    expect(resolvePlayerHits(coneState, 50, 0, [bonkTarget], 100)[0].callout).toBe('BONK!');
+
+    const coneKoState = createInitialCombatState('the-pack');
+    equipWeapon(coneKoState, 'cone');
+    const weakTarget = makeEnemy({ id: 'cn2', lateralX: 1.9, hp: 10, maxHp: 80 });
+    startPlayerAttack(coneKoState, 'light_right');
+    for (let i = 0; i < 6; i++) stepPlayerCombat(coneKoState, 0.03, [weakTarget]);
+    const cnKo = resolvePlayerHits(coneKoState, 50, 0, [weakTarget], 100);
+    expect(cnKo[0].knockedOut).toBe(true);
+    expect(cnKo[0].bountyAwarded).toBe(Math.round(400 * 1.3));
+    expect(cnKo[0].callout).toMatch(/^CONE KO!/);
+  });
 });
