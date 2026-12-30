@@ -348,6 +348,7 @@ export class LeaderboardModal {
       }
 
       const res = await submitScore({
+        gameId: 'sorry-world',
         name,
         apologiesOwed: runScore,
         apologiesYelled: this.lastSnapshot.apologiesYelled,
@@ -380,7 +381,7 @@ export class LeaderboardModal {
         } else {
           this.submitStatus.textContent = 'Filed on the Global Most Wanted board!';
         }
-        const scores = await fetchLeaderboard({ bustCache: true });
+        const scores = await fetchLeaderboard({ gameId: 'sorry-world', bustCache: true });
         if (gen !== this.receiptGeneration) return;
         renderScores(this.bustedList, scores);
       } else {
@@ -461,7 +462,7 @@ export class LeaderboardModal {
       this.bustedDialog.showModal();
     }
 
-    const scores = await fetchLeaderboard();
+    const scores = await fetchLeaderboard({ gameId: 'sorry-world' });
     if (gen !== this.receiptGeneration) return;
     renderScores(this.bustedList, scores);
   }
@@ -472,7 +473,7 @@ export class LeaderboardModal {
     if (!this.lbDialog.open) {
       this.lbDialog.showModal();
     }
-    const scores = await fetchLeaderboard();
+    const scores = await fetchLeaderboard({ gameId: 'sorry-world' });
     renderScores(this.modalList, scores);
   }
 

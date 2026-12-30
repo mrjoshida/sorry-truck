@@ -17,7 +17,9 @@ RUN corepack enable && corepack prepare pnpm@10.12.1 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/assets/package.json ./packages/assets/package.json
 COPY packages/shared/package.json ./packages/shared/package.json
+COPY apps/hub/package.json ./apps/hub/package.json
 COPY apps/small-earth/package.json ./apps/small-earth/package.json
+COPY apps/hog-rash/package.json ./apps/hog-rash/package.json
 RUN pnpm install --prod --frozen-lockfile
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server

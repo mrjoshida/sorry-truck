@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
-const URL = process.env.QA_URL || 'http://127.0.0.1:8080';
+const URL = process.env.QA_URL || 'http://127.0.0.1:8080/sorry-world/';
 
 function findChromium() {
   if (process.env.CHROMIUM_PATH && existsSync(process.env.CHROMIUM_PATH)) {

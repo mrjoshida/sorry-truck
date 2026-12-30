@@ -486,7 +486,7 @@ async function bootstrap(): Promise<void> {
   const readyRepairPositions: THREE.Vector3[] = [];
 
   const frame = (nowMs: number) => {
-    const rawDtMs = nowMs - prevMs;
+    const rawDtMs = Math.max(0, nowMs - prevMs);
     const dt = Math.min(0.05, rawDtMs / 1000);
     prevMs = nowMs;
     runController.recordFrameAndAdaptQuality(rawDtMs);

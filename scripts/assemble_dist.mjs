@@ -9,11 +9,16 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = join(ROOT, 'dist');
 const SHARED_PUBLIC_DIR = join(ROOT, 'packages/assets/public');
 
-// Phase 1 keeps Small Earth at root (''). Phase 2 adds Hub at '', Small Earth at 'small-earth', Hog Rash at 'hog-rash'.
-const APPS = [{ pkg: '@sorry-truck/small-earth', srcDist: 'apps/small-earth/dist', dest: '' }];
+const APPS = [
+  { pkg: '@sorry-truck/hub', srcDist: 'apps/hub/dist', dest: '' },
+  { pkg: '@sorry-truck/small-earth', srcDist: 'apps/small-earth/dist', dest: 'sorry-world' },
+  { pkg: '@sorry-truck/hog-rash', srcDist: 'apps/hog-rash/dist', dest: 'hog-rash' },
+];
 
 const REQUIRED_OUTPUTS = [
   'index.html',
+  'sorry-world/index.html',
+  'hog-rash/index.html',
   'version.json',
   '404.html',
   'assets/models/sorry_truck.glb',

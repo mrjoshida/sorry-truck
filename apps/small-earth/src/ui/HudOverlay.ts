@@ -142,16 +142,24 @@ export class HudOverlay {
 
       <section class="title-overlay" id="title-overlay">
         <div class="title-top-bar">
-          <button
-            type="button"
-            class="title-mute-btn"
-            id="title-mute-btn"
-            aria-pressed="false"
-            title="Mute / Unmute All Audio (M)"
-          >
-            <span class="mute-icon" aria-hidden="true">${SPEAKER_ON_SVG}</span>
-            <span class="mute-label">RADIO: ON</span>
-          </button>
+          <div class="title-top-left">
+            <a
+              href="/"
+              class="title-hub-link"
+              id="btn-title-hub"
+              title="Back to I'm Sorrry! games"
+            >&larr; GAMES</a>
+            <button
+              type="button"
+              class="title-mute-btn"
+              id="title-mute-btn"
+              aria-pressed="false"
+              title="Mute / Unmute All Audio (M)"
+            >
+              <span class="mute-icon" aria-hidden="true">${SPEAKER_ON_SVG}</span>
+              <span class="mute-label">RADIO: ON</span>
+            </button>
+          </div>
           <div class="broadcast-bug" aria-hidden="true">
             <span class="live-dot"></span>
             <span>CH.04 LIVE &middot; <span id="title-clock">02:14 AM</span></span>

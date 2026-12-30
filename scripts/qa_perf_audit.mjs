@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
-const URL = process.env.QA_URL || 'http://127.0.0.1:8080';
+const URL = process.env.QA_URL || 'http://127.0.0.1:8080/sorry-world/';
 
 function findChromium() {
   const pwCache = join(homedir(), 'Library/Caches/ms-playwright');

@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 
-const URL = process.env.QA_URL || 'http://127.0.0.1:8080';
+const URL = process.env.QA_URL || 'http://127.0.0.1:8080/sorry-world/';
 const OUT_DIR = resolve(process.cwd(), 'docs/qa');
 
 function findChromium() {

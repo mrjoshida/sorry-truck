@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
-const URL = process.env.QA_URL || 'http://127.0.0.1:8080';
+const URL = process.env.QA_URL || 'http://127.0.0.1:8080/sorry-world/';
 const RIGS = ['skull', 'pit-viper', 'the-pack'];
 const MIN_CENTER_LUMA = 12;
 const MIN_NON_BLACK_PCT = 50;

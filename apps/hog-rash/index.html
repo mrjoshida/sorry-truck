@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Hog Rash | I'm Sorrry! Arcade</title>
+    <meta name="description" content="High-speed highway bike fights with chains, bats, and crowbars." />
+    <meta name="theme-color" content="#141c36" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bungee&family=Permanent+Marker&family=Space+Mono:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div class="hr-shell">
+      <header class="hr-top-bar">
+        <a href="/" class="hr-hub-link" id="btn-hog-hub">&larr; GAMES</a>
+      </header>
+
+      <main class="hr-main">
+        <section class="hr-hero">
+          <h1 class="hr-title">HOG RASH</h1>
+          <p class="hr-sub">Coming soon.</p>
+        </section>
+
+        <section aria-labelledby="bikes-heading" class="hr-panel">
+          <h2 id="bikes-heading">THE BIKES</h2>
+          <div id="hr-bikes" class="hr-bikes-grid"></div>
+        </section>
+
+        <div class="hr-lower-grid">
+          <section aria-labelledby="weapons-heading" class="hr-panel">
+            <h2 id="weapons-heading">WEAPONS</h2>
+            <ul id="hr-weapons" class="hr-weapons-list"></ul>
+          </section>
+
+          <section aria-labelledby="ledger-heading" class="hr-panel">
+            <h2 id="ledger-heading">MOST WANTED</h2>
+            <ol id="hr-lb-list" class="hr-lb-list">
+              <li class="hr-lb-empty">Loading...</li>
+            </ol>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

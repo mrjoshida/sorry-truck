@@ -6,10 +6,12 @@
   "scripts": {
     "sync:decoders": "node packages/assets/scripts/sync_decoders.mjs",
     "dev": "pnpm run sync:decoders && pnpm --filter @sorry-truck/small-earth dev",
+    "dev:hub": "pnpm run sync:decoders && pnpm --filter @sorry-truck/hub dev",
+    "dev:hog-rash": "pnpm run sync:decoders && pnpm --filter @sorry-truck/hog-rash dev",
     "dev:server": "tsx watch server/index.ts",
     "build": "pnpm run sync:decoders && node scripts/assemble_dist.mjs && tsc -p tsconfig.server.json",
     "start": "node dist-server/index.js",
-    "typecheck": "tsc -p packages/shared/tsconfig.json --noEmit && tsc -p apps/small-earth/tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
+    "typecheck": "tsc -p packages/shared/tsconfig.json --noEmit && tsc -p apps/hub/tsconfig.json --noEmit && tsc -p apps/small-earth/tsconfig.json --noEmit && tsc -p apps/hog-rash/tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "typecheck:worker": "tsc -p worker/tsconfig.json --noEmit",
     "cf:types": "wrangler types worker/worker-configuration.d.ts",
     "deploy:cf": "pnpm build && wrangler deploy",

@@ -1,3 +1,7 @@
+import type { GameId } from '../types/sharedTypes';
+
+export type { GameId };
+
 export interface LeaderboardScore {
   id: string;
   name: string;
@@ -9,6 +13,7 @@ export interface LeaderboardScore {
 }
 
 export interface SubmitScorePayload {
+  gameId?: GameId;
   name: string;
   apologiesOwed: number;
   apologiesYelled: number;
@@ -23,14 +28,21 @@ export interface SubmitScorePayload {
 
 export interface SubmitScoreResult {
   ok: boolean;
+  gameId?: GameId;
   updated?: boolean;
   entry?: LeaderboardScore;
   error?: string;
 }
 
-export async function fetchLeaderboard(opts: { bustCache?: boolean } = {}): Promise<LeaderboardScore[]> {
+export async function fetchLeaderboard(
+  opts: { gameId?: GameId; bustCache?: boolean } = {},
+): Promise<LeaderboardScore[]> {
   try {
-    const url = opts.bustCache ? `/api/leaderboard?t=${Date.now()}` : '/api/leaderboard';
+    const params = new URLSearchParams();
+    if (opts.gameId) params.set('game', opts.gameId);
+    if (opts.bustCache) params.set('t', String(Date.now()));
+    const qs = params.toString();
+    const url = qs ? `/api/leaderboard?${qs}` : '/api/leaderboard';
     const resp = await fetch(url, opts.bustCache ? { cache: 'no-store' } : undefined);
     if (!resp.ok) return [];
     const data = (await resp.json()) as { scores?: LeaderboardScore[] };
@@ -49,11 +61,13 @@ export async function submitScore(payload: SubmitScorePayload): Promise<SubmitSc
     });
     if (resp.ok) {
       const data = (await resp.json().catch(() => ({}))) as {
+        gameId?: GameId;
         updated?: boolean;
         entry?: LeaderboardScore;
       };
       return {
         ok: true,
+        gameId: data.gameId,
         updated: typeof data.updated === 'boolean' ? data.updated : resp.status === 201,
         entry: data.entry,
       };
