@@ -40,7 +40,7 @@ def make_image_canvas(name: str, w: int, h: int, pixels_rgba: list[float]) -> bp
     return img
 
 
-# Simple 5x7 crisp bitmap font for stencil labels ("SORRRY!", "CH.04", "ON AIR")
+# Simple 5x7 crisp bitmap font for stencil labels ("SORRRY!", "LIVE", "ON AIR")
 FONT_5X7 = {
     "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
     "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
@@ -61,6 +61,7 @@ FONT_5X7 = {
     "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
     "I": ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
     "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+    "V": ["10001", "10001", "10001", "10001", "01010", "01010", "00100"],
 }
 
 
@@ -110,7 +111,7 @@ def generate_kit_atlas() -> bpy.types.Image:
     - Top-left [0..256, 256..512]: Hazard yellow V-plow + black diagonal stripes + 'SORRRY!' stencil
     - Top-right [256..512, 256..512]: Douglas-fir bark & wood grain strip
     - Bottom-left [0..256, 0..256]: Red/orange/amber tanker hazard stripe & 'FUEL' placard
-    - Bottom-right [256..512, 0..256]: White/cyan satellite dish & 'CH.04' tally card
+    - Bottom-right [256..512, 0..256]: White/cyan satellite dish & 'LIVE' tally card
     """
     w = h = 512
     buf = [0.16, 0.17, 0.20, 1.0] * (w * h)
@@ -171,7 +172,7 @@ def generate_kit_atlas() -> bpy.types.Image:
     # 4. Bottom-right: Broadcast crisp white dish + cyan/red tally card
     fill_rect(buf, w, h, 256, 0, 512, 256, (0.90, 0.93, 0.97))
     fill_rect(buf, w, h, 256, 0, 512, 64, (0.10, 0.16, 0.24))
-    draw_text(buf, w, h, "CH.04", 290, 14, 5, (0.22, 0.82, 0.98))
+    draw_text(buf, w, h, "LIVE", 312, 14, 5, (0.22, 0.82, 0.98))
     fill_rect(buf, w, h, 276, 84, 492, 136, (0.86, 0.11, 0.14))
     draw_text(buf, w, h, "ON AIR", 288, 93, 4, (0.99, 0.97, 0.92))
     # Technical ring markings for dish face
@@ -549,7 +550,7 @@ def build_kits() -> None:
     # --- 4. Kit_Broadcast (2 meshes: Broadcast_Mast, Broadcast_DishSpin) ---
     kit_bcast = add_empty("Kit_Broadcast", (0.0, 0.0, 0.0))
     mast_parts: list[bpy.types.Object] = []
-    # Deck transmitter frame & rack behind cab (clean dark steel box + upright rear CH.04 label!)
+    # Deck transmitter frame & rack behind cab (clean dark steel box + upright rear LIVE label!)
     bc_box = add_box("BC_Box", (0.0, -1.68, 1.48), (1.32, 1.12, 0.78), mat_atlas, kit_bcast, bevel=0.03)
     me_b = bc_box.data
     if not me_b.uv_layers:
@@ -569,7 +570,7 @@ def build_kits() -> None:
     mast_parts.append(add_box("BC_MastCol", (0.0, -1.72, 2.58), (0.20, 0.20, 1.72), mat_atlas, kit_bcast, bevel=0.02, uv_rect=(0.51, 0.01, 0.55, 0.05)))
     # Whip antenna
     mast_parts.append(add_cyl("BC_Whip", (0.58, -1.52, 3.05), 0.025, 2.45, mat_atlas, kit_bcast, verts=8, uv_rect=(0.51, 0.01, 0.55, 0.05)))
-    # CH.04 ON AIR sign facing rear chase cam cleanly upright!
+    # LIVE ON AIR sign facing rear chase cam cleanly upright!
     onair = add_box("BC_OnAirBar", (0.0, -2.28, 2.12), (1.42, 0.14, 0.42), mat_atlas, kit_bcast, bevel=0.018)
     me_oa = onair.data
     if not me_oa.uv_layers:

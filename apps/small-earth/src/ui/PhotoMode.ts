@@ -12,11 +12,11 @@ export interface PhotoFilterOption {
 
 export const PHOTO_FILTERS: readonly PhotoFilterOption[] = [
   { id: 'dusk', label: 'DUSK 35MM', shortLabel: 'DUSK', index: 0 },
-  { id: 'vhs', label: 'CH.04 VHS', shortLabel: 'VHS', index: 1 },
+  { id: 'vhs', label: 'VHS TAPE', shortLabel: 'VHS', index: 1 },
   { id: 'noir', label: 'NOIR INK', shortLabel: 'NOIR', index: 2 },
   { id: 'clean', label: 'CLEAN LENS', shortLabel: 'CLEAN', index: 3 },
   { id: 'comic', label: 'COMIC INK', shortLabel: 'COMIC', index: 4 },
-  { id: 'flir', label: 'FLIR CH.04', shortLabel: 'FLIR', index: 5 },
+  { id: 'flir', label: 'FLIR THERMAL', shortLabel: 'FLIR', index: 5 },
   { id: 'crt', label: 'ARCADE CRT', shortLabel: 'CRT', index: 6 },
   { id: 'dashcam', label: 'DASHCAM 98', shortLabel: 'DASH', index: 7 },
 ] as const;
@@ -296,9 +296,7 @@ function formatArchiveStamp(filter: PhotoFilter, now: Date): string {
   const yyyy = now.getFullYear();
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
-  const hh = String(now.getHours()).padStart(2, '0');
-  const min = String(now.getMinutes()).padStart(2, '0');
-  return `CH.04 ARCHIVE · ${filter.toUpperCase()} · ${yyyy}-${mm}-${dd} ${hh}:${min}`;
+  return `SORRY WORLD · ${filter.toUpperCase()} · ${yyyy}-${mm}-${dd}`;
 }
 
 function drawRoundedRect(
@@ -363,7 +361,7 @@ function drawPhotoCornerStamp(
   ctx.fillText("I'm Sorrry!", sw * 0.5, sh * 0.53);
   ctx.restore();
 
-  // Compact CH.04 ARCHIVE timestamp plate in bottom-right
+  // Compact SORRY WORLD date stamp plate in bottom-right
   ctx.save();
   const label = formatArchiveStamp(filter, new Date());
   const fontSize = Math.max(10, Math.round(13 * s));

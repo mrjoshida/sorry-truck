@@ -37,7 +37,7 @@ describe('Broadcast live look shaders', () => {
     expect(seen).toEqual(['dusk', 'vhs', 'noir', 'clean', 'comic', 'flir', 'crt', 'dashcam']);
     expect(nextBroadcastLook(cur)).toBe('dusk');
     expect(getBroadcastLookShortLabel('comic')).toBe('COMIC');
-    expect(getBroadcastLookLabel('flir')).toBe('FLIR CH.04');
+    expect(getBroadcastLookLabel('flir')).toBe('FLIR THERMAL');
     expect(getBroadcastLookLabel('dashcam')).toBe('DASHCAM 98');
     expect(isValidPhotoFilter('crt')).toBe(true);
     expect(isValidPhotoFilter('dashcam')).toBe(true);
@@ -48,7 +48,7 @@ describe('Broadcast live look shaders', () => {
     const pass = new ColorGradePass();
     const frag = pass.material.fragmentShader;
     expect(frag).toContain('COMIC INK');
-    expect(frag).toContain('FLIR CH.04');
+    expect(frag).toContain('FLIR THERMAL');
     expect(frag).toContain('ARCADE CRT');
     expect(frag).toContain('DASHCAM 98');
     expect(frag).toContain('uRain');

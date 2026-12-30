@@ -433,7 +433,7 @@ export class SfxEngine {
         osc.start(t);
         osc.stop(t + 0.12);
       } else if (frame.jobFormAccent === 'broadcast' && idx % 8 === 6) {
-        // Crisp CH.04 broadcast synth chime harmonic
+        // Crisp pirate radio synth chime harmonic
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
         osc.type = 'sine';
@@ -480,7 +480,7 @@ export class SfxEngine {
     });
   }
 
-  /** Dramatic triumphant broadcast flourish when swatting the CH.04 news chopper midair. */
+  /** Dramatic triumphant flourish when swatting the news chopper midair. */
   playChopperSwatStinger(): void {
     if (this.muted) return;
     const t = this.ctx.currentTime;

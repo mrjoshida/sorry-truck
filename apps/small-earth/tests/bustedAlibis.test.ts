@@ -174,6 +174,7 @@ describe('BustedAlibis cause heuristics and Mad-Libs generator', () => {
             expect(field).not.toMatch(/[\u2013\u2014]/);
             expect(field).not.toMatch(/\s-\s/);
             expect(field).not.toMatch(/\{[a-z_]+\}/i);
+            expect(field).not.toMatch(/CH\.?0?4|telemetry/i);
           }
         }
       }

@@ -37,7 +37,7 @@ const _push = new THREE.Vector3();
 
 /**
  * Pure evaluator for midair News Chopper swats (direct airborne ram OR midair
- * "I'M SORRRY!" shockwave blast near the low-swooping CH.04 helicopter).
+ * "I'M SORRRY!" shockwave blast near the low-swooping news helicopter).
  */
 export function evaluateChopperSwat(params: {
   truckPos: THREE.Vector3;
@@ -62,7 +62,7 @@ export function evaluateChopperSwat(params: {
       viaShockwave: false,
       dollars: CHOPPER_SWAT_DOLLARS,
       label: 'CHOPPER SWAT!!',
-      headline: 'RIG SWATS CH.04 CHOPPER OUT OF MIDAIR!',
+      headline: 'RIG SWATS NEWS CHOPPER OUT OF MIDAIR!',
     };
   }
 
@@ -76,7 +76,7 @@ export function evaluateChopperSwat(params: {
       viaShockwave: true,
       dollars: CHOPPER_SWAT_DOLLARS,
       label: 'SKY SORRY SWAT!!',
-      headline: 'MIDAIR APOLOGY BLASTS CH.04 CHOPPER OFF AIR!',
+      headline: 'MIDAIR APOLOGY BLASTS NEWS CHOPPER OUT OF THE SKY!',
     };
   }
 

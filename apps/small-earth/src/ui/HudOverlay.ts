@@ -50,7 +50,6 @@ export class HudOverlay {
   private cinemaTop!: HTMLElement;
   private cinemaBottom!: HTMLElement;
   private titleOverlay!: HTMLElement;
-  private titleClockEl!: HTMLElement;
   private activeHud!: HTMLElement;
   private scoreEl!: HTMLElement;
   private comboEl!: HTMLElement;
@@ -111,7 +110,6 @@ export class HudOverlay {
 
   // Dirty-diff state to prevent redundant DOM mutations & layout thrashing every frame
   private prevPhase = '';
-  private prevClock = '';
   private prevScore = -1;
   private prevSpeed = -1;
   private prevStars = -1;
@@ -159,10 +157,6 @@ export class HudOverlay {
               <span class="mute-icon" aria-hidden="true">${SPEAKER_ON_SVG}</span>
               <span class="mute-label">RADIO: ON</span>
             </button>
-          </div>
-          <div class="broadcast-bug" aria-hidden="true">
-            <span class="live-dot"></span>
-            <span>CH.04 LIVE &middot; <span id="title-clock">02:14 AM</span></span>
           </div>
         </div>
 
@@ -216,8 +210,8 @@ export class HudOverlay {
                 </button>
               </div>
             </div>
-            <div class="gfx-picker" role="radiogroup" aria-label="Broadcast picture">
-              <span class="rig-picker-label">BROADCAST</span>
+            <div class="gfx-picker" role="radiogroup" aria-label="Graphics quality">
+              <span class="rig-picker-label">GRAPHICS</span>
               <div class="gfx-picker-row">
                 <button
                   type="button"
@@ -227,8 +221,8 @@ export class HudOverlay {
                   role="radio"
                   aria-checked="true"
                 >
-                  <span class="gfx-pill-name">STD TAPE</span>
-                  <span class="gfx-pill-sub">Fast &amp; Classic</span>
+                  <span class="gfx-pill-name">CLASSIC</span>
+                  <span class="gfx-pill-sub">Fast &amp; Crisp</span>
                 </button>
                 <button
                   type="button"
@@ -238,7 +232,7 @@ export class HudOverlay {
                   role="radio"
                   aria-checked="false"
                 >
-                  <span class="gfx-pill-name">35MM LIVE</span>
+                  <span class="gfx-pill-name">ULTRA</span>
                   <span class="gfx-pill-sub">Full Dusk &amp; Surf</span>
                 </button>
               </div>
@@ -279,8 +273,8 @@ export class HudOverlay {
         <div class="hud-top-left top-utility-bar">
           <button type="button" class="hud-pill-btn" id="btn-hud-lb">WANTED</button>
           <button type="button" class="hud-pill-btn" id="btn-hud-cam">CAM: <strong id="hud-cam-label">CHASE</strong></button>
-          <button type="button" class="hud-pill-btn hud-pill-gfx" id="btn-hud-gfx" title="Switch Broadcast Feed (Tape / 35mm)">FEED: <strong id="hud-gfx-label">TAPE</strong></button>
-          <button type="button" class="hud-pill-btn hud-pill-look" id="btn-hud-look" title="Cycle Broadcast Look (V)">LOOK: <strong id="hud-look-label">DUSK</strong></button>
+          <button type="button" class="hud-pill-btn hud-pill-gfx" id="btn-hud-gfx" title="Switch Graphics Quality">GFX: <strong id="hud-gfx-label">CLASSIC</strong></button>
+          <button type="button" class="hud-pill-btn hud-pill-look" id="btn-hud-look" title="Cycle Visual Look (V)">LOOK: <strong id="hud-look-label">DUSK</strong></button>
           <button type="button" class="hud-pill-btn hud-pill-photo" id="btn-hud-photo" aria-label="Toggle photo mode">PHOTO</button>
           <button
             type="button"
@@ -375,7 +369,6 @@ export class HudOverlay {
     this.cinemaTop = this.root.querySelector('#cinema-top')!;
     this.cinemaBottom = this.root.querySelector('#cinema-bottom')!;
     this.titleOverlay = this.root.querySelector('#title-overlay')!;
-    this.titleClockEl = this.root.querySelector('#title-clock')!;
     this.activeHud = this.root.querySelector('#active-hud')!;
     this.scoreEl = this.root.querySelector('#hud-score')!;
     this.comboEl = this.root.querySelector('#hud-combo')!;
@@ -609,7 +602,7 @@ export class HudOverlay {
       btn.classList.toggle('is-selected', selected);
       btn.setAttribute('aria-checked', selected ? 'true' : 'false');
     }
-    this.hudGfxLabel.textContent = quality === 'ultra' ? '35MM' : 'TAPE';
+    this.hudGfxLabel.textContent = quality === 'ultra' ? 'ULTRA' : 'CLASSIC';
     this.hudGfxBtn.classList.toggle('is-ultra', quality === 'ultra');
   }
 
@@ -732,14 +725,6 @@ export class HudOverlay {
     }
 
     if (snap.phase === 'title') {
-      const safeSec = Math.max(0, timeSec);
-      const mins = 14 + Math.floor(safeSec / 60);
-      const secs = Math.floor(safeSec) % 60;
-      const clock = `02:${String(mins % 60).padStart(2, '0')}:${String(secs).padStart(2, '0')} AM`;
-      if (clock !== this.prevClock) {
-        this.titleClockEl.textContent = clock;
-        this.prevClock = clock;
-      }
       return;
     }
 

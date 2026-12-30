@@ -89,7 +89,7 @@ function createDecalTexture(): THREE.CanvasTexture | null {
 
   ctx.fillStyle = '#111317';
   ctx.font = '900 58px "Bungee", "Arial Black", Impact, sans-serif';
-  ctx.fillText('CH.04', w / 2, 82);
+  ctx.fillText('NEWS', w / 2, 82);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -143,7 +143,7 @@ function createSearchlightMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * Stylized-PBR Channel 4 News Helicopter with spinning rotors, nav beacons,
+ * Stylized-PBR News Helicopter with spinning rotors, nav beacons,
  * and an additive volumetric searchlight cone locked onto the player truck.
  * Total draw calls when visible: 9 (zero castShadow overhead).
  */
@@ -207,7 +207,7 @@ export class NewsChopper {
 
   constructor(scene: THREE.Scene) {
     this.group = new THREE.Group();
-    this.group.name = 'CH04_NewsChopper';
+    this.group.name = 'NewsChopper';
     this.group.visible = false;
 
     this.bodyTilt = new THREE.Group();
@@ -349,7 +349,7 @@ export class NewsChopper {
     canopyMesh.castShadow = false;
     this.fallbackGroup.add(canopyMesh);
 
-    // 5. Dual CH.04 bold livery side panels merged into 1 draw call
+    // 5. Dual NEWS bold livery side panels merged into 1 draw call
     const decalL = new THREE.PlaneGeometry(1.9, 0.92);
     decalL.rotateY(-Math.PI / 2);
     decalL.translate(-1.05, 0.14, 0.25);
@@ -472,7 +472,7 @@ export class NewsChopper {
     return this.dazzleTimer > 0;
   }
 
-  /** Swat the CH.04 helicopter out of midair so it spirals away with searchlight killed. */
+  /** Swat the news helicopter out of midair so it spirals away with searchlight killed. */
   swat(durationSec = 8.5): void {
     this.swattedTimer = Math.max(this.swattedTimer, durationSec);
     this.swoopTimer = 0;

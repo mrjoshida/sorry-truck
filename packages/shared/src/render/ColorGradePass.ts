@@ -106,7 +106,7 @@ const ColorGradeShader = {
         return;
       }
 
-      // FLIR CH.04 mode (5): helicopter thermal infrared false-color palette + subtle reticle corners
+      // FLIR THERMAL mode (5): helicopter thermal infrared false-color palette + subtle reticle corners
       if (uFilterMode > 4.5 && uFilterMode < 5.5) {
         vec3 rawF = safeRgb(texture2D(tDiffuse, sampleUv).rgb);
         float lumF = dot(rawF, vec3(0.2126, 0.7152, 0.0722));
@@ -208,7 +208,7 @@ const ColorGradeShader = {
         return;
       }
 
-      // CH.04 VHS subtle tracking glitch band + tight analog chroma bleed
+      // VHS TAPE subtle tracking glitch band + tight analog chroma bleed
       float isVhs = step(0.5, uFilterMode) * (1.0 - step(1.5, uFilterMode));
       if (isVhs > 0.5) {
         float barY = fract(uTime * 0.16);
@@ -265,7 +265,7 @@ const ColorGradeShader = {
       }
 
       if (isVhs > 0.5) {
-        // CH.04 VHS: warm faded tape lift, crisp CRT scanlines, tracking static shimmer
+        // VHS TAPE: warm faded tape lift, crisp CRT scanlines, tracking static shimmer
         c = mix(c, c * c * (3.0 - 2.0 * c), 0.18);
         col = (c - 0.5) * 1.02 + 0.52;
         col *= vec3(1.04, 1.0, 0.93);

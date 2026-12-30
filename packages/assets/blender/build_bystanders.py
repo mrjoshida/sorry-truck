@@ -264,7 +264,7 @@ def build_all() -> list[bpy.types.Object]:
     add_part("box", (0.0, -0.17, 1.04), (0.28, 0.14, 0.36), "raincoat_yellow", mat, p4, bevel=0.03)
     archetypes.append(join_archetype("Bystander_Jogger", p4))
 
-    # 5. CH.04 Ground News Crew (press navy windbreaker, headset, shoulder cam with red tally dot)
+    # 5. Ground News Crew (press navy windbreaker, headset, shoulder cam with red tally dot)
     p5: list[bpy.types.Object] = []
     build_base_person(p5, mat, "skin_mid", "press_navy", "charcoal", left_arm_rot=(0.95, 0.0, -0.16), right_arm_rot=(1.28, 0.0, 0.06), torso_scale=(0.46, 0.28, 0.56))
     add_part("sphere", (0.0, 0.0, 1.57), (0.168, 0.175, 0.11), "hair_dark", mat, p5)

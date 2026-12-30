@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless Blender 5.3.1 builder for CH.04 broadcast news helicopter -> news_chopper.glb.
+"""Headless Blender 5.3.1 builder for news helicopter -> news_chopper.glb.
 
 Coordinate convention:
 - Built in Blender with +Y = Forward, +Z = Up, +X = Right, skids grounded at Z = 0.0.
@@ -83,7 +83,7 @@ def make_chopper_decal_image(name: str = "Ch04DecalTex") -> bpy.types.Image:
     hdr_w = len(hdr) * 6 * hdr_s - hdr_s
     draw_text(arr, hdr, (w - hdr_w) // 2, 29, hdr_s, (248, 245, 236, 255), gap=1)
 
-    main_txt = "CH.04"
+    main_txt = "NEWS"
     main_s = 16
     main_w = len(main_txt) * 6 * main_s - main_s
     draw_text(arr, main_txt, (w - main_w) // 2 + 5, 99 + 5, main_s, red, gap=1)
@@ -249,7 +249,7 @@ def build_news_chopper() -> None:
 
     decal_img = make_chopper_decal_image()
 
-    # Crisp broadcast CH.04 cream / red / black stylized-PBR livery
+    # Crisp news cream / red / black stylized-PBR livery
     mat_cream = make_mat("ChopperCream", (0.94, 0.91, 0.84, 1.0), metallic=0.18, roughness=0.28)
     mat_red = make_mat("ChopperRed", (0.76, 0.05, 0.07, 1.0), metallic=0.20, roughness=0.28)
     mat_black = make_mat("ChopperBlack", (0.09, 0.11, 0.14, 1.0), metallic=0.62, roughness=0.40)
@@ -309,7 +309,7 @@ def build_news_chopper() -> None:
         add_box(f"SideDoorGlass_{sgn}", (sgn * 0.92, 0.78, 1.54), (0.12, 0.62, 0.40), mat_glass, root, bevel=0.03)
     add_box("ChinGlass", (0.0, 2.02, 0.94), (0.72, 0.34, 0.18), mat_glass, root, rot=(0.45, 0.0, 0.0), bevel=0.03)
 
-    # --- 5. CRISP PACKED "CH.04 / NEWS LIVE" BROADCAST LIVERY DECALS (clear of red stripe & door glass!) ---
+    # --- 5. CRISP PACKED "NEWS LIVE / NEWS" LIVERY DECALS (clear of red stripe & door glass!) ---
     add_textured_plane("Ch04DecalL", (-1.015, -0.34, 1.52), 1.36, 0.68, mat_decal, root, rot=(math.pi / 2, 0.0, -math.pi / 2))
     add_textured_plane("Ch04DecalR", (1.015, -0.34, 1.52), 1.36, 0.68, mat_decal, root, rot=(math.pi / 2, 0.0, math.pi / 2))
 
