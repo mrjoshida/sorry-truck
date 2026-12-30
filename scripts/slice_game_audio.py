@@ -10,7 +10,7 @@ SRC_ROOT = Path(os.environ.get("AUDIO_SRC_DIR", "./audio-sources"))
 SEG_DIR = SRC_ROOT / "segments/minimax_v3"
 SFX_SRC = SRC_ROOT / "audio/sfx"
 OG_WAV = SRC_ROOT / "audio/imsorry.wav"
-OUT_DIR = ROOT / "public/assets/audio"
+OUT_DIR = ROOT / "packages/assets/public/assets/audio"
 
 # (output_stem, source_path, ss, duration, extra_af)
 VOICE_SLICES = {

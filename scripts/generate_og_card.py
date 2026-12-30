@@ -4,7 +4,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_PATH = Path(os.environ.get("OG_SRC_PATH", ROOT / "docs/qa/01_title_desktop.png"))
-OUT_PATH = ROOT / "public/og-card.png"
+OUT_PATH = ROOT / "packages/assets/public/og-card.png"
 TARGET_W = 1200
 TARGET_H = 630
 MAX_BYTES = 400 * 1024

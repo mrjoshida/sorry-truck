@@ -49,6 +49,45 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.8)
 
+  apps/small-earth:
+    dependencies:
+      '@dimforge/rapier3d-compat':
+        specifier: ^0.14.0
+        version: 0.14.0
+      '@sorry-truck/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      gifenc:
+        specifier: ^1.0.3
+        version: 1.0.3
+      three:
+        specifier: ^0.172.0
+        version: 0.172.0
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.8
+      '@types/three':
+        specifier: ^0.172.0
+        version: 0.172.0
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vite:
+        specifier: ^6.0.6
+        version: 6.4.6(@types/node@22.20.8)(tsx@4.23.16)
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.8)
+
+  packages/assets: {}
+
+  packages/shared:
+    dependencies:
+      three:
+        specifier: ^0.172.0
+        version: 0.172.0
+
 packages:
 
   '@dimforge/rapier3d-compat@0.14.0':

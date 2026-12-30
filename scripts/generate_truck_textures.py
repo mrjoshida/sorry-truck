@@ -5,7 +5,7 @@ import random
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-TEX_DIR = Path(__file__).resolve().parent.parent / "blender/textures"
+TEX_DIR = Path(__file__).resolve().parent.parent / "packages/assets/blender/textures"
 
 
 def load_font(size: int):

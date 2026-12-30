@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { Hono } from 'hono';
 import {
@@ -34,9 +34,25 @@ const MIME_TYPES: Record<string, string> = {
   '.wav': 'audio/wav',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ktx2': 'image/ktx2',
+  '.bin': 'application/octet-stream',
   '.svg': 'image/svg+xml',
   '.wasm': 'application/wasm',
 };
+
+function cacheControlForPath(reqPath: string, ext: string): string {
+  if (ext === '.html' || reqPath === '/version.json' || reqPath === '/manifest.webmanifest') {
+    return 'no-cache, no-store, must-revalidate';
+  }
+  if (reqPath.startsWith('/assets/models/') || reqPath.startsWith('/assets/audio/')) {
+    return 'public, max-age=0, must-revalidate';
+  }
+  if (reqPath.startsWith('/assets/decoders/') || reqPath.startsWith('/assets/')) {
+    return 'public, max-age=31536000, immutable';
+  }
+  return 'public, max-age=60';
+}
 
 const MAX_BODY_BYTES = 2048;
 const RATE_WINDOW_MS = 60_000;
@@ -213,26 +229,63 @@ export function createApp(opts: AppOptions = {}): Hono {
 
   if (serveStatic) {
     app.get('*', async (c) => {
-      const reqPath = c.req.path === '/' ? '/index.html' : c.req.path;
-      const safeRel = reqPath.replace(/^\/+/, '');
+      const reqPath = c.req.path;
+      const normalizedPath = reqPath === '/' ? '/index.html' : reqPath;
+      const safeRel = normalizedPath.replace(/^\/+/, '');
       const fullPath = resolve(distDir, safeRel);
       const isInsideDist = fullPath === distDir || fullPath.startsWith(distDir + sep);
 
-      let targetFile = isInsideDist && existsSync(fullPath) ? fullPath : resolve(distDir, 'index.html');
-      if (!existsSync(targetFile)) {
-        return c.text('Frontend build missing. Run pnpm build first.', 404);
+      if (!isInsideDist) {
+        return c.text('Not found', 404);
+      }
+
+      let targetFile: string | null = null;
+      let servedPath = normalizedPath;
+      try {
+        const st = await stat(fullPath);
+        if (st.isDirectory()) {
+          const indexFile = resolve(fullPath, 'index.html');
+          if (existsSync(indexFile)) {
+            if (reqPath !== '/' && !reqPath.endsWith('/')) {
+              const query = new URL(c.req.url).search;
+              return c.redirect(`${reqPath}/${query}`, 308);
+            }
+            targetFile = indexFile;
+            servedPath = `${reqPath.replace(/\/+$/, '')}/index.html`;
+          }
+        } else if (st.isFile()) {
+          targetFile = fullPath;
+        }
+      } catch {
+        targetFile = null;
+      }
+
+      if (!targetFile) {
+        const hasExt = extname(reqPath).length > 0;
+        const isAssetPath = reqPath.startsWith('/assets/');
+        if (!hasExt && !isAssetPath) {
+          const notFoundPage = resolve(distDir, '404.html');
+          if (existsSync(notFoundPage)) {
+            const bytes = await readFile(notFoundPage);
+            return c.body(bytes, 404, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+            });
+          }
+        }
+        if (!existsSync(resolve(distDir, 'index.html')) && !hasExt && !isAssetPath) {
+          return c.text('Frontend build missing. Run pnpm build first.', 404);
+        }
+        return c.text('Not found', 404);
       }
 
       try {
         const bytes = await readFile(targetFile);
         const ext = extname(targetFile).toLowerCase();
         const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
-        const isImmutableAsset = reqPath.startsWith('/assets/');
         return c.body(bytes, 200, {
           'Content-Type': mime,
-          'Cache-Control': isImmutableAsset
-            ? 'public, max-age=31536000, immutable'
-            : 'public, max-age=60',
+          'Cache-Control': cacheControlForPath(servedPath, ext),
         });
       } catch {
         return c.text('Not found', 404);

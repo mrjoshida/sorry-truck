@@ -1,0 +1,25 @@
+:root {
+  --bg-dark: #0e1318;
+  --ink: #111317;
+  --paper: #f6f1e1;
+  --paper-edge: #dfd6be;
+  --cream: #f7f3e3;
+  --text-main: #f3f6f9;
+  --text-muted: #9eb0c4;
+  --neon-green: #39ff14;
+  --sorry-red: #d91e26;
+  --sorry-red-bright: #ef233c;
+  --hazard-yellow: #facc15;
+  --police-blue: #2563eb;
+  --cash-green: #4ade80;
+
+  --font-display: 'Bungee', 'Arial Black', Impact, sans-serif;
+  --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, 'Courier New', monospace;
+  --font-marker: 'Permanent Marker', 'Comic Sans MS', cursive;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}

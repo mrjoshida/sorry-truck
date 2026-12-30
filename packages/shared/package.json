@@ -1,0 +1,14 @@
+{
+  "name": "@sorry-truck/shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ui/tokens.css": "./src/ui/tokens.css",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  }
+}
