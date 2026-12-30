@@ -1543,7 +1543,7 @@ export class CollisionDirector {
 
     worldHandle.buildingArchitect.update(dt, truckPos);
 
-    // Score-scaled Police Director + Spike Strips + Near-Miss + CH.04 News Chopper
+    // Score-scaled Police Director + Spike Strips + Near-Miss + News Chopper
     const policeHeat = computePoliceHeat(snap.apologiesOwed, state.getWantedStars());
     const policeRes = police.update(
       dt,

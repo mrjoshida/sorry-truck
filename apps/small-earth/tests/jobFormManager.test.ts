@@ -139,7 +139,7 @@ describe('JobFormManager', () => {
     expect(mgr.hasBlueAfterburner()).toBe(true);
     expect(mgr.getApologyRadiusMultiplier()).toBeCloseTo(1.75, 3);
 
-    // 4. Broadcast Tier 2 (CH.04 Boss) via 5 stars + 8 wrecks (Tier 1 unlocks without stealing Tanker Tier 2)
+    // 4. Broadcast Tier 2 (Dish Boss) via 5 stars + 8 wrecks (Tier 1 unlocks without stealing Tanker Tier 2)
     const bcastT1 = mgr.evaluateUnlocks({
       ...baseStats,
       treesFelled: LOGGING_TIER2_TREES,
@@ -152,7 +152,7 @@ describe('JobFormManager', () => {
     expect(bcastT1?.tier).toBe(1);
     expect(bcastT1?.autoEquipped).toBe(false);
     expect(mgr.setActiveForm('broadcast')).toBe(true);
-    expect(mgr.getProgressHint()).toBe('CH.04 5/8: DUAL DISH');
+    expect(mgr.getProgressHint()).toBe('DISH 5/8: DUAL DISH');
     const bcastT2 = mgr.evaluateUnlocks({
       ...baseStats,
       treesFelled: LOGGING_TIER2_TREES,

@@ -528,7 +528,7 @@ export class LeaderboardModal {
       this.replayLoadingEl.classList.remove('hidden');
     }
     if (this.replayLabelEl) {
-      this.replayLabelEl.textContent = 'PROCESSING TAPE...';
+      this.replayLabelEl.textContent = 'PROCESSING REPLAY...';
     }
     if (this.saveGifBtn) {
       this.saveGifBtn.textContent = canNativeShareHighlightGif() ? 'SHARE GIF' : 'SAVE REPLAY GIF';
@@ -565,7 +565,7 @@ export class LeaderboardModal {
     }
   }
 
-  setReplayUnavailable(message = 'NO TAPE CAPTURED'): void {
+  setReplayUnavailable(message = 'NO REPLAY CAPTURED'): void {
     this.revokeReplayUrl();
     this.replayState = 'unavailable';
     if (this.replayGifEl) {

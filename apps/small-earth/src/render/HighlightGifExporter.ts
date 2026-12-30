@@ -226,14 +226,14 @@ function ensureScratchResources(): ScratchResources | null {
 }
 
 function rasterizeRecSprite(ctx: CanvasRenderingContext2D, dotOn: boolean): HudSprite {
-  const w = 118;
+  const w = 82;
   const h = 26;
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = 'rgba(10, 14, 20, 0.86)';
-  ctx.fillRect(1, 1, 114, 22);
+  ctx.fillRect(1, 1, 78, 22);
   ctx.strokeStyle = '#f7f3e3';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(1, 1, 114, 22);
+  ctx.strokeRect(1, 1, 78, 22);
   if (dotOn) {
     ctx.fillStyle = '#ff2a3c';
     ctx.beginPath();
@@ -244,7 +244,7 @@ function rasterizeRecSprite(ctx: CanvasRenderingContext2D, dotOn: boolean): HudS
   ctx.font = 'bold 11px "Space Mono", Menlo, monospace';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('CH.04 REPLAY', 23, 12.5);
+  ctx.fillText('REPLAY', 23, 12.5);
   return {
     width: w,
     height: h,
@@ -731,7 +731,7 @@ export async function shareOrSaveHighlightGif(
         await navigator.share({
           files: [file],
           title: "I'm Sorrry! Replay",
-          text: `Caught in 4K on CH.04: ${label}`,
+          text: `Sorry World Replay: ${label}`,
         });
         return 'shared';
       } catch (err) {

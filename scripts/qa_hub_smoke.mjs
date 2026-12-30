@@ -45,7 +45,7 @@ async function checkViewportLayout(page, label) {
     const noiseCount = document.querySelectorAll(
       '.broadcast-bug, .status-badge, .card-chips, .hub-tagline, .hub-copy, .hub-footer, .champ-line',
     ).length;
-    const hasCh04 = /CH\.04/i.test(document.body.innerText);
+    const hasCh04 = /CH\.?0?4/i.test(document.body.innerText);
     const hasBikesOnlyBadge = /BIKES ONLY/i.test(document.documentElement.innerHTML);
     const cardOverflows = Array.from(document.querySelectorAll('.game-card')).map((card) => {
       const id = card.getAttribute('data-game-id');
@@ -160,16 +160,15 @@ async function main() {
         !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
       const hub = document.getElementById('btn-title-hub')?.getBoundingClientRect() ?? null;
       const mute = document.getElementById('title-mute-btn')?.getBoundingClientRect() ?? null;
-      const bug = document.querySelector('.broadcast-bug')?.getBoundingClientRect() ?? null;
       return {
         muted: window.__sorryTruck.getAudioState?.().muted ?? null,
         hubExists: Boolean(hub && hub.width > 30),
         overlapsMute: overlaps(hub, mute),
-        overlapsBug: overlaps(hub, bug),
+        hasCh04: /CH\.?0?4/i.test(document.body.innerText),
       };
     });
     console.log('[sorry_world_from_hub]', JSON.stringify(swCheck));
-    if (swCheck.muted !== true || !swCheck.hubExists || swCheck.overlapsMute || swCheck.overlapsBug) {
+    if (swCheck.muted !== true || !swCheck.hubExists || swCheck.overlapsMute || swCheck.hasCh04) {
       throw new Error(`Sorry World Hub integration check failed: ${JSON.stringify(swCheck)}`);
     }
     await Promise.all([
@@ -183,7 +182,7 @@ async function main() {
       page.click('[data-game-id="hog-rash"] a.card-link'),
     ]);
     await page.waitForLoadState('networkidle');
-    const hrHasCh04 = await page.evaluate(() => /CH\.04/i.test(document.body.innerText));
+    const hrHasCh04 = await page.evaluate(() => /CH\.?0?4/i.test(document.body.innerText));
     if (hrHasCh04) {
       throw new Error('Hog Rash page still contains CH.04 text');
     }

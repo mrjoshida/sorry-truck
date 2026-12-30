@@ -6,8 +6,11 @@ const ALL_KINDS: NewsEventKind[] = [
   'building',
   'cruiser',
   'gaspump',
+  'canopy',
+  'powerup',
   'repair',
   'bigair',
+  'stunt',
   'horn',
   'star',
   'busted',
@@ -25,18 +28,20 @@ describe('NewsTicker pickHeadline', () => {
           expect(line).not.toContain('\u2014'); // no em dash
           expect(line).not.toContain('\u2013'); // no en dash
           expect(line).not.toContain(' - '); // no spaced ASCII hyphen parenthetical
+          expect(line).not.toMatch(/CH\.?0?4/i);
         }
       }
     }
   });
 
   it('cycles deterministically across multiple unique variants per event kind', () => {
+    const shortKinds = new Set<NewsEventKind>(['canopy', 'powerup', 'stunt']);
     for (const kind of ALL_KINDS) {
       const seen = new Set<string>();
       for (let seed = 0; seed < 4; seed++) {
         seen.add(pickHeadline(kind, 5, seed));
       }
-      expect(seen.size).toBeGreaterThanOrEqual(4);
+      expect(seen.size).toBeGreaterThanOrEqual(shortKinds.has(kind) ? 2 : 4);
     }
   });
 
@@ -48,7 +53,7 @@ describe('NewsTicker pickHeadline', () => {
     expect(pickHeadline('cruiser', 1, 0)).toContain('1 CRUISER');
     expect(pickHeadline('cruiser', 4, 0)).toContain('4 CRUISERS');
 
-    expect(pickHeadline('star', 4, 0)).toContain('CH.04 CHOPPER');
+    expect(pickHeadline('star', 4, 0)).toContain('NEWS CHOPPER');
     expect(pickHeadline('star', 2, 0)).toContain('WANTED LEVEL HITS 2');
     expect(pickHeadline('star', 5, 1)).toContain('FIVE-STAR ALERT');
   });

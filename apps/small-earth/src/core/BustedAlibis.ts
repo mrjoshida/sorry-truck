@@ -40,7 +40,7 @@ const JOB_FORM_LABELS: Record<JobFormId, { pack: string; skull: string; viper: s
   logging: { pack: 'TIMBER HAULER', skull: 'timber trailer', viper: 'lumber aero kit' },
   dozer: { pack: 'ROAD RAGER PLOW', skull: 'dozer blade', viper: 'carbon snowplow' },
   tanker: { pack: 'FUEL RUNNER TANK', skull: 'fuel tanker', viper: 'nitro fuel pod' },
-  broadcast: { pack: 'CH.04 PIRATE RIG', skull: 'news van dish', viper: 'satellite uplink' },
+  broadcast: { pack: 'PIRATE VAN', skull: 'news van dish', viper: 'satellite uplink' },
 };
 
 function plural(count: number, singular: string, pluralWord: string): string {
@@ -185,7 +185,7 @@ const PACK_BANK: RigVoiceBank = {
   headlines: {
     spike_strip: [
       'SPIKE STRIP FLATTENS FLAMING HOG! BIKER CITES TIRE WARRANTY!',
-      'CH.04: COUNTY SPIKES HALT SKELETON CHOPPER IN SHOWER OF SPARKS!',
+      'COUNTY SPIKES HALT SKELETON CHOPPER IN SHOWER OF SPARKS!',
     ],
     boxed_in: [
       'PRECINCT CORRALS SKELETON BIKER! SUSPECT URGES DEPUTIES TO HYDRATE!',
@@ -536,7 +536,7 @@ const PIT_VIPER_BANK: RigVoiceBank = {
       'NEON AERO SPLITTER LOSES TO DOWNTOWN MASONRY',
     ],
     bare_rims: [
-      'PIT VIPER MELTS TIRES TO BARE RIMS! CH.04 CALLS IT RADICALLY ILLEGAL',
+      'PIT VIPER MELTS TIRES TO BARE RIMS! DEPUTIES CALL IT RADICALLY ILLEGAL',
       'NEON RIG SPARKS TO HALT WITH ZERO TREAD REMAINING',
     ],
     generic: [
@@ -575,7 +575,7 @@ const PIT_VIPER_BANK: RigVoiceBank = {
     if (context.weatherZone === 'coastal_storm') {
       pool.push('forgot to bolt on the rain slicks for that storm');
     } else if (context.weatherZone === 'harbor_fog') {
-      pool.push('harbor fog ruined my neon telemetry');
+      pool.push('harbor fog ruined my neon gauges');
     } else if (context.weatherZone === 'neon_nightfall') {
       pool.push('peaked too hard in neon nightfall');
     }

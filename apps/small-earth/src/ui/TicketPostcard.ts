@@ -226,48 +226,6 @@ function drawBumperSticker(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
-function drawLiveBug(ctx: CanvasRenderingContext2D): void {
-  ctx.save();
-  const x = PHOTO_SPLIT_X - 156;
-  const y = 30;
-
-  drawRoundedRect(ctx, x, y, 128, 34, 6);
-  ctx.fillStyle = '#12151b';
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#f6f1e1';
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(x + 20, y + 17, 6, 0, Math.PI * 2);
-  ctx.fillStyle = '#e53935';
-  ctx.fill();
-
-  ctx.fillStyle = '#f6f1e1';
-  ctx.font = '800 14px "JetBrains Mono", "SFMono-Regular", Menlo, monospace';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('CH.04 LIVE', x + 34, y + 17.5);
-  ctx.restore();
-}
-
-function drawDashcamFooter(ctx: CanvasRenderingContext2D): void {
-  ctx.save();
-  drawRoundedRect(ctx, 28, POSTCARD_H - 64, 344, 36, 5);
-  ctx.fillStyle = 'rgba(14, 17, 22, 0.82)';
-  ctx.fill();
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = 'rgba(246, 241, 225, 0.35)';
-  ctx.stroke();
-
-  ctx.fillStyle = '#f6f1e1';
-  ctx.font = '700 13px "JetBrains Mono", "SFMono-Regular", Menlo, monospace';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('SMALL EARTH PD · DASHCAM EXHIBIT A', 44, POSTCARD_H - 45.5);
-  ctx.restore();
-}
-
 function drawTicketRow(
   ctx: CanvasRenderingContext2D,
   label: string,
@@ -354,7 +312,7 @@ function drawThermalTicket(ctx: CanvasRenderingContext2D, data: CitationPostcard
   ctx.font = '700 11px "JetBrains Mono", "SFMono-Regular", Menlo, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('SMALL EARTH SHERIFF DEPT · UNIT #404', ticketW * 0.5, 42);
+  ctx.fillText('SORRY WORLD SHERIFF DEPT', ticketW * 0.5, 42);
 
   ctx.fillStyle = '#181410';
   ctx.font = '900 28px "Bungee", "Arial Black", Impact, sans-serif';
@@ -363,7 +321,7 @@ function drawThermalTicket(ctx: CanvasRenderingContext2D, data: CitationPostcard
   ctx.fillStyle = '#6c6252';
   ctx.font = '700 11px "JetBrains Mono", "SFMono-Regular", Menlo, monospace';
   const docket = String(Math.abs(Math.round(data.apologiesOwed + data.apologiesYelled * 73)) % 9000 + 1000);
-  ctx.fillText(`CASE NO. SRRY-${docket} · EXHIBIT A`, ticketW * 0.5, 96);
+  ctx.fillText(`CASE NO. SRRY-${docket}`, ticketW * 0.5, 96);
 
   // Tear divider
   ctx.save();
@@ -672,8 +630,6 @@ export async function saveCitationPostcard(
   ctx.fillRect(PHOTO_SPLIT_X - 10, 0, 3, POSTCARD_H);
 
   drawBumperSticker(ctx);
-  drawLiveBug(ctx);
-  drawDashcamFooter(ctx);
   drawThermalTicket(ctx, data);
 
   const blob = await canvasToPngBlob(out);

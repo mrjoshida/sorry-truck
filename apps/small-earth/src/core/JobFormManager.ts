@@ -90,10 +90,10 @@ export const JOB_FORM_DEFS: Record<JobFormId, JobFormDef> = {
   },
   broadcast: {
     id: 'broadcast',
-    name: 'CH.04 PIRATE',
-    shortBadge: 'CH.04 RIG',
+    name: 'PIRATE VAN',
+    shortBadge: 'PIRATE VAN',
     perkSummary: '+25% COMBO BOOST',
-    banner: 'CH.04 PIRATE RIG! +25% LIVE RATINGS!',
+    banner: 'PIRATE VAN! +25% COMBO BOOST!',
     color: '#38bdf8',
     unlockHint: 'DAZZLE CHOPPER OR 4★ + 3 WRECKS',
   },
@@ -129,10 +129,10 @@ export const JOB_FORM_TIER2_DEFS: Record<Exclude<JobFormId, 'stock'>, JobFormDef
   },
   broadcast: {
     id: 'broadcast',
-    name: 'CH.04 BOSS',
-    shortBadge: 'CH.04 BOSS',
-    perkSummary: '+50% RATINGS + LONG COMBO',
-    banner: 'CH.04 BOSS! DUAL DISH ARRAY + 1.5X RATINGS!',
+    name: 'DISH BOSS',
+    shortBadge: 'DISH BOSS',
+    perkSummary: '+50% COMBO + LONG WINDOW',
+    banner: 'DISH BOSS! DUAL DISH ARRAY + 1.5X COMBO!',
     color: '#60a5fa',
     unlockHint: 'SWAT CHOPPER OR 5★ + 8 WRECKS',
   },
@@ -441,7 +441,7 @@ export class JobFormManager {
         return `TANKER ${Math.min(pumps, TANKER_TIER2_PUMPS)}/${TANKER_TIER2_PUMPS}: BLUE FLAMES`;
       }
       case 'broadcast':
-        return `CH.04 ${Math.min(s.copsWrecked, BROADCAST_TIER2_WRECKS)}/${BROADCAST_TIER2_WRECKS}: DUAL DISH`;
+        return `DISH ${Math.min(s.copsWrecked, BROADCAST_TIER2_WRECKS)}/${BROADCAST_TIER2_WRECKS}: DUAL DISH`;
     }
   }
 

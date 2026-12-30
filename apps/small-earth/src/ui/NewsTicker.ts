@@ -47,12 +47,12 @@ const HEADLINE_BUILDERS: Record<NewsEventKind, Array<(n: number) => string>> = {
   ],
   powerup: [
     () => 'SUSPECT GRABS QUESTIONABLE ROADSIDE BUFF',
-    () => 'CH.04: SEMI NOW RUNNING ON PURE CAFFEINE',
+    () => 'SEMI NOW RUNNING ON PURE CAFFEINE',
   ],
   repair: [
     () => 'SHERIFF: STOP VISITING TIRE BARN!',
     () => 'MECHANIC ACCEPTS SORRY, NOT IOU',
-    () => 'CH.04: RIG RUNS ON REMORSE & SPARKS',
+    () => 'RIG RUNS ON REMORSE & SPARKS',
     () => '0.8 SEC RECORD DING REMOVAL!',
   ],
   bigair: [
@@ -75,7 +75,7 @@ const HEADLINE_BUILDERS: Record<NewsEventKind, Array<(n: number) => string>> = {
   star: [
     (n) =>
       n >= 4
-        ? `HEAT ${n}: CH.04 CHOPPER IS AIRBORNE!`
+        ? `HEAT ${n}: NEWS CHOPPER IS AIRBORNE!`
         : `WANTED LEVEL HITS ${n}: DONUTS DROPPED`,
     (n) =>
       n >= 5
@@ -87,7 +87,7 @@ const HEADLINE_BUILDERS: Record<NewsEventKind, Array<(n: number) => string>> = {
   busted: [
     () => 'SEMI CITED, STILL SAYING SORRY',
     () => 'SUSPECT SIGNS TICKET IN ALL CAPS',
-    () => 'CH.04 OUT: BAKERY SWEEPS UP',
+    () => 'CHASE OVER: BAKERY SWEEPS UP',
     () => 'OFFICIAL: HE WAS VERY SORRRY',
   ],
 };
@@ -219,10 +219,6 @@ function ensureStylesInjected(): void {
         border-right-width: 2px;
       }
 
-      .news-ticker-extra {
-        display: none;
-      }
-
       .news-ticker-track {
         padding: 4px 7px;
       }
@@ -251,10 +247,6 @@ function ensureStylesInjected(): void {
         border-right-width: 2px;
       }
 
-      .news-ticker-extra {
-        display: none;
-      }
-
       .news-ticker-track {
         padding: 3px 7px;
       }
@@ -273,8 +265,8 @@ function ensureStylesInjected(): void {
 }
 
 /**
- * Reactive CH.04 Breaking News broadcast chyron controller.
- * Hidden on title screen, mobile-safe above touch controls during play, lifts above cinema bar on BUSTED.
+ * Reactive Breaking News chyron controller.
+ * Hidden on title screen, mobile-safe above touch controls during play, hides on BUSTED.
  */
 export class NewsTicker {
   private readonly root: HTMLElement | null;
@@ -304,11 +296,7 @@ export class NewsTicker {
     dot.className = 'news-ticker-dot';
     dot.setAttribute('aria-hidden', 'true');
     const bugLabel = document.createElement('span');
-    bugLabel.textContent = 'CH.04';
-    const bugExtra = document.createElement('span');
-    bugExtra.className = 'news-ticker-extra';
-    bugExtra.textContent = ' BREAKING';
-    bugLabel.append(bugExtra);
+    bugLabel.textContent = 'BREAKING';
     bug.append(dot, bugLabel);
 
     const track = document.createElement('div');

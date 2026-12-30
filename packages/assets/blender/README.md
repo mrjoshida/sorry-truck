@@ -19,10 +19,10 @@ Scripts export directly to `packages/assets/public/assets/models/` using package
 | `packages/assets/blender/build_sorry_truck.py` | `sorry_truck.glb`, `police_suv.glb` | Builds the hero Skull Rig (imports `packages/assets/blender/assets/skull_base_cc0.glb`) and the police SUV. |
 | `packages/assets/blender/build_pit_viper_truck.py` | `pit_viper_truck.glb` | Builds the Colani-style Pit Viper aero semi with full split L/R headlights, `FrontBumperPivot`, and `StackRightPivot` damage parity (`<= 38` intact draw calls). |
 | `packages/assets/blender/build_the_pack_chopper.py` | `the_pack_chopper.glb` | Builds the sculpted THE_PACK flame skeleton chopper with CC0 skull rider, translucent `SunglassesLens` visor over `GlowingEyePupil`, connected springer fork and ape-hangers, and `WheelPivotFL`-parented headlamp (`<= 34` intact draw calls). |
-| `packages/assets/blender/build_truck_kits.py` | `truck_kits.glb` | Builds modular mid-run Job Form attachment kits (`TIMBER HAULER`, `ROAD RAGER`, `FUEL RUNNER`, `CH.04 PIRATE`). |
+| `packages/assets/blender/build_truck_kits.py` | `truck_kits.glb` | Builds modular mid-run Job Form attachment kits (`TIMBER HAULER`, `ROAD RAGER`, `FUEL RUNNER`, `PIRATE VAN`). |
 | `packages/assets/blender/build_bystanders.py` | `bystanders.glb` | Builds the 5 instanced PNW bystander archetypes. |
 | `packages/assets/blender/build_civilian_cars.py` | `civilian_cars.glb` | Builds civilian traffic archetypes (hatchback, pickup, sedan). |
-| `packages/assets/blender/build_news_chopper.py` | `news_chopper.glb` | Builds the CH.04 broadcast news helicopter. |
+| `packages/assets/blender/build_news_chopper.py` | `news_chopper.glb` | Builds the news helicopter. |
 | `packages/assets/blender/build_swat_van.py` | `swat_van.glb` | Builds the armored tactical SWAT van. |
 | `packages/assets/blender/build_state_interceptor.py` | `state_interceptor.glb` | Builds the PNW highway-patrol State Interceptor fastback (`<= 10` meshes). |
 | `packages/assets/blender/build_heavy_enforcer.py` | `heavy_enforcer.glb` | Builds the 6x6 County Heavy Enforcer armored tactical wrecker (`<= 10` meshes). |

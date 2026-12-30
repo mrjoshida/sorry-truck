@@ -72,14 +72,13 @@ async function main() {
         return el.getBoundingClientRect();
       };
       const btn = r('#title-mute-btn');
-      const live = r('.broadcast-bug');
       const title = r('.title-sticker');
       return {
         scrollW: document.documentElement.scrollWidth,
         clientW: document.documentElement.clientWidth,
         btn: btn ? { x: Math.round(btn.x), y: Math.round(btn.y), w: Math.round(btn.width), h: Math.round(btn.height), fits: btn.left >= -1 && btn.right <= window.innerWidth + 1 && btn.top >= -1 && btn.bottom <= window.innerHeight + 1 } : null,
-        overlapsLive: overlaps(btn, live),
         overlapsTitle: overlaps(btn, title),
+        hasCh04: /CH\.?0?4/i.test(document.body.innerText),
         audio: window.__sorryTruck.getAudioState?.() ?? null,
         storage: localStorage.getItem('sorry_truck_muted'),
       };
@@ -88,8 +87,11 @@ async function main() {
     if (!titleMuteLayout.btn || !titleMuteLayout.btn.fits || titleMuteLayout.btn.w < 40 || titleMuteLayout.btn.h < 20) {
       throw new Error(`Desktop #title-mute-btn missing or clipped: ${JSON.stringify(titleMuteLayout)}`);
     }
-    if (titleMuteLayout.overlapsLive || titleMuteLayout.overlapsTitle) {
-      throw new Error(`Desktop #title-mute-btn overlaps CH.04 LIVE or title: ${JSON.stringify(titleMuteLayout)}`);
+    if (titleMuteLayout.overlapsTitle) {
+      throw new Error(`Desktop #title-mute-btn overlaps title: ${JSON.stringify(titleMuteLayout)}`);
+    }
+    if (titleMuteLayout.hasCh04) {
+      throw new Error(`Desktop title contains CH.04 text: ${JSON.stringify(titleMuteLayout)}`);
     }
     if (!titleMuteLayout.audio || titleMuteLayout.audio.muted !== false) {
       throw new Error(`Expected initial unmuted audio state, got ${JSON.stringify(titleMuteLayout.audio)}`);
@@ -309,7 +311,7 @@ async function main() {
     await page.screenshot({ path: resolve(OUT_DIR, '03_chopper_cam.png') });
     console.log('Captured 03_chopper_cam.png');
 
-    // Boost to 5 stars, wait for SWAT vans + CH.04 News Chopper, steer forward + right, honk KeyH & yell Space
+    // Boost to 5 stars, wait for SWAT vans + News Chopper, steer forward + right, honk KeyH & yell Space
     await page.evaluate(() => {
       window.__sorryTruck.boostToFiveStars();
       window.__sorryTruck.grantPowerup?.('mega_apology');
@@ -336,9 +338,13 @@ async function main() {
       return {
         exists: Boolean(el),
         text: el?.textContent?.trim() ?? '',
+        hasCh04: /CH\.?0?4/i.test(document.body.innerText),
       };
     });
     console.log('News ticker check:', JSON.stringify(tickerCheck));
+    if (tickerCheck.hasCh04) {
+      throw new Error(`Gameplay screen contains CH.04 text: ${JSON.stringify(tickerCheck)}`);
+    }
     await page.screenshot({ path: resolve(OUT_DIR, '06_destruction_chopper.png') });
     console.log('Captured 06_destruction_chopper.png');
 
@@ -358,9 +364,13 @@ async function main() {
         dialogFitsViewport: dRect ? dRect.top >= -1 && dRect.bottom <= window.innerHeight + 1 && dRect.left >= -1 && dRect.right <= window.innerWidth + 1 : false,
         dialogHeight: dRect ? Math.round(dRect.height) : 0,
         saveBtnInsideDialog: dRect && sRect ? sRect.bottom <= dRect.bottom + 2 && sRect.right <= dRect.right + 2 : false,
+        hasCh04: /CH\.?0?4/i.test(document.body.innerText),
       };
     });
     console.log('Busted dialog check:', JSON.stringify(dialogCheck));
+    if (dialogCheck.hasCh04) {
+      throw new Error(`Busted dialog contains CH.04 text: ${JSON.stringify(dialogCheck)}`);
+    }
     await page.screenshot({ path: resolve(OUT_DIR, '04_busted_dialog.png') });
     console.log('Captured 04_busted_dialog.png');
 
@@ -497,22 +507,20 @@ async function main() {
         return el.getBoundingClientRect();
       };
       const btn = r('#title-mute-btn');
-      const live = r('.broadcast-bug');
       const title = r('.title-sticker');
       return {
         scrollW: document.documentElement.scrollWidth,
         clientW: document.documentElement.clientWidth,
         btn: btn ? { x: Math.round(btn.x), y: Math.round(btn.y), w: Math.round(btn.width), h: Math.round(btn.height), fits: btn.left >= -1 && btn.right <= window.innerWidth + 1 && btn.top >= -1 && btn.bottom <= window.innerHeight + 1 } : null,
-        live: live ? { x: Math.round(live.x), y: Math.round(live.y), w: Math.round(live.width), h: Math.round(live.height) } : null,
-        overlapsLive: overlaps(btn, live),
         overlapsTitle: overlaps(btn, title),
+        hasCh04: /CH\.?0?4/i.test(document.body.innerText),
       };
     });
     console.log('Mobile title mute check:', JSON.stringify(mobileTitleCheck));
     if (mobileTitleCheck.scrollW > mobileTitleCheck.clientW) {
       throw new Error(`Mobile title horizontal overflow: ${mobileTitleCheck.scrollW} > ${mobileTitleCheck.clientW}`);
     }
-    if (!mobileTitleCheck.btn || !mobileTitleCheck.btn.fits || mobileTitleCheck.overlapsLive || mobileTitleCheck.overlapsTitle) {
+    if (!mobileTitleCheck.btn || !mobileTitleCheck.btn.fits || mobileTitleCheck.overlapsTitle || mobileTitleCheck.hasCh04) {
       throw new Error(`Mobile #title-mute-btn layout error: ${JSON.stringify(mobileTitleCheck)}`);
     }
     await mPage.screenshot({ path: resolve(OUT_DIR, '00_title_mobile.png') });
