@@ -56,7 +56,7 @@ import { TrafficAndRivals } from '../entities/TrafficAndRivals';
 import { FlatParticles } from '../render/FlatParticles';
 import { HOG_FILTER_MODES, HogRashRenderer } from '../render/HogRashRenderer';
 
-export type GamePhase = 'loading' | 'title' | 'playing' | 'wrecked';
+export type GamePhase = 'loading' | 'title' | 'playing' | 'wipeout' | 'wrecked';
 
 function getOrCreatePlayerId(): string {
   try {
@@ -107,6 +107,8 @@ export interface HogRashQaSnapshot {
   camYawRad: number;
   trafficKos: number;
   draftCharge01: number;
+  stealCooldownSec: number;
+  damageStage: 0 | 1 | 2;
 }
 
 declare global {
@@ -124,6 +126,8 @@ declare global {
       advanceToDistance: (s: number) => void;
       spawnTestRival: (side?: -1 | 1, heavyWindup?: boolean) => void;
       spawnTrafficCrashScenario: () => void;
+      triggerWipeout: () => void;
+      setTestHp: (hp: number) => void;
       triggerWrecked: () => void;
       setUiHidden: (hidden: boolean) => void;
       setCardHeroPose: (bikeId?: BikeId) => void;
@@ -159,6 +163,8 @@ export class HogRashGame {
   private impactShake = 0;
   private impactFlash = 0;
   private bustedFade = 0;
+  private wipeoutTimer = 0;
+  private wipeoutOrbitAngle = 0;
   private rafId = 0;
   private lastFrameMs = 0;
   private hudThrottle = 0;
@@ -204,6 +210,7 @@ export class HogRashGame {
     const savedQuality = loadSavedGraphicsQuality();
     this.renderer = new HogRashRenderer(canvas, savedQuality);
     this.renderer.scene.add(this.particles.mesh);
+    this.renderer.scene.add(this.particles.smokeMesh);
     this.audio.setEngineProfile('vtwin');
     this.audio.setRigVariant(getBikeDef(this.selectedBike).audioRig);
 
@@ -290,6 +297,7 @@ export class HogRashGame {
         1.0,
         false,
       );
+      this.playerRig.setDamageRatio(1.0);
       this.renderer.scene.add(this.playerRig.root);
       this.positionPlayerRig();
     }
@@ -322,6 +330,8 @@ export class HogRashGame {
     this.impactShake = 0;
     this.impactFlash = 0;
     this.bustedFade = 0;
+    this.wipeoutTimer = 0;
+    this.wipeoutOrbitAngle = 0;
     this.recordFiled = false;
     this.totalHitsLanded = 0;
     this.trafficKosCount = 0;
@@ -331,6 +341,7 @@ export class HogRashGame {
     this.shiftUsedForSteal = false;
 
     this.playerRig?.setWeapon(this.combatState.weaponId, 'R');
+    this.playerRig?.setDamageRatio(1.0);
     this.playerRig?.resetCombatAnim();
     this.positionPlayerRig();
     this.snapChaseCamera();
@@ -347,11 +358,38 @@ export class HogRashGame {
     this.updateHud();
   }
 
+  public beginWipeout(): void {
+    if (this.phase === 'wipeout' || this.phase === 'wrecked') return;
+    this.clearTransientInputs();
+    this.bikeState.hp = 0;
+    this.bikeState.busted = true;
+    this.wipeoutTimer = 1.25;
+    this.wipeoutOrbitAngle = 0;
+    this.setPhase('wipeout');
+    this.playerRig?.setDamageRatio(0);
+    this.playerRig?.clearCombatOverlays();
+    this.impactShake = 0.85;
+    this.impactFlash = 0.82;
+    this.particles.burst(this.tmpWorld, 22, 0xff9b22, 4, 12, 0.068, 0.34, 18, 0);
+    this.particles.emitSmoke(this.tmpWorld, 0x262930, 0.52, 0.85, 1.5);
+    this.audio.playSmashSfx('gaspump');
+    this.audio.triggerBustedSequence();
+  }
+
+  private finishWrecked(): void {
+    if (this.phase === 'wrecked') return;
+    this.setPhase('wrecked');
+    this.populateWreckedDialog();
+    this.wreckedDialog?.showModal();
+  }
+
   public triggerWrecked(): void {
     if (this.phase === 'wrecked') return;
     this.clearTransientInputs();
     this.bikeState.hp = 0;
     this.bikeState.busted = true;
+    this.playerRig?.setDamageRatio(0);
+    this.playerRig?.clearCombatOverlays();
     this.setPhase('wrecked');
     this.audio.triggerBustedSequence();
     this.populateWreckedDialog();
@@ -852,6 +890,42 @@ export class HogRashGame {
       return;
     }
 
+    if (this.phase === 'wipeout') {
+      this.wipeoutTimer -= dt;
+      this.wipeoutOrbitAngle += dt * 0.9;
+      this.impactShake = Math.max(0, this.impactShake - dt * 1.4);
+      this.impactFlash = Math.max(0, this.impactFlash - dt * 2.1);
+      this.bustedFade = Math.min(0.68, this.bustedFade + dt * 0.55);
+      const slowDt = dt * 0.32;
+      const { hazards } = this.world.update(this.bikeState.s, this.totalTimeSec, this.consumedPickups);
+      stepBikePhysics(this.bikeState, { throttle: 0, steer: 0, boost: false, brake: true }, slowDt, hazards, this.consumedHazards, false, this.totalTimeSec);
+      this.positionPlayerRig();
+      this.playerRig.root.rotation.z =
+        sample.bankRad + Math.min(1.32, Math.abs(this.bikeState.leanRad) * 1.3 + (1.25 - this.wipeoutTimer) * 1.1);
+      this.playerRig.update(slowDt, this.bikeState.wheelSpinRad, 0, this.bikeState.leanRad, null, 'idle', 0, 0, jawOpen, this.bikeState.airborneY);
+      if (Math.random() < 0.45) {
+        this.particles.burst(this.tmpWorld, 2, 0xffaa33, 2.5, 6.5, 0.055, 0.24, 16, 1);
+      }
+      if (Math.random() < 0.42) {
+        this.particles.emitSmoke(this.tmpWorld, 0x282c32, 0.44, 0.72, 2.2);
+      }
+      this.entities.update(slowDt, this.totalTimeSec, this.bikeState.s, this.bikeState.lateralX, this.bikeState.speedMps, this.combatState.wantedStars, false);
+      const orbitR = 6.2;
+      const shakeX = this.impactShake > 0 ? (Math.random() - 0.5) * this.impactShake * 0.4 : 0;
+      const shakeY = this.impactShake > 0 ? (Math.random() - 0.5) * this.impactShake * 0.3 : 0;
+      this.renderer.camera.position.set(
+        this.tmpWorld.x + Math.sin(this.wipeoutOrbitAngle) * orbitR + shakeX,
+        this.tmpWorld.y + 2.45 + shakeY,
+        this.tmpWorld.z + Math.cos(this.wipeoutOrbitAngle) * orbitR,
+      );
+      this.renderer.camera.lookAt(this.tmpWorld.x, this.tmpWorld.y + 0.8, this.tmpWorld.z);
+      this.particles.update(slowDt);
+      if (this.wipeoutTimer <= 0) {
+        this.finishWrecked();
+      }
+      return;
+    }
+
     if (this.phase === 'wrecked') {
       this.bustedFade = Math.min(1, this.bustedFade + dt * 1.4);
       this.impactFlash = Math.max(0, this.impactFlash - dt * 2.2);
@@ -951,7 +1025,7 @@ export class HogRashGame {
         this.particles.burst(this.tmpWorld, 18, 0xff7722, 5, 13, 0.14, 0.42, 18);
         setCallout(this.combatState, 'CRASH!', 1.0);
       } else if (ev.type === 'busted') {
-        this.triggerWrecked();
+        this.beginWipeout();
         return;
       }
     }
@@ -1092,7 +1166,7 @@ export class HogRashGame {
         this.particles.burst(this.tmpWorld, 20, 0xffaa22, 5, 14, 0.14, 0.45, 18);
         setCallout(this.combatState, th.isPatrol ? 'RAMMED BY PATROL!' : 'TRAFFIC HIT!', 1.0);
         if (this.bikeState.busted) {
-          this.triggerWrecked();
+          this.beginWipeout();
           return;
         }
       }
@@ -1107,7 +1181,7 @@ export class HogRashGame {
         this.audio.playSmashSfx('props');
         this.particles.burst(this.tmpWorld, 12, 0xff4422, 4, 10, 0.12, 0.32, 16);
         if (this.bikeState.busted) {
-          this.triggerWrecked();
+          this.beginWipeout();
           return;
         }
       }
@@ -1153,6 +1227,9 @@ export class HogRashGame {
       if (out.healAmount > 0) {
         healBike(this.bikeState, out.healAmount);
       }
+      if (out.nitroGain > 0) {
+        this.bikeState.nitro = Math.min(100, this.bikeState.nitro + out.nitroGain);
+      }
       if (out.knockedOut) {
         this.entities.launchEnemyKnockout(out.enemyId);
       }
@@ -1164,7 +1241,6 @@ export class HogRashGame {
       this.tmpHitPos.y += 1.15;
 
       if (out.triggeredSorry) {
-        this.bikeState.nitro = Math.min(100, this.bikeState.nitro + 20);
         this.bikeState.nitroActiveTimer = Math.max(this.bikeState.nitroActiveTimer, 1.35);
         this.impactShake = Math.max(this.impactShake, 0.44);
         this.audio.playApology('t2', true);
@@ -1190,6 +1266,8 @@ export class HogRashGame {
     recomputeWantedStars(this.combatState, this.bikeState.s);
 
     // Position & animate player rig (keep contact shadow grounded during jumps)
+    const hpRatio = this.bikeState.hp / Math.max(1, this.bikeState.maxHp);
+    this.playerRig.setDamageRatio(hpRatio);
     this.positionPlayerRig();
     const phaseProg = getPhaseProgress01(
       this.combatState.attackPhase,
@@ -1217,6 +1295,21 @@ export class HogRashGame {
       this.bikeState.invulnTimer,
       sorryRing01,
     );
+
+    // Escalating damage smoke & subtle sideways embers on all bikes (never pokes into bottom control hint)
+    if (hpRatio <= 0.30) {
+      if (Math.random() < 0.55) {
+        this.playerRig.getExhaustWorldPos(Math.random() > 0.5 ? 'L' : 'R', this.tmpExhaustL);
+        this.particles.emitSmoke(this.tmpExhaustL, 0x22252b, 0.38, 0.65, 5.8);
+      }
+      if (Math.random() < 0.38) {
+        this.playerRig.getExhaustWorldPos(Math.random() > 0.5 ? 'L' : 'R', this.tmpExhaustL);
+        this.particles.burst(this.tmpExhaustL, 1, 0xff5a11, 1.5, 3.8, 0.052, 0.22, 10, 0);
+      }
+    } else if (hpRatio <= 0.60 && Math.random() < 0.28) {
+      this.playerRig.getExhaustWorldPos(Math.random() > 0.5 ? 'L' : 'R', this.tmpExhaustL);
+      this.particles.emitSmoke(this.tmpExhaustL, 0x525864, 0.28, 0.55, 6.2);
+    }
 
     // Exhaust flames on nitro boost & slipstream wind streaks while drafting
     if (this.bikeState.nitroActiveTimer > 0 && Math.random() < 0.75) {
@@ -1403,7 +1496,11 @@ export class HogRashGame {
       }
       const stealBtn = document.getElementById('btn-touch-steal');
       if (stealBtn) {
-        stealBtn.classList.toggle('is-ready', threats.left.armedInRange || threats.right.armedInRange);
+        const ready =
+          threats.left.stealable ||
+          threats.right.stealable ||
+          (this.combatState.stealCooldownSec <= 0 && (threats.left.armedInRange || threats.right.armedInRange));
+        stealBtn.classList.toggle('is-ready', ready);
       }
     }
   }
@@ -1453,6 +1550,11 @@ export class HogRashGame {
           ),
           trafficKos: this.trafficKosCount,
           draftCharge01: Number(this.bikeState.draftCharge01.toFixed(2)),
+          stealCooldownSec: Number(this.combatState.stealCooldownSec.toFixed(2)),
+          damageStage: (() => {
+            const r = this.bikeState.hp / Math.max(1, this.bikeState.maxHp);
+            return r <= 0.30 ? 2 : r <= 0.60 ? 1 : 0;
+          })(),
         };
       },
       selectBike: (id) => this.selectBike(id),
@@ -1516,6 +1618,12 @@ export class HogRashGame {
         this.entities?.spawnTrafficCrashSetup(80, 0.2);
         this.positionPlayerRig();
         this.snapChaseCamera();
+      },
+      triggerWipeout: () => this.beginWipeout(),
+      setTestHp: (hp) => {
+        const clamped = Math.max(1, Math.min(this.bikeState.maxHp, hp));
+        this.bikeState.hp = clamped;
+        this.playerRig?.setDamageRatio(clamped / Math.max(1, this.bikeState.maxHp));
       },
       triggerWrecked: () => this.triggerWrecked(),
       setUiHidden: (hidden) => {

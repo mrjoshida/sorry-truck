@@ -324,6 +324,50 @@ async function main() {
     if (trafficKoState.drawCalls > 350) throw new Error(`Traffic KO draw calls exceeded 350: ${trafficKoState.drawCalls}`);
     await page.screenshot({ path: join(OUT_DIR, 'hog_rash_traffic_ko.png') });
 
+    // Verify Slice 2: Shift+Space steals once (starting cooldown), second Shift+Space on unarmed rival fires BOOT KICK!
+    await page.evaluate(() => {
+      window.__hogRash.selectBike('the-pack');
+      window.__hogRash.startRun();
+      window.__hogRash.spawnTestRival(1, false);
+    });
+    await waitFrames(page, 2);
+    await page.keyboard.down('ShiftLeft');
+    await page.keyboard.down('Space');
+    await page.keyboard.up('Space');
+    await page.keyboard.up('ShiftLeft');
+    await page.waitForFunction(() => window.__hogRash?.getState().steals >= 1, undefined, { timeout: 4000 });
+    await page.waitForFunction(() => window.__hogRash?.getState().attackPhase === 'idle', undefined, { timeout: 4000 });
+    const cdState = await page.evaluate(() => window.__hogRash.getState());
+    if (cdState.stealCooldownSec <= 0) {
+      throw new Error(`Expected stealCooldownSec > 0 after non-counter steal, got ${cdState.stealCooldownSec}`);
+    }
+    await page.keyboard.down('ShiftLeft');
+    await page.keyboard.down('Space');
+    await page.keyboard.up('Space');
+    await page.keyboard.up('ShiftLeft');
+    await page.waitForFunction(() => window.__hogRash?.getState().attackPhase === 'active', undefined, { timeout: 3000 });
+    await waitFrames(page, 2);
+    const kickState = await page.evaluate(() => window.__hogRash.getState());
+    console.log('[boot_kick]', JSON.stringify({ kind: kickState.attackKind, lastCallout: kickState.lastCallout, drawCalls: kickState.drawCalls }));
+    if (kickState.attackKind !== 'kick_right' && kickState.attackKind !== 'kick_left') {
+      throw new Error(`Expected Shift+Space on unarmed rival to trigger boot kick, got ${kickState.attackKind}`);
+    }
+    if (kickState.drawCalls > 350) throw new Error(`Boot kick draw calls exceeded 350: ${kickState.drawCalls}`);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_boot_kick.png') });
+
+    // Verify Slice 2: Bike visual DamageStage2 activates at low HP
+    await page.evaluate(() => {
+      window.__hogRash.setTestHp(100);
+    });
+    await waitFrames(page, 4);
+    const dmgState = await page.evaluate(() => window.__hogRash.getState());
+    console.log('[damage_stage2]', JSON.stringify({ hp: dmgState.hp, damageStage: dmgState.damageStage, drawCalls: dmgState.drawCalls }));
+    if (dmgState.damageStage !== 2) {
+      throw new Error(`Expected damageStage === 2 at 100 HP, got ${dmgState.damageStage}`);
+    }
+    if (dmgState.drawCalls > 350) throw new Error(`Damage stage 2 draw calls exceeded 350: ${dmgState.drawCalls}`);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_damage_stage2.png') });
+
     // Advance to Desert biome & confirm Road Boss spawns
     await page.evaluate(() => {
       window.__hogRash.advanceToBiome(1);
@@ -335,9 +379,18 @@ async function main() {
     if (!desertState.bossActive) throw new Error('Expected Road Boss active after advancing to Desert biome');
     await page.screenshot({ path: join(OUT_DIR, 'hog_rash_desert_desktop.png') });
 
+    // Verify Slice 2: slow-motion wipeout plays before automatically opening Wrecked dialog
+    await page.evaluate(() => window.__hogRash.triggerWipeout());
+    await page.waitForFunction(() => window.__hogRash?.getState().phase === 'wipeout', undefined, { timeout: 3000 });
+    await waitFrames(page, 4);
+    await page.screenshot({ path: join(OUT_DIR, 'hog_rash_wipeout.png') });
+    await page.waitForFunction(
+      () => window.__hogRash?.getState().phase === 'wrecked' && document.getElementById('hog-wrecked-dialog')?.open === true,
+      undefined,
+      { timeout: 10000 },
+    );
+
     // Verify Escape does not close Wrecked dialog & test /api/leaderboard?game=hog-rash POST/GET
-    await page.evaluate(() => window.__hogRash.triggerWrecked());
-    await page.waitForFunction(() => document.getElementById('hog-wrecked-dialog')?.open === true, { timeout: 5000 });
     await page.keyboard.press('Escape');
     const stillOpen = await page.evaluate(() => document.getElementById('hog-wrecked-dialog')?.open === true);
     if (!stillOpen) throw new Error('Escape closed #hog-wrecked-dialog and soft-locked game');

@@ -63,6 +63,7 @@ export interface CombatPlayerState {
   bufferedAction: CombatActionRequest | null;
   bufferedActionTimer: number;
   postStealSorryTimer: number;
+  stealCooldownSec: number;
   hitstopSec: number;
   combo: number;
   comboTimer: number;
@@ -87,7 +88,9 @@ export interface HitOutcome {
   knockbackVel: number;
   bountyAwarded: number;
   healAmount: number;
+  nitroGain: number;
   triggeredSorry: boolean;
+  wasCounterSteal: boolean;
   callout: string;
   shovedEnemyIds?: string[];
 }
@@ -148,6 +151,7 @@ export function createInitialCombatState(bikeId: BikeId): CombatPlayerState {
     bufferedAction: null,
     bufferedActionTimer: 0,
     postStealSorryTimer: 0,
+    stealCooldownSec: 0,
     hitstopSec: 0,
     combo: 0,
     comboTimer: 0,
@@ -276,8 +280,34 @@ export function resolveCombatActionKind(
       : side === 'left' ? 'light_left' : 'light_right';
   }
   if (req === 'auto_steal') {
-    const side = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, lastLeanSide, wpnReach, true);
-    return side === 'left' ? 'steal_left' : 'steal_right';
+    const maxReachDs = 4.0;
+    const maxReachLat = Math.max(2.85, wpnReach + 0.35) + 1.05;
+    let bestWindupDist = Infinity;
+    let windupSide: 'left' | 'right' | null = null;
+    let bestArmedDist = Infinity;
+    let armedSide: 'left' | 'right' | null = null;
+    for (const e of enemies) {
+      if (e.knockedOut || e.weaponId === null) continue;
+      const ds = Math.abs(e.s - playerS);
+      const dx = e.lateralX - playerLatX;
+      if (ds > maxReachDs || Math.abs(dx) > maxReachLat) continue;
+      const d = Math.hypot(dx, ds * 0.8);
+      const side: 'left' | 'right' = dx < 0 ? 'left' : 'right';
+      if (e.attackPhase === 'windup' && e.attackHeavy && d < bestWindupDist) {
+        bestWindupDist = d;
+        windupSide = side;
+      }
+      if (d < bestArmedDist) {
+        bestArmedDist = d;
+        armedSide = side;
+      }
+    }
+    if (windupSide) return windupSide === 'left' ? 'steal_left' : 'steal_right';
+    if (state.stealCooldownSec <= 0 && armedSide) {
+      return armedSide === 'left' ? 'steal_left' : 'steal_right';
+    }
+    const kickSide = pickAutoTargetSide(playerS, playerLatX, steerInput, enemies, lastLeanSide, 2.65, false);
+    return kickSide === 'left' ? 'kick_left' : 'kick_right';
   }
   if (req === 'swing_left') {
     return state.comboChainTimer > 0 && state.comboChainStep === 2 ? 'heavy_left' : 'light_left';
@@ -369,6 +399,9 @@ export function stepPlayerCombat(
   }
   if (state.postStealSorryTimer > 0) {
     state.postStealSorryTimer = Math.max(0, state.postStealSorryTimer - dt);
+  }
+  if (state.stealCooldownSec > 0) {
+    state.stealCooldownSec = Math.max(0, state.stealCooldownSec - dt);
   }
   if (state.comboTimer > 0) {
     state.comboTimer = Math.max(0, state.comboTimer - dt);
@@ -466,43 +499,53 @@ export function resolvePlayerHits(
     let stolenWeapon: WeaponId | null = null;
     let stealBounty = 0;
     let healAmount = 0;
+    let nitroGain = 0;
     let triggeredSorry = false;
     let wasCounterSteal = false;
     let shovedEnemyIds: string[] | undefined;
-    // Dedicated Shift+Space Steal triggers at most one post-steal I'M SORRRY!! shockwave per swing
+    // Dedicated Shift+Space Steal triggers at most one post-steal I'M SORRRY!! shockwave per swing;
+    // heavy-windup counter-steals bypass cooldown and incur no cooldown.
     if (isSteal && !stoleThisSwing && e.weaponId !== null) {
-      stoleThisSwing = true;
-      wasCounterSteal = e.attackPhase === 'windup' && e.attackHeavy;
-      stolenWeapon = e.weaponId;
-      e.weaponId = null;
-      equipWeapon(state, stolenWeapon);
-      state.steals += 1;
-      e.attackPhase = 'idle';
-      e.attackTimer = 0;
-      e.attackPhaseDuration = 0;
-      e.staggerTimer = 0.95;
-      stealBounty = awardBounty(state, wasCounterSteal ? 500 : 350, true);
-      healAmount += 22;
-      state.apologiesYelled += 1;
-      state.postStealSorryTimer = 0.55;
-      triggeredSorry = true;
+      const canCounter = e.attackPhase === 'windup' && e.attackHeavy;
+      if (canCounter || state.stealCooldownSec <= 0) {
+        stoleThisSwing = true;
+        wasCounterSteal = canCounter;
+        stolenWeapon = e.weaponId;
+        e.weaponId = null;
+        equipWeapon(state, stolenWeapon);
+        state.steals += 1;
+        e.attackPhase = 'idle';
+        e.attackTimer = 0;
+        e.attackPhaseDuration = 0;
+        e.staggerTimer = 0.95;
+        stealBounty = awardBounty(state, wasCounterSteal ? 600 : 350, true);
+        healAmount += wasCounterSteal ? 30 : 22;
+        nitroGain += wasCounterSteal ? 25 : 20;
+        if (!wasCounterSteal) {
+          state.stealCooldownSec = 3.2;
+        }
+        state.apologiesYelled += 1;
+        state.postStealSorryTimer = 0.55;
+        triggeredSorry = true;
 
-      // Post-steal Sorry shockwave shoves other nearby flanking riders cleanly (clamped non-lethal)
-      for (const other of enemies) {
-        if (other === e || other.knockedOut) continue;
-        if (Math.abs(other.s - playerS) <= 5.4 && Math.abs(other.lateralX - playerLatX) <= 5.4) {
-          const pushDir = other.lateralX < playerLatX ? -1 : 1;
-          other.lateralKnockVel += pushDir * 11.5;
-          other.staggerTimer = Math.max(other.staggerTimer, 0.45);
-          other.hitFlashTimer = 0.22;
-          other.hp = Math.max(1, other.hp - 12);
-          other.hasBeenHitThisSwing = true;
-          if (!shovedEnemyIds) shovedEnemyIds = [];
-          shovedEnemyIds.push(other.id);
+        // Post-steal Sorry shockwave shoves other nearby flanking riders cleanly (clamped non-lethal)
+        for (const other of enemies) {
+          if (other === e || other.knockedOut) continue;
+          if (Math.abs(other.s - playerS) <= 5.4 && Math.abs(other.lateralX - playerLatX) <= 5.4) {
+            const pushDir = other.lateralX < playerLatX ? -1 : 1;
+            other.lateralKnockVel += pushDir * 11.5;
+            other.staggerTimer = Math.max(other.staggerTimer, 0.45);
+            other.hitFlashTimer = 0.22;
+            other.hp = Math.max(1, other.hp - 12);
+            other.hasBeenHitThisSwing = true;
+            if (!shovedEnemyIds) shovedEnemyIds = [];
+            shovedEnemyIds.push(other.id);
+          }
         }
       }
     }
 
+    const isRegularWeaponHit = !isSurge && !isKick && !isSteal;
     const baseDmg = isSurge
       ? 18
       : isSteal
@@ -511,18 +554,58 @@ export function resolvePlayerHits(
           ? 14
           : wpn.damage * (isHeavy ? wpn.heavyMultiplier : 1.0);
     const armorMult = e.armored && !wpn.armorBreak && !isHeavy && !isSurge && !isSteal ? 0.72 : 1.0;
-    const dmg = Math.round(baseDmg * bike.meleePower * armorMult);
+    const armorCrackMult = isRegularWeaponHit && wpn.quirk === 'armor_crack' && e.armored ? 1.35 : 1.0;
+    const dmg = Math.round(baseDmg * bike.meleePower * armorMult * armorCrackMult);
     e.hp = Math.max(0, e.hp - dmg);
     e.hitFlashTimer = 0.24;
-    e.staggerTimer = Math.max(e.staggerTimer, isHeavy ? 0.65 : isSteal ? 0.55 : 0.35);
+    e.staggerTimer = Math.max(e.staggerTimer, isHeavy ? 0.65 : isKick ? 0.75 : isSteal ? 0.55 : 0.35);
 
     const knockDir = dx === 0 ? (isLeft ? -1 : 1) : Math.sign(dx);
-    const knockVel = knockDir * (isSurge ? 13.0 : isKick || (isSteal && !stolenWeapon) ? 13.8 : wpn.knockback * (isHeavy ? 1.35 : 0.92));
+    let knockVel = knockDir * (isSurge ? 13.0 : isKick ? 15.8 : isSteal && !stolenWeapon ? 13.8 : wpn.knockback * (isHeavy ? 1.35 : 0.92));
+    let quirkCallout = '';
+
+    if (isKick) {
+      e.attackPhase = 'idle';
+      e.attackTimer = 0;
+      e.attackPhaseDuration = 0;
+      quirkCallout = 'BOOT KICK!';
+    } else if (isRegularWeaponHit) {
+      if (wpn.quirk === 'armor_crack') {
+        if (isHeavy && e.armored) {
+          e.armored = false;
+          quirkCallout = 'ARMOR CRACKED!';
+        }
+      } else if (wpn.quirk === 'yank') {
+        if (!isHeavy && Math.abs(dx) > 2.0) {
+          knockVel = -knockDir * 3.8;
+          quirkCallout = 'YANKED!';
+        } else if (isHeavy) {
+          knockVel = knockDir * 11.5;
+          quirkCallout = 'WHIPPED!';
+        }
+      } else if (wpn.quirk === 'homerun') {
+        if (isHeavy) {
+          knockVel = knockDir * wpn.knockback * 1.55;
+          quirkCallout = 'HOME RUN!';
+        }
+      } else if (wpn.quirk === 'stun_wobble') {
+        e.staggerTimer = Math.max(e.staggerTimer, isHeavy ? 1.55 : 0.95);
+        e.attackPhase = 'idle';
+        e.attackTimer = 0;
+        e.attackPhaseDuration = 0;
+        quirkCallout = 'STUNNED!';
+      } else if (wpn.quirk === 'combo_rush') {
+        nitroGain += isHeavy ? 14 : 8;
+      } else if (wpn.quirk === 'bonk_spin') {
+        e.staggerTimer = Math.max(e.staggerTimer, 0.85);
+        quirkCallout = 'BONK!';
+      }
+    }
     e.lateralKnockVel += knockVel;
 
     // Consume weapon durability on landed regular weapon hit only (not steals, kicks, or surges)
     let brokeWeapon = false;
-    if (!isSurge && !isKick && !isSteal && !stolenWeapon) {
+    if (isRegularWeaponHit) {
       state.durability = Math.max(0, state.durability - (isHeavy ? 2 : 1));
       if (state.durability === 0) {
         equipWeapon(state, 'cone');
@@ -536,35 +619,37 @@ export function resolvePlayerHits(
       ? wasCounterSteal
         ? "COUNTER STEAL! I'M SORRRY!!"
         : `STOLE ${getWeaponDef(stolenWeapon).name.toUpperCase()}! I'M SORRRY!!`
-      : isSteal
-        ? 'SHOVED!'
-        : isHeavy
-          ? 'CRUSHED!'
-          : isKick
-            ? 'SHOVED!'
+      : quirkCallout
+        ? quirkCallout
+        : isSteal
+          ? 'SHOVED!'
+          : isHeavy
+            ? 'CRUSHED!'
             : 'SMACK!';
 
+    const coneBonus = isRegularWeaponHit && wpn.quirk === 'bonk_spin' ? 1.3 : 1.0;
     if (e.hp <= 0) {
       e.knockedOut = true;
       knockedOut = true;
       if (e.kind === 'boss') {
         state.bossesDefeated += 1;
-        bountyAwarded += awardBounty(state, 1800, !stolenWeapon);
+        bountyAwarded += awardBounty(state, Math.round(1800 * coneBonus), !stolenWeapon);
         callout = `${e.name ?? 'BOSS'} DOWN! +$${bountyAwarded}`;
         equipWeapon(state, 'crowbar');
         healAmount += 110;
       } else if (e.kind === 'patrol') {
         state.patrolsWrecked += 1;
         state.knockouts += 1;
-        bountyAwarded += awardBounty(state, 650, !stolenWeapon);
+        bountyAwarded += awardBounty(state, Math.round(650 * coneBonus), !stolenWeapon);
         callout = `PATROL DOWN! +$${bountyAwarded}`;
         healAmount += 48;
       } else {
         state.knockouts += 1;
-        bountyAwarded += awardBounty(state, 400, !stolenWeapon);
+        bountyAwarded += awardBounty(state, Math.round(400 * coneBonus), !stolenWeapon);
         callout = `KNOCKOUT! +$${bountyAwarded}`;
         healAmount += 32;
       }
+      if (coneBonus > 1.0) callout = `CONE KO! +$${bountyAwarded}`;
       if (triggeredSorry) callout = `${callout} SORRRY!!`;
       if (brokeWeapon) callout = `${callout} (BROKE!)`;
       state.hitstopSec = 0.08;
@@ -586,7 +671,9 @@ export function resolvePlayerHits(
       knockbackVel: knockVel,
       bountyAwarded,
       healAmount,
+      nitroGain,
       triggeredSorry,
+      wasCounterSteal,
       callout,
       ...(shovedEnemyIds ? { shovedEnemyIds } : {}),
     });
