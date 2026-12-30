@@ -3,6 +3,7 @@ import {
   applyBikeDamage,
   checkNearMiss,
   createInitialBikeState,
+  healBike,
   stepBikePhysics,
 } from '../src/game/BikePhysics';
 import type { ChunkHazard } from '../src/world/HighwaySpline';
@@ -77,5 +78,47 @@ describe('BikePhysics', () => {
     applyBikeDamage(bike, 500, evs, true);
     expect(bike.busted).toBe(true);
     expect(evs.some((e) => e.type === 'busted')).toBe(true);
+  });
+
+  it('starts with boosted HP >= 300, grants 1.35s invulnerability, heals safely, and regens out of combat', () => {
+    const pack = createInitialBikeState('the-pack');
+    const viper = createInitialBikeState('pit-viper');
+    const hog = createInitialBikeState('sorrry-hog');
+    expect(pack.maxHp).toBeGreaterThanOrEqual(300);
+    expect(viper.maxHp).toBeGreaterThanOrEqual(300);
+    expect(hog.maxHp).toBeGreaterThanOrEqual(300);
+
+    const evs: ReturnType<typeof stepBikePhysics> = [];
+    expect(applyBikeDamage(viper, 40, evs)).toBe(true);
+    expect(viper.hp).toBe(viper.maxHp - 40);
+    expect(viper.invulnTimer).toBeCloseTo(1.35, 2);
+    // Blocked while invuln window active
+    expect(applyBikeDamage(viper, 40, evs)).toBe(false);
+    expect(viper.hp).toBe(viper.maxHp - 40);
+
+    // healBike clamps to maxHp and flashes heal timer
+    expect(healBike(viper, 20)).toBe(20);
+    expect(viper.healFlashTimer).toBeGreaterThan(0);
+    expect(healBike(viper, 500)).toBe(20);
+    expect(viper.hp).toBe(viper.maxHp);
+
+    // Out-of-combat regen starts after 5.5s without damage
+    expect(applyBikeDamage(pack, 100, evs, true)).toBe(true);
+    const consumed = new Set<string>();
+    for (let i = 0; i < 100; i++) {
+      stepBikePhysics(pack, { throttle: 0, steer: 0, boost: false, brake: false }, 0.05, [], consumed);
+    }
+    expect(pack.hp).toBe(pack.maxHp - 100);
+    for (let i = 0; i < 60; i++) {
+      stepBikePhysics(pack, { throttle: 0, steer: 0, boost: false, brake: false }, 0.05, [], consumed);
+    }
+    expect(pack.hp).toBeGreaterThan(pack.maxHp - 100);
+
+    // Busted bikes never heal, and NaN damage is safely ignored
+    expect(applyBikeDamage(pack, Number.NaN, evs, true)).toBe(false);
+    expect(Number.isFinite(pack.hp)).toBe(true);
+    applyBikeDamage(pack, 999, evs, true);
+    expect(pack.busted).toBe(true);
+    expect(healBike(pack, 50)).toBe(0);
   });
 });

@@ -23,6 +23,8 @@ export class FlatParticles {
   private cursor = 0;
   private readonly dummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
+  private readonly tmpHot = new THREE.Color(0xfff5d6);
+  private readonly tmpLook = new THREE.Vector3();
 
   constructor() {
     const geom = new THREE.BoxGeometry(1, 1, 1);
@@ -121,11 +123,15 @@ export class FlatParticles {
       const t = 1 - p.life / p.maxLife;
       const s = p.size * (0.35 + t * 0.75);
       this.dummy.position.copy(p.pos);
-      this.dummy.rotation.set(p.life * 7, p.life * 5, 0);
-      this.dummy.scale.set(s, s, s * (1.2 + Math.min(2.2, p.vel.length() * 0.08)));
+      this.tmpLook.copy(p.pos).add(p.vel);
+      this.dummy.lookAt(this.tmpLook);
+      const speed = p.vel.length();
+      const width = s * 0.34;
+      const streak = s * (2.6 + Math.min(4.8, speed * 0.24));
+      this.dummy.scale.set(width, width, streak);
       this.dummy.updateMatrix();
       this.mesh.setMatrixAt(i, this.dummy.matrix);
-      this.tmpColor.copy(p.color).multiplyScalar(0.35 + t * 1.15);
+      this.tmpColor.copy(p.color).lerp(this.tmpHot, Math.max(0, t * 0.72)).multiplyScalar(0.55 + t * 0.95);
       this.mesh.setColorAt(i, this.tmpColor);
     }
     if (dirty) {

@@ -18,6 +18,7 @@ export interface TrafficCar extends NearMissTarget {
   laneIdx: number;
   active: boolean;
   isPatrol: boolean;
+  hitCooldownSec: number;
   redBeacon?: THREE.Mesh;
   blueBeacon?: THREE.Mesh;
 }
@@ -129,6 +130,7 @@ export class TrafficAndRivals {
         nearMissAwarded: false,
         active: !isPatrol,
         isPatrol,
+        hitCooldownSec: 0,
         redBeacon,
         blueBeacon,
       });
@@ -172,6 +174,9 @@ export class TrafficAndRivals {
       weaponId: chosenWeapon,
       attackPhase: 'idle',
       attackTimer: 0,
+      attackPhaseDuration: 0,
+      attackTotalDuration: 0.9,
+      swingSeq: 0,
       attackHeavy: false,
       staggerTimer: 0,
       hitFlashTimer: 0,
@@ -188,7 +193,7 @@ export class TrafficAndRivals {
       speedMps: 44,
       wheelSpinRad: 0,
       leanRad: 0,
-      attackCooldown: kind === 'boss' ? 1.3 : 1.8 + Math.random() * 1.4,
+      attackCooldown: kind === 'boss' ? 1.75 : 2.35 + Math.random() * 1.4,
       hitPlayerThisSwing: false,
       knockoutY: 0,
       knockoutVy: 0,
@@ -205,24 +210,57 @@ export class TrafficAndRivals {
     return this.enemies.find((e) => e.data.kind === 'boss' && !e.data.knockedOut) ?? null;
   }
 
-  getFlankIndicators(playerS: number, playerLatX: number): {
-    left: { active: boolean; stealable: boolean };
-    right: { active: boolean; stealable: boolean };
+  getFocusTarget(playerS: number, playerLatX: number): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestScore = Infinity;
+    for (const e of this.enemies) {
+      if (e.data.knockedOut || e.data.kind === 'boss') continue;
+      const ds = Math.abs(e.data.s - playerS);
+      const damaged = e.data.hp < e.data.maxHp;
+      if (ds > (damaged ? 18 : 10)) continue;
+      const dx = Math.abs(e.data.lateralX - playerLatX);
+      const score = Math.hypot(dx, ds) - (damaged ? 2.5 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  getEnemyWorldPos(enemyId: string, out: THREE.Vector3): boolean {
+    const ent = this.enemies.find((e) => e.data.id === enemyId);
+    if (!ent) return false;
+    ent.rig.root.getWorldPosition(out);
+    return true;
+  }
+
+  launchEnemyKnockout(enemyId: string): void {
+    const ent = this.enemies.find((e) => e.data.id === enemyId);
+    if (!ent) return;
+    ent.knockoutVy = Math.max(ent.knockoutVy, 6.8);
+    if (Math.abs(ent.data.lateralKnockVel) < 9.5) {
+      ent.data.lateralKnockVel = (ent.data.lateralKnockVel < 0 ? -1 : 1) * 9.5;
+    }
+  }
+
+  getFlankIndicators(playerS: number, playerLatX: number, playerReachM = 2.5, playerAirborneY = 0): {
+    left: { active: boolean; inRange: boolean; stealable: boolean };
+    right: { active: boolean; inRange: boolean; stealable: boolean };
   } {
-    const left = { active: false, stealable: false };
-    const right = { active: false, stealable: false };
+    const left = { active: false, inRange: false, stealable: false };
+    const right = { active: false, inRange: false, stealable: false };
+    const grounded = playerAirborneY < 1.25;
     for (const e of this.enemies) {
       if (e.data.knockedOut) continue;
       const ds = Math.abs(e.data.s - playerS);
-      if (ds > 7.5) continue;
+      if (ds > 8.5) continue;
       const dx = e.data.lateralX - playerLatX;
-      if (dx < 0) {
-        left.active = true;
-        if (e.data.attackPhase === 'windup' && e.data.attackHeavy && e.data.weaponId) left.stealable = true;
-      } else {
-        right.active = true;
-        if (e.data.attackPhase === 'windup' && e.data.attackHeavy && e.data.weaponId) right.stealable = true;
-      }
+      const canHit = grounded && ds <= 3.6 && Math.abs(dx) <= playerReachM + 1.05;
+      const slot = dx < 0 ? left : right;
+      slot.active = true;
+      if (canHit) slot.inRange = true;
+      if (grounded && e.data.attackPhase === 'windup' && e.data.attackHeavy && e.data.weaponId) slot.stealable = true;
     }
     return { left, right };
   }
@@ -236,6 +274,8 @@ export class TrafficAndRivals {
     wantedStars: number,
     isPlaying: boolean,
     playerAirborneY = 0,
+    runTimeSec = 20,
+    playerReachM = 2.5,
   ): {
     enemyHits: EnemyAttackHitEvent[];
     trafficHits: Array<{ id: string; damage: number; lateralX: number; isPatrol: boolean }>;
@@ -248,6 +288,7 @@ export class TrafficAndRivals {
 
     // Update pooled civilian traffic & patrol interceptor
     for (const car of this.traffic) {
+      if (car.hitCooldownSec > 0) car.hitCooldownSec = Math.max(0, car.hitCooldownSec - dt);
       if (car.isPatrol) {
         const shouldBeActive = isPlaying && wantedStars >= 2;
         if (shouldBeActive && !car.active) {
@@ -288,13 +329,14 @@ export class TrafficAndRivals {
       this.euler.set(pose.slopeRad, pose.headingRad + (car.oncoming ? Math.PI : 0), pose.bankRad);
       car.group.rotation.copy(this.euler);
 
-      if (isPlaying && playerAirborneY < 1.35) {
+      if (isPlaying && playerAirborneY < 1.35 && car.hitCooldownSec <= 0) {
         const ds = Math.abs(playerS - car.s);
         const dx = Math.abs(playerLatX - car.lateralX);
         if (ds < 2.65 && dx < car.halfWidth + 0.42) {
+          car.hitCooldownSec = 1.2;
           trafficHits.push({
             id: car.id,
-            damage: Math.round(14 + (car.oncoming ? 18 : 6)),
+            damage: car.isPatrol ? 20 : car.oncoming ? 24 : 16,
             lateralX: car.lateralX,
             isPatrol: car.isPatrol,
           });
@@ -312,9 +354,9 @@ export class TrafficAndRivals {
       this.spawnEnemy('boss', playerS, Math.random() > 0.5 ? 1 : -1, 'crowbar', bossName);
     }
 
-    // Keep 2 to 3 active enemies scaled by Wanted Stars
+    // Opening grace period keeps 1 challenger for the first 10s, then caps at 3 for crisp duels and <350 draw calls
     const activeCount = this.enemies.filter((e) => !e.data.knockedOut).length;
-    const desiredCount = Math.min(4, 2 + Math.floor((wantedStars - 1) / 2));
+    const desiredCount = runTimeSec < 10 ? 1 : Math.min(3, wantedStars <= 2 ? 2 : 3);
     if (activeCount < desiredCount) {
       const side: -1 | 1 = this.enemies.filter((e) => !e.data.knockedOut && e.preferredSide === -1).length <=
         this.enemies.filter((e) => !e.data.knockedOut && e.preferredSide === 1).length
@@ -393,46 +435,53 @@ export class TrafficAndRivals {
 
       // Attack AI with generous telegraphed heavy windup so player can steal weapons!
       let telegraph01 = 0;
-      if (d.staggerTimer <= 0 && Math.abs(d.s - playerS) < 3.1 && Math.abs(d.lateralX - playerLatX) < 3.2) {
+      if (d.staggerTimer <= 0 && Math.abs(d.s - playerS) < 3.4 && Math.abs(d.lateralX - playerLatX) < 3.4) {
         if (d.attackPhase === 'idle') {
           ent.attackCooldown -= dt;
           if (ent.attackCooldown <= 0) {
             d.attackPhase = 'windup';
             d.attackHeavy = d.weaponId !== null && (d.kind === 'boss' || Math.random() < 0.62);
-            d.attackTimer = d.attackHeavy ? 0.68 : 0.34;
+            const windDur = d.attackHeavy ? 0.72 : 0.36;
+            d.attackTimer = windDur;
+            d.attackPhaseDuration = windDur;
+            d.attackTotalDuration = windDur + 0.24 + 0.50;
+            d.swingSeq += 1;
             ent.hitPlayerThisSwing = false;
           }
         } else {
           d.attackTimer -= dt;
           if (d.attackPhase === 'windup') {
-            telegraph01 = d.attackHeavy ? 1 - Math.max(0, d.attackTimer / 0.68) : 0;
+            telegraph01 = d.attackHeavy ? 1 - Math.max(0, d.attackTimer / Math.max(0.01, d.attackPhaseDuration)) : 0;
             if (d.attackTimer <= 0) {
               d.attackPhase = 'active';
-              d.attackTimer = 0.22;
+              d.attackTimer = 0.24;
+              d.attackPhaseDuration = 0.24;
             }
           } else if (d.attackPhase === 'active') {
             if (
               !ent.hitPlayerThisSwing &&
               playerAirborneY < 1.15 &&
-              Math.abs(d.s - playerS) < 2.6 &&
-              Math.abs(d.lateralX - playerLatX) < 2.55
+              Math.abs(d.s - playerS) < 2.65 &&
+              Math.abs(d.lateralX - playerLatX) < 2.6
             ) {
               ent.hitPlayerThisSwing = true;
               const wpnDmg = d.weaponId ? getWeaponDef(d.weaponId).damage : 10;
               enemyHits.push({
                 enemyId: d.id,
-                damage: Math.round(wpnDmg * (d.attackHeavy ? 0.72 : 0.45) * (d.kind === 'boss' ? 1.15 : 0.85)),
+                damage: Math.round(wpnDmg * (d.attackHeavy ? 0.56 : 0.36) * (d.kind === 'boss' ? 1.05 : 0.78)),
                 heavy: d.attackHeavy,
               });
             }
             if (d.attackTimer <= 0) {
               d.attackPhase = 'recovery';
-              d.attackTimer = 0.48;
+              d.attackTimer = 0.50;
+              d.attackPhaseDuration = 0.50;
             }
           } else {
             if (d.attackTimer <= 0) {
               d.attackPhase = 'idle';
-              ent.attackCooldown = d.kind === 'boss' ? 1.55 : 2.1 + Math.random() * 1.4;
+              d.attackPhaseDuration = 0;
+              ent.attackCooldown = d.kind === 'boss' ? 1.75 : 2.35 + Math.random() * 1.4;
             }
           }
         }
@@ -440,6 +489,7 @@ export class TrafficAndRivals {
         // Cancel stalled windup/attack cleanly if player escapes flank range or staggers rival
         d.attackPhase = 'idle';
         d.attackTimer = 0;
+        d.attackPhaseDuration = 0;
       }
 
       if (ent.beaconRed && ent.beaconBlue) {
@@ -466,6 +516,14 @@ export class TrafficAndRivals {
               ? 'light_left'
               : 'light_right';
 
+      const phaseProg = d.attackPhase === 'idle'
+        ? 0
+        : Math.max(0, Math.min(1, 1 - d.attackTimer / Math.max(0.001, d.attackPhaseDuration)));
+      const inRangeLock01 =
+        playerAirborneY < 1.25 && Math.abs(d.s - playerS) <= 3.6 && Math.abs(d.lateralX - playerLatX) <= playerReachM + 1.05
+          ? 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(timeSec * 10))
+          : 0;
+
       ent.rig.update(
         dt,
         ent.wheelSpinRad,
@@ -475,6 +533,12 @@ export class TrafficAndRivals {
         d.attackPhase,
         d.hitFlashTimer,
         telegraph01,
+        0,
+        0,
+        phaseProg,
+        d.attackTotalDuration,
+        d.swingSeq,
+        inRangeLock01,
       );
     }
 
@@ -490,6 +554,7 @@ export class TrafficAndRivals {
     this.spawnedBossBiomes.clear();
     this.traffic.forEach((car, i) => {
       car.nearMissAwarded = false;
+      car.hitCooldownSec = 0;
       car.active = !car.isPatrol;
       car.s = playerS + 100 + i * 72;
       car.laneIdx = car.oncoming ? i % 2 : 2 + (i % 2);

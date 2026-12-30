@@ -698,31 +698,46 @@ def build_the_pack_chopper() -> None:
         vy = -0.48 + vt * 0.08
         add_cyl(f"NeckVertebra_{vi}", (0.0, vy, vz), 0.082 - vt * 0.01, 0.042, mat_bone_limb, root, rot=(0.14, 0.0, 0.0), verts=12)
 
+    def rel(p: tuple[float, float, float], origin: tuple[float, float, float]) -> tuple[float, float, float]:
+        return (p[0] - origin[0], p[1] - origin[1], p[2] - origin[2])
+
+    arm_pivots: list[tuple[str, bpy.types.Object]] = []
+    leg_pivots: list[tuple[str, bpy.types.Object]] = []
     for side, sgn in (("L", -1.0), ("R", 1.0)):
         shoulder = (sgn * 0.45, -0.48, 2.22)
         elbow = (sgn * 0.68, 0.16, 2.18)
         grip = (sgn * 0.88, 0.98, 2.38)
         add_sphere(f"ShoulderBall_{side}", shoulder, (0.145, 0.135, 0.135), mat_saddle, root, segs=14, rings=10)
-        add_tube_between(f"UpperArm_{side}", shoulder, elbow, 0.072, mat_bone_limb, root, verts=12, radius_end=0.060)
-        add_sphere(f"ElbowBall_{side}", elbow, (0.078, 0.078, 0.078), mat_bone_limb, root, segs=12, rings=8)
+
+        arm_pivot = add_empty(f"ArmPivot{side}", shoulder, root)
+        arm_pivots.append((side, arm_pivot))
+        s_elbow = rel(elbow, shoulder)
+        s_grip = rel(grip, shoulder)
+        add_tube_between(f"UpperArm_{side}", (0.0, 0.0, 0.0), s_elbow, 0.072, mat_bone_limb, arm_pivot, verts=12, radius_end=0.060)
+        add_sphere(f"ElbowBall_{side}", s_elbow, (0.078, 0.078, 0.078), mat_bone_limb, arm_pivot, segs=12, rings=8)
         # Paired radius/ulna forearm bone silhouette + wrist cuff + sculpted grasping bony hand
-        add_tube_between(f"ForeArmA_{side}", (elbow[0] - sgn * 0.02, elbow[1], elbow[2] + 0.015), (grip[0], grip[1] - 0.04, grip[2] + 0.015), 0.034, mat_bone_limb, root, verts=10, radius_end=0.028)
-        add_tube_between(f"ForeArmB_{side}", (elbow[0] + sgn * 0.02, elbow[1], elbow[2] - 0.015), (grip[0], grip[1] - 0.04, grip[2] - 0.015), 0.034, mat_bone_limb, root, verts=10, radius_end=0.028)
-        add_torus(f"WristCuff_{side}", (grip[0] - sgn * 0.02, grip[1] - 0.06, grip[2]), 0.056, 0.018, mat_saddle, root, rot=(math.pi / 2, 0.0, 0.0), maj_segs=12, min_segs=6)
-        add_box(f"BonyPalm_{side}", (grip[0], grip[1], grip[2] + 0.02), (0.16, 0.11, 0.095), mat_bone_limb, root, rot=(0.18, 0.0, 0.0), bevel=0.025)
+        add_tube_between(f"ForeArmA_{side}", (s_elbow[0] - sgn * 0.02, s_elbow[1], s_elbow[2] + 0.015), (s_grip[0], s_grip[1] - 0.04, s_grip[2] + 0.015), 0.034, mat_bone_limb, arm_pivot, verts=10, radius_end=0.028)
+        add_tube_between(f"ForeArmB_{side}", (s_elbow[0] + sgn * 0.02, s_elbow[1], s_elbow[2] - 0.015), (s_grip[0], s_grip[1] - 0.04, s_grip[2] - 0.015), 0.034, mat_bone_limb, arm_pivot, verts=10, radius_end=0.028)
+        add_torus(f"WristCuff_{side}", (s_grip[0] - sgn * 0.02, s_grip[1] - 0.06, s_grip[2]), 0.056, 0.018, mat_bone_limb, arm_pivot, rot=(math.pi / 2, 0.0, 0.0), maj_segs=12, min_segs=6)
+        add_box(f"BonyPalm_{side}", (s_grip[0], s_grip[1], s_grip[2] + 0.02), (0.16, 0.11, 0.095), mat_bone_limb, arm_pivot, rot=(0.18, 0.0, 0.0), bevel=0.025)
         for fi, fx_off in enumerate((-0.055, -0.018, 0.018, 0.055)):
-            add_torus(f"FingerWrap_{side}_{fi}", (grip[0] + fx_off, grip[1], grip[2]), 0.064, 0.014, mat_bone_limb, root, rot=(0.0, math.pi / 2, 0.0), maj_segs=10, min_segs=6)
+            add_torus(f"FingerWrap_{side}_{fi}", (s_grip[0] + fx_off, s_grip[1], s_grip[2]), 0.064, 0.014, mat_bone_limb, arm_pivot, rot=(0.0, math.pi / 2, 0.0), maj_segs=10, min_segs=6)
+        add_empty(f"PackWeaponSocket_{side}", s_grip, arm_pivot)
 
         hip = (sgn * 0.30, -0.60, 1.32)
         knee = (sgn * 0.54, 0.22, 1.12)
         ankle = (sgn * 0.56, 0.72, 0.62)
-        add_tube_between(f"Thigh_{side}", hip, knee, 0.112, mat_iron, root, verts=12, radius_end=0.094)
-        add_sphere(f"KneeCap_{side}", knee, (0.098, 0.098, 0.098), mat_saddle, root, segs=12, rings=8)
-        add_tube_between(f"Shin_{side}", knee, ankle, 0.090, mat_iron, root, verts=12, radius_end=0.078)
+        leg_pivot = add_empty(f"LegPivot{side}", hip, root)
+        leg_pivots.append((side, leg_pivot))
+        h_knee = rel(knee, hip)
+        h_ankle = rel(ankle, hip)
+        add_tube_between(f"Thigh_{side}", (0.0, 0.0, 0.0), h_knee, 0.112, mat_iron, leg_pivot, verts=12, radius_end=0.094)
+        add_sphere(f"KneeCap_{side}", h_knee, (0.098, 0.098, 0.098), mat_saddle, leg_pivot, segs=12, rings=8)
+        add_tube_between(f"Shin_{side}", h_knee, h_ankle, 0.090, mat_iron, leg_pivot, verts=12, radius_end=0.078)
         # Sculpted leather biker boot resting cleanly on HighwayPeg at z=0.50
-        add_box(f"BootSole_{side}", (sgn * 0.56, 0.78, 0.525), (0.20, 0.42, 0.05), mat_iron, root, bevel=0.015)
-        add_box(f"BootUpper_{side}", (sgn * 0.56, 0.76, 0.60), (0.18, 0.36, 0.12), mat_saddle, root, bevel=0.04)
-        add_sphere(f"BootToe_{side}", (sgn * 0.56, 0.94, 0.575), (0.095, 0.11, 0.068), mat_saddle, root, segs=12, rings=8)
+        add_box(f"BootSole_{side}", rel((sgn * 0.56, 0.78, 0.525), hip), (0.20, 0.42, 0.05), mat_iron, leg_pivot, bevel=0.015)
+        add_box(f"BootUpper_{side}", rel((sgn * 0.56, 0.76, 0.60), hip), (0.18, 0.36, 0.12), mat_saddle, leg_pivot, bevel=0.04)
+        add_sphere(f"BootToe_{side}", rel((sgn * 0.56, 0.94, 0.575), hip), (0.095, 0.11, 0.068), mat_saddle, leg_pivot, segs=12, rings=8)
         add_tube_between(f"HighwayPeg_{side}", (sgn * 0.28, 0.72, 0.50), (sgn * 0.74, 0.72, 0.50), 0.040, mat_chrome, root, verts=10)
 
     # Import real CC0 sculpted skull asset for unmistakable biker silhouette & HOG CAM!
@@ -901,6 +916,10 @@ def build_the_pack_chopper() -> None:
 
     # Join static & sub-rig children by material to hit strict <= 34 intact / <= 38 damaged budget
     join_children_by_material(root, prefix="Pack_")
+    for side, ap in arm_pivots:
+        join_children_by_material(ap, prefix=f"PackArm{side}_")
+    for side, lp in leg_pivots:
+        join_children_by_material(lp, prefix=f"PackLeg{side}_")
     join_children_by_material(wheel_pivot_fl, prefix="PackFork_")
     join_children_by_material(jaw_pivot, prefix="PackJaw_")
     join_children_by_material(shades_root, prefix="PackVisor_")

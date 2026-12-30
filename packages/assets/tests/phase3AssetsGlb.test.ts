@@ -134,6 +134,12 @@ describe('Phase 3 high-poly UV/PBR GLB contracts', () => {
       'WheelFR',
       'StackTipL',
       'StackTipR',
+      'ArmPivotL',
+      'ArmPivotR',
+      'LegPivotL',
+      'LegPivotR',
+      'PackWeaponSocket_L',
+      'PackWeaponSocket_R',
       ...HOG_RASH_BIKE_ANCHORS,
     ]) {
       expect(names.has(req), `the_pack_chopper missing node ${req}`).toBe(true);
@@ -216,7 +222,7 @@ describe('Phase 3 high-poly UV/PBR GLB contracts', () => {
     }
   });
 
-  it('combat_riders.glb exports 3 skinned rider variants, weapon sockets, and all 8 NLA animations', () => {
+  it('combat_riders.glb exports 3 skinned rider variants, weapon sockets, and all 10 NLA animations', () => {
     const { byteLength, json } = readGlb('combat_riders.glb');
     expect(byteLength).toBeLessThan(1_800_000);
     expect(json.extensionsUsed).toContain('EXT_texture_webp');
@@ -247,7 +253,9 @@ describe('Phase 3 high-poly UV/PBR GLB contracts', () => {
       'SwingRight_Light',
       'SwingLeft_Light',
       'SwingRight_Heavy',
+      'SwingLeft_Heavy',
       'KickRight',
+      'KickLeft',
       'HitReact',
     ]) {
       expect(anims.has(clip), `combat_riders missing animation ${clip}`).toBe(true);

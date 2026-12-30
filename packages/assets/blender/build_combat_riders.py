@@ -5,9 +5,9 @@ Contract:
 - Canonical humanoid biker Armature + bone-parented Empty sockets: WeaponSocket_R, WeaponSocket_L
 - 3 contoured skinned variants sharing the Armature (<= 6 meshes per variant):
   Rider_Player, Rider_Rival, Rider_Patrol
-- 8 baked NLA animation clips:
+- 10 baked NLA animation clips:
   RideIdle, LeanLeft, LeanRight, SwingRight_Light, SwingLeft_Light,
-  SwingRight_Heavy, KickRight, HitReact
+  SwingRight_Heavy, SwingLeft_Heavy, KickRight, KickLeft, HitReact
 - Exported uncompressed geometry (use_draco=False) with WebP textures, skins=True, animations=True (< 1.8 MB).
 """
 from __future__ import annotations
@@ -401,6 +401,19 @@ def _bake_nla_action(
     arm_obj.animation_data.action = None
 
 
+def _mirror_pose(pose: dict[str, tuple[float, float, float]]) -> dict[str, tuple[float, float, float]]:
+    mirrored: dict[str, tuple[float, float, float]] = {}
+    for bone_name, (rx, ry, rz) in pose.items():
+        if bone_name.endswith("_R"):
+            target = bone_name[:-2] + "_L"
+        elif bone_name.endswith("_L"):
+            target = bone_name[:-2] + "_R"
+        else:
+            target = bone_name
+        mirrored[target] = (rx, -ry, -rz)
+    return mirrored
+
+
 def _author_rider_animations(arm_obj: bpy.types.Object) -> None:
     arm_obj.animation_data_create()
     _bake_nla_action(arm_obj, "RideIdle", 48, [
@@ -418,35 +431,116 @@ def _author_rider_animations(arm_obj: bpy.types.Object) -> None:
         (12, {"Spine": (0.08, 0.22, -0.06), "Chest": (0.08, 0.18, -0.08), "Head": (0.0, -0.24, -0.14), "Thigh_R": (0.0, 0.22, 0.18)}),
         (24, {"Spine": (0.08, 0.22, -0.06), "Chest": (0.08, 0.18, -0.08), "Head": (0.0, -0.24, -0.14), "Thigh_R": (0.0, 0.22, 0.18)}),
     ])
-    _bake_nla_action(arm_obj, "SwingRight_Light", 24, [
+
+    swing_right_light = [
         (1, {}),
-        (6, {"Chest": (0.05, 0.0, -0.24), "UpperArm_R": (0.45, -0.35, -0.95), "ForeArm_R": (0.35, 0.0, 0.0)}),
-        (14, {"Chest": (0.14, 0.0, 0.30), "UpperArm_R": (0.15, 0.35, 0.72), "ForeArm_R": (-0.15, 0.0, 0.25)}),
+        (6, {
+            "Spine": (-0.08, -0.14, 0.20),
+            "Chest": (-0.10, -0.18, 0.34),
+            "Head": (0.0, 0.10, -0.20),
+            "Shoulder_R": (-0.12, 0.0, 0.28),
+            "UpperArm_R": (0.88, -0.25, 0.72),
+            "ForeArm_R": (0.72, 0.0, 0.25),
+        }),
+        (12, {
+            "Spine": (0.14, 0.20, -0.26),
+            "Chest": (0.18, 0.24, -0.42),
+            "Head": (0.04, -0.14, 0.34),
+            "Shoulder_R": (0.08, 0.0, -0.35),
+            "UpperArm_R": (0.58, -0.35, -1.36),
+            "ForeArm_R": (0.05, -0.05, -0.15),
+            "Hand_R": (0.10, 0.0, -0.18),
+        }),
+        (16, {
+            "Spine": (0.14, 0.20, -0.26),
+            "Chest": (0.18, 0.24, -0.42),
+            "Head": (0.04, -0.14, 0.34),
+            "Shoulder_R": (0.08, 0.0, -0.35),
+            "UpperArm_R": (0.58, -0.35, -1.36),
+            "ForeArm_R": (0.05, -0.05, -0.15),
+            "Hand_R": (0.10, 0.0, -0.18),
+        }),
         (24, {}),
-    ])
-    _bake_nla_action(arm_obj, "SwingLeft_Light", 24, [
+    ]
+    _bake_nla_action(arm_obj, "SwingRight_Light", 24, swing_right_light)
+    _bake_nla_action(arm_obj, "SwingLeft_Light", 24, [(f, _mirror_pose(p)) for f, p in swing_right_light])
+
+    swing_right_heavy = [
         (1, {}),
-        (6, {"Chest": (0.05, 0.0, 0.24), "UpperArm_L": (0.45, 0.35, 0.95), "ForeArm_L": (0.35, 0.0, 0.0)}),
-        (14, {"Chest": (0.14, 0.0, -0.30), "UpperArm_L": (0.15, -0.35, -0.72), "ForeArm_L": (-0.15, 0.0, -0.25)}),
+        (10, {
+            "Spine": (-0.18, -0.20, 0.34),
+            "Chest": (-0.22, -0.24, 0.48),
+            "Head": (-0.06, 0.14, -0.26),
+            "Shoulder_R": (-0.22, 0.0, 0.40),
+            "UpperArm_R": (1.28, -0.35, 0.88),
+            "ForeArm_R": (0.85, 0.0, 0.32),
+        }),
+        (17, {
+            "Spine": (0.20, 0.28, -0.40),
+            "Chest": (0.24, 0.34, -0.58),
+            "Head": (0.06, -0.20, 0.46),
+            "Shoulder_R": (0.14, 0.0, -0.48),
+            "UpperArm_R": (0.55, -0.42, -1.48),
+            "ForeArm_R": (0.06, -0.08, -0.18),
+            "Hand_R": (0.15, 0.0, -0.22),
+        }),
+        (22, {
+            "Spine": (0.20, 0.28, -0.40),
+            "Chest": (0.24, 0.34, -0.58),
+            "Head": (0.06, -0.20, 0.46),
+            "Shoulder_R": (0.14, 0.0, -0.48),
+            "UpperArm_R": (0.55, -0.42, -1.48),
+            "ForeArm_R": (0.06, -0.08, -0.18),
+            "Hand_R": (0.15, 0.0, -0.22),
+        }),
+        (32, {}),
+    ]
+    _bake_nla_action(arm_obj, "SwingRight_Heavy", 32, swing_right_heavy)
+    _bake_nla_action(arm_obj, "SwingLeft_Heavy", 32, [(f, _mirror_pose(p)) for f, p in swing_right_heavy])
+
+    kick_right = [
+        (1, {}),
+        (6, {
+            "Pelvis": (0.0, -0.24, 0.08),
+            "Spine": (0.06, -0.26, 0.12),
+            "Chest": (0.08, -0.24, 0.15),
+            "Thigh_R": (0.65, 0.55, -0.48),
+            "Shin_R": (-1.05, 0.0, 0.0),
+        }),
+        (12, {
+            "Pelvis": (0.0, -0.36, 0.14),
+            "Spine": (0.08, -0.34, 0.18),
+            "Chest": (0.10, -0.30, 0.20),
+            "Head": (0.0, 0.15, -0.42),
+            "Thigh_R": (0.32, 1.25, -0.42),
+            "Shin_R": (0.72, 0.0, 0.0),
+            "Foot_R": (-0.35, 0.0, 0.0),
+        }),
+        (16, {
+            "Pelvis": (0.0, -0.36, 0.14),
+            "Spine": (0.08, -0.34, 0.18),
+            "Chest": (0.10, -0.30, 0.20),
+            "Head": (0.0, 0.15, -0.42),
+            "Thigh_R": (0.32, 1.25, -0.42),
+            "Shin_R": (0.72, 0.0, 0.0),
+            "Foot_R": (-0.35, 0.0, 0.0),
+        }),
         (24, {}),
-    ])
-    _bake_nla_action(arm_obj, "SwingRight_Heavy", 36, [
+    ]
+    _bake_nla_action(arm_obj, "KickRight", 24, kick_right)
+    _bake_nla_action(arm_obj, "KickLeft", 24, [(f, _mirror_pose(p)) for f, p in kick_right])
+
+    _bake_nla_action(arm_obj, "HitReact", 20, [
         (1, {}),
-        (10, {"Spine": (-0.14, 0.0, -0.32), "Chest": (-0.12, 0.0, -0.45), "UpperArm_R": (0.95, -0.55, -1.25), "ForeArm_R": (0.65, 0.0, 0.0)}),
-        (22, {"Spine": (0.20, 0.0, 0.38), "Chest": (0.24, 0.0, 0.56), "UpperArm_R": (0.08, 0.45, 1.05), "ForeArm_R": (-0.10, 0.0, 0.30)}),
-        (36, {}),
-    ])
-    _bake_nla_action(arm_obj, "KickRight", 28, [
-        (1, {}),
-        (8, {"Pelvis": (0.0, -0.18, 0.0), "Thigh_R": (0.35, 0.45, -0.35), "Shin_R": (-0.75, 0.0, 0.0)}),
-        (16, {"Pelvis": (0.0, -0.26, 0.0), "Thigh_R": (0.10, 0.95, -0.25), "Shin_R": (0.45, 0.0, 0.0)}),
-        (28, {}),
-    ])
-    _bake_nla_action(arm_obj, "HitReact", 24, [
-        (1, {}),
-        (6, {"Spine": (-0.28, 0.16, 0.18), "Chest": (-0.34, 0.18, 0.22), "Head": (-0.38, 0.0, -0.18)}),
-        (14, {"Spine": (-0.16, 0.08, 0.10), "Chest": (-0.20, 0.10, 0.12)}),
-        (24, {}),
+        (5, {
+            "Spine": (-0.34, 0.22, 0.24),
+            "Chest": (-0.42, 0.26, 0.30),
+            "Head": (-0.48, 0.0, -0.24),
+            "UpperArm_R": (0.25, 0.0, -0.35),
+            "UpperArm_L": (0.25, 0.0, 0.35),
+        }),
+        (12, {"Spine": (-0.18, 0.10, 0.12), "Chest": (-0.22, 0.12, 0.14)}),
+        (20, {}),
     ])
 
 
@@ -585,9 +679,119 @@ def render_riders_sheet(glb_path: Path, out_png: Path) -> None:
     print(f"Rendered 2x2 lookdev sheet: {out_png} ({sheet.shape[1]}x{sheet.shape[0]})")
 
 
+def render_action_sheet(glb_path: Path, out_png: Path) -> None:
+    """Render 2x2 Cycles chase-cam contact sheet of SwingRight_Heavy, SwingLeft_Heavy, KickRight, KickLeft."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 16
+    scene.cycles.use_denoising = True
+    scene.render.resolution_x = 800
+    scene.render.resolution_y = 450
+    try:
+        scene.view_settings.view_transform = "AgX"
+        scene.view_settings.look = "AgX - Punchy"
+    except Exception:
+        pass
+
+    bpy.ops.import_scene.gltf(filepath=str(glb_path))
+    arm = next((o for o in bpy.data.objects if o.type == "ARMATURE"), None)
+    if arm is None:
+        raise RuntimeError("No Armature found in imported combat_riders.glb")
+
+    for o in bpy.data.objects:
+        if o.type == "MESH" and o.name.startswith(("Rider_Rival", "Rider_Patrol")):
+            o.hide_render = True
+            o.hide_viewport = True
+
+    if arm.animation_data:
+        for tr in arm.animation_data.nla_tracks:
+            tr.mute = True
+
+    bpy.ops.mesh.primitive_plane_add(size=24.0, location=(0.0, 0.0, -0.60))
+    floor = bpy.context.active_object
+    fmat = bpy.data.materials.new("StudioFloor")
+    fmat.use_nodes = True
+    fmat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.07, 0.08, 0.11, 1.0)
+    fmat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.42
+    floor.data.materials.append(fmat)
+
+    world = bpy.data.worlds.new("AWorld")
+    scene.world = world
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.12, 0.15, 0.24, 1.0)
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.78
+
+    center = mathutils.Vector((0.0, 0.12, 0.35))
+    for nm, loc, energy, col, size in (
+        ("Key", (2.6, -2.8, 2.8), 380.0, (1.0, 0.82, 0.60), 2.8),
+        ("Rim", (-2.8, 2.6, 2.4), 340.0, (0.52, 0.78, 1.0), 3.0),
+        ("Fill", (-2.2, -3.0, 1.4), 110.0, (0.88, 0.92, 1.0), 3.2),
+    ):
+        ld = bpy.data.lights.new(nm, type="AREA")
+        ld.energy = energy
+        ld.color = col
+        ld.size = size
+        lo = bpy.data.objects.new(nm, ld)
+        bpy.context.collection.objects.link(lo)
+        lo.location = loc
+        lo.rotation_euler = (center - mathutils.Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+
+    cam_d = bpy.data.cameras.new("Cam")
+    cam = bpy.data.objects.new("Cam", cam_d)
+    bpy.context.collection.objects.link(cam)
+    scene.camera = cam
+    cam.location = mathutils.Vector((0.0, -3.65, 1.38))
+    cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
+    cam_d.lens = 38.0
+
+    # Pose specs: (clip_name, target_frame)
+    shots = [
+        ("SwingRight_Heavy", 17),
+        ("SwingLeft_Heavy", 17),
+        ("KickRight", 12),
+        ("KickLeft", 12),
+    ]
+    panels = []
+    tmp = out_png.with_suffix(".panel.png")
+    try:
+        for clip_name, frame in shots:
+            act = bpy.data.actions.get(clip_name)
+            if act is None:
+                act = next((a for a in bpy.data.actions if a.name.startswith(clip_name)), None)
+            if act is None:
+                raise RuntimeError(f"Action not found in imported GLB: {clip_name} (available={list(bpy.data.actions.keys())})")
+            arm.animation_data.action = act
+            # Match track frame if action range was shifted on import
+            scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            scene.render.filepath = str(tmp)
+            bpy.ops.render.render(write_still=True)
+            img = bpy.data.images.load(str(tmp), check_existing=False)
+            px = np.empty(800 * 450 * 4, dtype=np.float32)
+            img.pixels.foreach_get(px)
+            panels.append((np.flipud(px.reshape((450, 800, 4))) * 255.0).clip(0, 255).astype(np.uint8))
+            bpy.data.images.remove(img)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+    sheet = np.zeros((906, 1606, 4), dtype=np.uint8)
+    sheet[..., 3] = 255
+    sheet[..., :3] = 16
+    sheet[0:450, 0:800] = panels[0]
+    sheet[0:450, 806:1606] = panels[1]
+    sheet[456:906, 0:800] = panels[2]
+    sheet[456:906, 806:1606] = panels[3]
+    _write_png_from_rgba(out_png, sheet)
+    print(f"Rendered 2x2 action contact sheet: {out_png} ({sheet.shape[1]}x{sheet.shape[0]})")
+
+
 def main() -> None:
     glb = build_combat_riders()
     render_riders_sheet(glb, PREVIEW_DIR / "phase3_lookdev_riders.png")
+    render_action_sheet(glb, PREVIEW_DIR / "phase5_rider_combat_poses.png")
 
 
 if __name__ == "__main__":

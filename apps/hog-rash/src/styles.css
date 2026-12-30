@@ -374,6 +374,9 @@ body.hog-ui-hidden #hog-loading {
 }
 
 .hog-biome-toast {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--hr-target);
   padding: 4px 10px;
   background: rgba(12, 16, 22, 0.88);
   border: 2px solid var(--cream);
@@ -413,6 +416,36 @@ body.hog-ui-hidden #hog-loading {
   width: 100%;
 }
 
+.hog-rival-bar {
+  width: min(190px, 42vw);
+  padding: 4px 7px;
+  background: rgba(12, 16, 22, 0.88);
+  border: 2px solid #fb923c;
+  box-shadow: 3px 3px 0 #000;
+}
+
+.hog-rival-name {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  color: #ffedd5;
+  text-shadow: 1px 1px 0 #000;
+  margin-bottom: 2px;
+}
+
+.hog-rival-track {
+  height: 7px;
+  background: #1a1816;
+  border: 1px solid var(--cream);
+}
+
+.hog-rival-fill {
+  height: 100%;
+  background: #ff5a00;
+  width: 100%;
+  transition: width 80ms linear;
+}
+
 .hog-callout {
   font-family: var(--font-display);
   font-size: clamp(1rem, 2.8vw, 1.45rem);
@@ -443,11 +476,22 @@ body.hog-ui-hidden #hog-loading {
   right: max(8px, env(safe-area-inset-right));
 }
 
+.hog-threat.is-in-range {
+  color: #fff7ed;
+  background: #ea580c;
+  border-color: var(--ink);
+  font-size: 0.84rem;
+  letter-spacing: 0.04em;
+  transform: translateY(-50%) scale(1.06);
+}
+
 .hog-threat.is-stealable {
   color: var(--ink);
   background: var(--hazard-yellow);
   border-color: var(--ink);
-  transform: translateY(-50%) scale(1.18);
+  font-size: 0.84rem;
+  letter-spacing: 0.04em;
+  transform: translateY(-50%) scale(1.16);
 }
 
 /* Bottom HUD footer (keeps speed/bars + touch controls cleanly anchored at bottom) */
@@ -517,7 +561,7 @@ body.hog-ui-hidden #hog-loading {
 }
 
 .hog-bars-box {
-  width: min(210px, 42vw);
+  width: min(268px, 46vw);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -525,11 +569,19 @@ body.hog-ui-hidden #hog-loading {
 
 .hog-meter {
   display: grid;
-  grid-template-columns: 44px 1fr;
+  grid-template-columns: 44px 1fr 56px;
   align-items: center;
   gap: 6px;
   font-size: 0.64rem;
   font-weight: 700;
+}
+
+.hog-hp-val {
+  font-size: 0.6rem;
+  color: #e2e8f0;
+  min-width: 56px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .hog-meter-track {
@@ -541,15 +593,49 @@ body.hog-ui-hidden #hog-loading {
 .hog-meter-fill {
   height: 100%;
   width: 100%;
-  transition: width 80ms linear;
+  transition: width 80ms linear, background-color 120ms linear;
 }
 
 .hog-meter-fill.hp {
   background: var(--cash-green);
 }
 
+.hog-meter-fill.hp.is-mid {
+  background: var(--hazard-yellow);
+}
+
+.hog-meter-fill.hp.is-low {
+  background: var(--sorry-red);
+}
+
+.hog-meter-fill.hp.is-healing {
+  background: #bbf7d0;
+}
+
 .hog-meter-fill.nitro {
   background: #38bdf8;
+}
+
+.hog-controls-hint {
+  align-self: center;
+  padding: 3px 9px;
+  background: rgba(12, 16, 22, 0.78);
+  border: 1px solid #475569;
+  font-size: 0.62rem;
+  letter-spacing: 0.05em;
+  color: #e2e8f0;
+  white-space: nowrap;
+  transition: opacity 220ms ease;
+}
+
+.hog-controls-hint.is-dimmed {
+  opacity: 0.42;
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .hog-controls-hint {
+    display: none;
+  }
 }
 
 /* Mobile Touch Controls */
@@ -595,6 +681,12 @@ body.hog-ui-hidden #hog-loading {
   white-space: nowrap;
 }
 
+.hog-touch-hit {
+  background: #ff5a00;
+  color: #fff7ed;
+  border-color: #fed7aa;
+}
+
 .hog-touch-surge {
   background: #16a34a;
   color: #f8fafc;
@@ -634,6 +726,26 @@ body.hog-ui-hidden #hog-loading {
 
 /* Small portrait phone tweaks (keeps rear tire & contact shadow clear!) */
 @media (max-width: 480px) {
+  .hog-hud-top {
+    position: relative;
+    gap: 4px;
+  }
+  .hog-hud-center-top {
+    position: fixed;
+    top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 24px);
+    pointer-events: none;
+  }
+  .hog-hud-right-top {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .hog-hud-right-top .hog-mini-btn,
+  .hog-hud-right-top .hog-icon-btn {
+    padding: 0 7px;
+  }
   .hog-bike-strip {
     grid-template-columns: 1fr;
   }
